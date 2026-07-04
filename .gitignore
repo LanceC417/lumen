@@ -25,6 +25,7 @@ pnpm-debug.log*
 # Harmony / DevEco generated files
 oh_modules/
 .hvigor/
+local.properties
 *.hap
 *.hsp
 *.app

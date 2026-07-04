@@ -1,0 +1,10 @@
+{
+  "modelVersion": "6.1.0",
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "Lumen HarmonyOS entry module.",
+  "main": "",
+  "author": "Lumen",
+  "license": "UNLICENSED",
+  "dependencies": {}
+}

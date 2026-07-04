@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "com.lumen.editor",
+    "bundleName": "com.lumen.app",
     "vendor": "lumen",
     "versionCode": 1,
     "versionName": "0.1.0",

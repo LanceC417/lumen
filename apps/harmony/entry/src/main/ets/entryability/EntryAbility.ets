@@ -13,6 +13,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    this.configureMainWindow(windowStage);
+
     // 首页只是轻量壳层。RAW 和渲染引擎这类重模块应在用户打开或创建项目后再懒加载。
     windowStage.loadContent('pages/Index', (error) => {
       if (error.code) {
@@ -26,5 +28,29 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability destroyed');
+  }
+
+  private configureMainWindow(windowStage: window.WindowStage): void {
+    // M0 启动台先把系统栏颜色和页面底色统一，避免平板横屏时出现上下两条白边。
+    // 真正编辑器阶段再根据画布模式决定是否进入完全沉浸式。
+    windowStage.getMainWindow((error, mainWindow) => {
+      if (error.code) {
+        hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to get main window: %{public}s', JSON.stringify(error));
+        return;
+      }
+
+      mainWindow.setWindowLayoutFullScreen(true).then(() => {
+        hilog.info(LOG_DOMAIN, LOG_TAG, 'Window layout full screen enabled');
+      }).catch((layoutError: Error) => {
+        hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to enable full screen layout: %{public}s', JSON.stringify(layoutError));
+      });
+
+      mainWindow.setWindowSystemBarProperties({
+        statusBarColor: '#F1F5F9',
+        navigationBarColor: '#F1F5F9',
+        statusBarContentColor: '#0F172A',
+        navigationBarContentColor: '#0F172A'
+      });
+    });
   }
 }

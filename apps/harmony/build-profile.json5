@@ -1,12 +1,27 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/linksc/.ohos/config/default_harmony__3rCwNz29zo8L3uwStgSqY9QfPVnxYIxStbjepMIXUI=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B1DAD62327F29579DE70E8DE4384CEF75947F6FDBB2C0C114E625A0DD8188FD6388D7C1BB01068B",
+          "profile": "/Users/linksc/.ohos/config/default_harmony__3rCwNz29zo8L3uwStgSqY9QfPVnxYIxStbjepMIXUI=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/linksc/.ohos/config/default_harmony__3rCwNz29zo8L3uwStgSqY9QfPVnxYIxStbjepMIXUI=.p12",
+          "storePassword": "0000001B2D3CA9ECF8EC6C607ACB3C6DDBB04A63E23738463F7196095EBF5239327F33A88AF79DB8F6311C"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
         "signingConfig": "default",
-        "compatibleSdkVersion": "5.0.0(12)",
-        "runtimeOS": "HarmonyOS"
+        "compatibleSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "targetSdkVersion": "6.1.1(24)"
       }
     ],
     "buildModeSet": [
@@ -25,7 +40,9 @@
       "targets": [
         {
           "name": "default",
-          "applyToProducts": ["default"]
+          "applyToProducts": [
+            "default"
+          ]
         }
       ]
     }
