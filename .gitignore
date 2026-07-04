@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# System files
+.DS_Store
+
+# Harmony / DevEco generated files
+oh_modules/
+.hvigor/
+*.hap
+*.hsp
+*.app
+
+# Local editor state
+.idea/
+.vscode/

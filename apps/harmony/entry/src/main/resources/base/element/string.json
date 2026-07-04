@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "Lumen"
+    },
+    {
+      "name": "module_desc",
+      "value": "Lumen 图像编辑器入口模块"
+    },
+    {
+      "name": "entry_desc",
+      "value": "Lumen 主入口"
+    }
+  ]
+}

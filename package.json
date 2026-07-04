@@ -1,0 +1,17 @@
+{
+  "name": "lumen",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HarmonyOS PC/Pad native professional image editor monorepo.",
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "dev:backend": "pnpm --filter @lumen/backend dev",
+    "dev:admin": "pnpm --filter @lumen/admin dev"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  }
+}

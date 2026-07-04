@@ -1,0 +1,9 @@
+{
+  "name": "lumen-harmony",
+  "version": "0.1.0",
+  "description": "Lumen HarmonyOS PC/Pad client.",
+  "main": "",
+  "author": "Lumen",
+  "license": "UNLICENSED",
+  "dependencies": {}
+}
