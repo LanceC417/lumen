@@ -30,15 +30,39 @@ export interface FeedbackCreateRequest {
   userId?: string;
   anonymousDeviceId?: string;
   includeDiagnosticLog?: boolean;
+  includeScreenshotHint?: boolean;
 }
 
 export interface FeedbackRecord extends FeedbackCreateRequest {
   id: string;
   status: FeedbackStatus;
   createdAt: string;
+  updatedAt: string;
+  note?: string;
+  handledBy?: string;
 }
 
 export interface FeedbackCreateResponse {
   feedbackId: string;
   status: FeedbackStatus;
+}
+
+export interface FeedbackQueryRequest {
+  status?: FeedbackStatus;
+  type?: FeedbackType;
+  keyword?: string;
+  limit?: number;
+}
+
+export interface FeedbackUpdateRequest {
+  status?: FeedbackStatus;
+  note?: string;
+  handledBy?: string;
+}
+
+export interface FeedbackUpdateResponse {
+  id: string;
+  status: FeedbackStatus;
+  updatedAt: string;
+  message: string;
 }

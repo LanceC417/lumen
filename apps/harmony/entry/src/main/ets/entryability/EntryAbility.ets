@@ -1,6 +1,7 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { LUMEN_DARK_THEME, LUMEN_LIGHT_THEME } from '../constants/LumenTheme';
 
 const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
@@ -10,6 +11,11 @@ const LOG_TAG = 'LumenEntry';
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability created');
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    // M2 先保留系统分享、碰一碰、自由流转等二次拉起入口；真实素材解析放到 ImportService 适配层。
+    hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability received new want: %{public}s', JSON.stringify(want));
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -33,6 +39,8 @@ export default class EntryAbility extends UIAbility {
   private configureMainWindow(windowStage: window.WindowStage): void {
     // M0 启动台先把系统栏颜色和页面底色统一，避免平板横屏时出现上下两条白边。
     // 真正编辑器阶段再根据画布模式决定是否进入完全沉浸式。
+    const isDarkMode = this.readIsDarkModeFromContext();
+    const theme = isDarkMode ? LUMEN_DARK_THEME : LUMEN_LIGHT_THEME;
     windowStage.getMainWindow((error, mainWindow) => {
       if (error.code) {
         hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to get main window: %{public}s', JSON.stringify(error));
@@ -46,11 +54,31 @@ export default class EntryAbility extends UIAbility {
       });
 
       mainWindow.setWindowSystemBarProperties({
-        statusBarColor: '#F1F5F9',
-        navigationBarColor: '#F1F5F9',
-        statusBarContentColor: '#0F172A',
-        navigationBarContentColor: '#0F172A'
+        statusBarColor: theme.background,
+        navigationBarColor: theme.background,
+        statusBarContentColor: theme.textPrimary,
+        navigationBarContentColor: theme.textPrimary
       });
     });
+  }
+
+  private readIsDarkModeFromContext(): boolean {
+    const hostContext = this.context as unknown as Record<string, unknown>;
+    const hostConfig = (hostContext['config'] as unknown as Record<string, unknown>) ?? undefined;
+    if (hostConfig === undefined) {
+      return false;
+    }
+
+    const rawColorMode = hostConfig['colorMode'];
+    if (typeof rawColorMode === 'string') {
+      return rawColorMode.toLowerCase() === 'dark';
+    }
+
+    if (typeof rawColorMode === 'number') {
+      // API 文档里 colorMode 常见为 number 枚举，不同版本常量值存在差异。
+      return rawColorMode === 2 || rawColorMode === 3;
+    }
+
+    return false;
   }
 }

@@ -20,6 +20,26 @@ button {
   padding: 8px 14px;
 }
 
+.toolbar {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.token-wrap {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.token-wrap input {
+  border: 1px solid #d8e0e8;
+  border-radius: 6px;
+  padding: 8px 10px;
+  width: 188px;
+}
+
 .app-shell {
   max-width: 1180px;
   margin: 0 auto;
@@ -78,6 +98,26 @@ p {
   padding: 20px;
 }
 
+.feedback-head-tools {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+}
+
+.feedback-action {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(120px, 150px) minmax(120px, 220px) minmax(100px, 180px) auto;
+}
+
+.feedback-action input,
+.feedback-action select {
+  border: 1px solid #d8e0e8;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
 .panel-header {
   align-items: center;
   display: flex;
@@ -89,11 +129,23 @@ p {
   gap: 10px;
 }
 
+.hint-text {
+  color: #0ea5e9;
+  margin-top: 6px;
+}
+
+.error-text {
+  color: #b91c1c;
+  margin: 8px 0 0;
+}
+
 .feedback-item {
   align-items: center;
   border-top: 1px solid #e5ebf0;
-  display: flex;
+  display: grid;
+  gap: 14px;
   justify-content: space-between;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
   padding: 14px 0;
 }
 
@@ -101,6 +153,12 @@ p {
 .empty {
   color: #64748b;
   margin-bottom: 0;
+}
+
+.feedback-item .meta-line {
+  color: #94a3b8;
+  font-size: 12px;
+  margin-top: 6px;
 }
 
 @media (max-width: 900px) {

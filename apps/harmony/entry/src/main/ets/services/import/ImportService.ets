@@ -22,12 +22,16 @@ export class ImportService {
     selectOptions.isOriginalSupported = true;
     selectOptions.isDestroyedWithNavigation = true;
 
-    const result: photoAccessHelper.PhotoSelectResult = await new photoAccessHelper.PhotoViewPicker().select(selectOptions);
-    if (result.photoUris.length === 0) {
-      return undefined;
-    }
+    try {
+      const result: photoAccessHelper.PhotoSelectResult = await new photoAccessHelper.PhotoViewPicker().select(selectOptions);
+      if (result.photoUris.length === 0) {
+        return undefined;
+      }
 
-    return ImportService.createAsset('图库', result.photoUris[0], result.isOriginalPhoto);
+      return ImportService.createAsset('图库', result.photoUris[0], result.isOriginalPhoto);
+    } catch (error) {
+      throw new Error(ImportService.formatImportError(error as Error));
+    }
   }
 
   static async pickFromFile(context: common.Context): Promise<ImportedAsset | undefined> {
