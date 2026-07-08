@@ -1,7 +1,3 @@
-import { M0_M1_SPIKES } from '../data/M0M1Spikes';
-import { M2_ACCEPTANCE_TASKS, M2AcceptanceTask, M4_ACCEPTANCE_TASKS } from '../data/M2Acceptance';
-import { M3_ACCEPTANCE_TASKS } from '../data/M3Acceptance';
-import { M5_M9_ACCEPTANCE_TASKS } from '../data/M5Acceptance';
 import {
   REQUIRED_HARMONY_API_LEVEL,
   TARGET_DEVICE_PROFILES,
@@ -18,8 +14,7 @@ import {
 } from '../contracts/LumenContracts';
 import { ContinuationPayload, EditorLayer, EditorSession } from '../models/EditorSession';
 import { ImportedAsset } from '../models/ImportedAsset';
-import { LayerPreviewItem, RawExifItem, RawProbeResult } from '../models/M1SpikeResult';
-import { SpikeTask } from '../models/SpikeTask';
+import { RawExifItem, RawProbeResult } from '../models/M1SpikeResult';
 import { BackendService } from '../services/backend/BackendService';
 import { ContinuationService } from '../services/editor/ContinuationService';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
@@ -27,7 +22,6 @@ import { ImportService } from '../services/import/ImportService';
 import { TouchImportCandidate, TouchImportService } from '../services/import/TouchImportService';
 import { ProjectFileService } from '../services/project/ProjectFileService';
 import { RawProbeService } from '../services/raw/RawProbeService';
-import { M1_LAYER_PREVIEW_ITEMS } from '../services/render/LayerSpikeData';
 
 const EMPTY_IMPORTED_ASSET: ImportedAsset = {
   source: '文件',
@@ -99,9 +93,8 @@ const FEEDBACK_TYPE_OPTIONS: FeedbackTypeOption[] = [
 struct Index {
   @State private isDarkMode: boolean = false;
   @State private currentView: string = 'home';
-  @State private selectedM2TaskId: string = 'M2-001';
   @State private editorSession: EditorSession = EditorSessionService.createBlankSession();
-  @State private editorStatusMessage: string = 'M2 编辑器空壳已就绪';
+  @State private editorStatusMessage: string = '编辑器已就绪';
   @State private continuationPayload: ContinuationPayload = EMPTY_CONTINUATION_PAYLOAD;
   @State private hasContinuationPayload: boolean = false;
   @State private continuationStatus: string = '尚未生成自由流转现场';
@@ -121,42 +114,25 @@ struct Index {
   @State private feedbackContactText: string = '';
   @State private feedbackSubmitMessage: string = '未提交';
   @State private remoteVersionText: string = '0';
-  @State private feedbackQueryStatus: string = 'all';
   @State private sessionRecoveredMessage: string = '未恢复会话';
   @State private sessionRecoveredPathText: string = '尚未读取';
   @State private sessionRecoveredVersionText: string = '尚未读取';
   @State private sessionRecoveredLayerCountText: string = '尚未读取';
   @State private sessionRecoveredImportedUriText: string = '尚未读取';
   @State private exportRecords: string[] = [];
-  @State private m9ReadinessText: string = '未开始检测：请先在首页顺序执行“保存会话->恢复会话->导出->反馈->订阅刷新”。';
   @State private canUndo: boolean = false;
   @State private canRedo: boolean = false;
   @State private importEventText: string = '未上报';
   private editorHistory: EditorSession[] = [];
   private editorHistoryCursor = -1;
-  @State private selectedTaskId: string = M0_M1_SPIKES[0].id;
   @State private importedAsset: ImportedAsset = EMPTY_IMPORTED_ASSET;
   @State private hasImportedAsset: boolean = false;
   @State private importMessage: string = '尚未导入文件';
   @State private activeImportAction: string = '';
   @State private rawProbeResult: RawProbeResult = EMPTY_RAW_RESULT;
-  @State private rawProbeMessage: string = '导入 RAW 后点击探测';
-  @State private rawImageInfoText: string = '尚未读取';
-  @State private rawPreviewStatusText: string = '尚未生成';
+  @State private rawProbeMessage: string = '导入素材后点击 RAW 探测';
   @State private rawProbeRevision: number = 0;
-  @State private canvasScale: number = 1;
-  @State private canvasOffsetX: number = 0;
-  @State private canvasOffsetY: number = 0;
-  @State private layerItems: LayerPreviewItem[] = M1_LAYER_PREVIEW_ITEMS;
-  @State private layerProbeMessage: string = '10 个图层已载入，可切换显隐和透明度';
   @State private activePanInputType: 'touch' | 'stylus' = 'touch';
-  @State private activeLayerId: string = M1_LAYER_PREVIEW_ITEMS[0].id;
-  @State private layerRevision: number = 0;
-  @State private projectMessage: string = '尚未保存项目 JSON';
-  @State private projectVersionText: string = '尚未读取';
-  @State private projectLayerCountText: string = '尚未读取';
-  @State private projectPathText: string = '尚未读取';
-  @State private projectImportedUriText: string = '尚未读取';
   private lastPanOffsetX: number = 0;
   private lastPanOffsetY: number = 0;
   // 笔端位移速率优化参数：降低 M-Pencil 在高压感采样下的“跳动/过冲”。
@@ -169,16 +145,6 @@ struct Index {
     return this.isDarkMode ? LUMEN_DARK_THEME : LUMEN_LIGHT_THEME;
   }
 
-  private getSelectedTask(): SpikeTask {
-    const matchedTasks: SpikeTask[] = M0_M1_SPIKES.filter((item: SpikeTask) => item.id === this.selectedTaskId);
-    return matchedTasks.length > 0 ? matchedTasks[0] : M0_M1_SPIKES[0];
-  }
-
-  private getSelectedM2Task(): M2AcceptanceTask {
-    const matchedTasks: M2AcceptanceTask[] = this.getAllAcceptanceTasks().filter((item: M2AcceptanceTask) => item.id === this.selectedM2TaskId);
-    return matchedTasks.length > 0 ? matchedTasks[0] : M2_ACCEPTANCE_TASKS[0];
-  }
-
   private onFirstAppear(): void {
     this.updateEditorSession(EditorSessionService.createBlankSession(), true);
     this.writeSessionAutoSnapshot(this.editorSession);
@@ -187,9 +153,7 @@ struct Index {
     void this.refreshRemoteConfig();
     void this.refreshEntitlement();
     this.feedbackSubmitMessage = '未提交';
-    this.feedbackQueryStatus = 'all';
     void this.logEvent('app_open');
-    this.refreshM9Readiness();
   }
 
   private getUiDeviceType(): 'pc' | 'pad' | 'unknown' {
@@ -331,7 +295,6 @@ struct Index {
       return;
     }
     this.restoreHistorySession(this.editorHistoryCursor - 1);
-    this.selectedTaskId = 'M5-002';
     this.logEvent('project_create');
   }
 
@@ -340,7 +303,6 @@ struct Index {
       return;
     }
     this.restoreHistorySession(this.editorHistoryCursor + 1);
-    this.selectedTaskId = 'M5-002';
     this.logEvent('project_create');
   }
 
@@ -385,7 +347,6 @@ struct Index {
 
     if (response === undefined) {
       this.feedbackSubmitMessage = '反馈提交失败';
-      this.refreshM9Readiness();
       return;
     }
 
@@ -393,23 +354,12 @@ struct Index {
     this.feedbackTitleText = '';
     this.feedbackDescriptionText = '';
     this.feedbackContactText = '';
-    this.refreshM9Readiness();
     void this.logEvent('feedback_submit');
   }
 
   private switchFeedbackType(nextType: FeedbackType): void {
     this.feedbackType = nextType;
-    this.selectedTaskId = 'M7-001';
     this.feedbackSubmitMessage = '未提交';
-  }
-
-  private getAllAcceptanceTasks(): M2AcceptanceTask[] {
-    // 采用 concat 组织任务列表，避免在该鸿蒙版本中触发不兼容的数组展开报错。
-    return M2_ACCEPTANCE_TASKS.concat(
-      M3_ACCEPTANCE_TASKS,
-      M4_ACCEPTANCE_TASKS,
-      M5_M9_ACCEPTANCE_TASKS
-    );
   }
 
   private resetHistory(session: EditorSession): void {
@@ -472,17 +422,11 @@ struct Index {
   private openHome(): void {
     this.currentView = 'home';
     void this.refreshRemoteConfig();
-    this.refreshM9Readiness();
-  }
-
-  private openM1Launchpad(): void {
-    this.currentView = 'm1';
   }
 
   private openEditor(): void {
     this.currentView = 'editor';
     this.restoreSessionFromLocal();
-    this.refreshM9Readiness();
   }
 
   private createBlankEditorProject(): void {
@@ -496,7 +440,6 @@ struct Index {
     this.hasPendingTouchCandidate = false;
     this.currentView = 'editor';
     void this.saveSessionToFile();
-    this.refreshM9Readiness();
   }
 
   private createEditorProjectFromAsset(asset: ImportedAsset): void {
@@ -507,7 +450,6 @@ struct Index {
     this.editorStatusMessage = `已用 ${asset.fileName} 创建编辑项目`;
     this.currentView = 'editor';
     void this.saveSessionToFile();
-    this.refreshM9Readiness();
   }
 
   private appendAssetToEditor(asset: ImportedAsset): void {
@@ -515,7 +457,6 @@ struct Index {
     this.updateEditorSession(nextSession);
     this.editorStatusMessage = `已追加图层：${asset.fileName}`;
     this.currentView = 'editor';
-    this.refreshM9Readiness();
   }
 
   private selectEditorTool(toolName: string): void {
@@ -598,7 +539,6 @@ struct Index {
     this.hasPendingTouchCandidate = true;
     this.touchImportStatus = TouchImportService.describeCandidate(this.pendingTouchCandidate);
     this.currentView = 'editor';
-    this.refreshM9Readiness();
   }
 
   private createProjectFromTouchImport(): void {
@@ -611,7 +551,6 @@ struct Index {
     this.touchImportStatus = `已从碰一碰素材创建项目：${this.pendingTouchCandidate.asset.fileName}`;
     this.pendingTouchCandidate = EMPTY_TOUCH_IMPORT_CANDIDATE;
     this.hasPendingTouchCandidate = false;
-    this.refreshM9Readiness();
   }
 
   private appendTouchImportAsLayer(): void {
@@ -624,7 +563,6 @@ struct Index {
     this.touchImportStatus = `已追加碰一碰图层：${this.pendingTouchCandidate.asset.fileName}`;
     this.pendingTouchCandidate = EMPTY_TOUCH_IMPORT_CANDIDATE;
     this.hasPendingTouchCandidate = false;
-    this.refreshM9Readiness();
   }
 
   private async importFromPhotoLibrary(): Promise<void> {
@@ -681,16 +619,9 @@ struct Index {
     this.importedAsset = asset;
     this.hasImportedAsset = true;
     this.importMessage = `${asset.source}导入成功：${asset.fileName}`;
-    this.rawProbeMessage = asset.isRawCandidate ? 'RAW 已导入，可进入 M1-003 探测' : '图片已导入，可继续验证项目读写';
+    this.rawProbeMessage = asset.isRawCandidate ? 'RAW 已导入，可立即进行 RAW 信息探测' : '图片已导入';
     this.rawProbeResult = EMPTY_RAW_RESULT;
-    this.rawImageInfoText = '尚未读取';
-    this.rawPreviewStatusText = '尚未生成';
     this.rawProbeRevision += 1;
-    this.projectMessage = '已导入新文件，请重新保存项目 JSON';
-    this.projectVersionText = '尚未读取';
-    this.projectLayerCountText = '尚未读取';
-    this.projectPathText = '尚未读取';
-    this.projectImportedUriText = '尚未读取';
     this.importEventText = `${asset.source}导入成功：${asset.fileName}`;
     this.logEvent(asset.isRawCandidate ? 'raw_import' : 'image_import');
 
@@ -702,8 +633,6 @@ struct Index {
       this.appendAssetToEditor(asset);
       return;
     }
-
-    this.selectedTaskId = 'M1-002';
     void this.saveSessionToFile();
   }
 
@@ -717,29 +646,12 @@ struct Index {
     try {
       const result = await RawProbeService.probe(this.importedAsset);
       this.rawProbeResult = result;
-      this.rawImageInfoText = result.imageInfo;
-      this.rawPreviewStatusText = result.previewStatus;
       this.rawProbeMessage = result.status;
       this.rawProbeRevision += 1;
-      this.selectedTaskId = 'M1-003';
       this.logEvent('project_create');
     } catch (error) {
       this.rawProbeMessage = RawProbeService.formatError(error as Error);
     }
-  }
-
-  private resetCanvasProbe(): void {
-    this.canvasScale = 1;
-    this.canvasOffsetX = 0;
-    this.canvasOffsetY = 0;
-    this.lastPanOffsetX = 0;
-    this.lastPanOffsetY = 0;
-  }
-
-  private zoomCanvas(delta: number): void {
-    const nextScale = this.canvasScale + delta;
-    this.canvasScale = Math.max(0.5, Math.min(3, nextScale));
-    this.selectedTaskId = 'M1-004';
   }
 
   private toggleEditorLayerVisibility(layerId: string): void {
@@ -751,7 +663,6 @@ struct Index {
     const nextSession = EditorSessionService.updateLayerVisibility(this.editorSession, layerId);
     this.updateEditorSession(nextSession);
     this.editorStatusMessage = `图层显隐已更新：${this.getEditorLayerName(layerId)}`;
-    this.selectedTaskId = 'M4-001';
   }
 
   private adjustEditorLayerOpacity(layerId: string, delta: number): void {
@@ -765,7 +676,6 @@ struct Index {
     const matched = this.editorSession.document.layers.filter((layer: EditorLayer) => layer.id === layerId);
     const opacityText = matched.length > 0 ? Math.round(matched[0].opacity * 100) : 0;
     this.editorStatusMessage = `图层透明度已更新：${this.getEditorLayerName(layerId)} ${opacityText}%`;
-    this.selectedTaskId = 'M4-001';
   }
 
   private moveEditorLayer(layerId: string, direction: 'up' | 'down'): void {
@@ -785,7 +695,6 @@ struct Index {
 
     this.updateEditorSession(movedSession);
     this.editorStatusMessage = `图层顺序已更新：${this.getEditorLayerName(layerId)} ${direction === 'up' ? '上移' : '下移'}`;
-    this.selectedTaskId = 'M4-001';
   }
 
   private moveEditorLayerUp(layerId: string): void {
@@ -800,7 +709,6 @@ struct Index {
     const nextSession = EditorSessionService.toggleLayerLock(this.editorSession, layerId);
     this.updateEditorSession(nextSession);
     this.editorStatusMessage = `图层锁定状态已切换：${this.getEditorLayerName(layerId)}`;
-    this.selectedTaskId = 'M4-001';
   }
 
   private cycleEditorLayerBlendMode(layerId: string): void {
@@ -814,64 +722,6 @@ struct Index {
     const currentLayer = this.editorSession.document.layers.filter((item: EditorLayer) => item.id === layerId);
     const currentBlendMode = currentLayer.length > 0 ? currentLayer[0].blendMode : '--';
     this.editorStatusMessage = `图层混合模式已切换：${this.getEditorLayerName(layerId)} -> ${currentBlendMode}`;
-    this.selectedTaskId = 'M4-001';
-  }
-
-  private updateLayerVisibility(layerId: string): void {
-    let nextVisible: boolean = true;
-    const layerName = this.getLayerName(layerId);
-    this.layerItems = this.layerItems.map((layer: LayerPreviewItem) => {
-      if (layer.id !== layerId) {
-        return layer;
-      }
-      nextVisible = !layer.visible;
-      return {
-        id: layer.id,
-        name: layer.name,
-        visible: nextVisible,
-        opacity: layer.opacity,
-        color: layer.color,
-        x: layer.x,
-        y: layer.y,
-        width: layer.width,
-        height: layer.height
-      };
-    });
-    this.activeLayerId = layerId;
-    this.layerRevision += 1;
-    this.layerProbeMessage = `${nextVisible ? '已显示' : '已隐藏'}：${layerName}`;
-    this.selectedTaskId = 'M1-005';
-  }
-
-  private updateLayerOpacity(layerId: string, delta: number): void {
-    let nextOpacity: number = 1;
-    const layerName = this.getLayerName(layerId);
-    this.layerItems = this.layerItems.map((layer: LayerPreviewItem) => {
-      if (layer.id !== layerId) {
-        return layer;
-      }
-      nextOpacity = Math.max(0.1, Math.min(1, layer.opacity + delta));
-      return {
-        id: layer.id,
-        name: layer.name,
-        visible: layer.visible,
-        opacity: nextOpacity,
-        color: layer.color,
-        x: layer.x,
-        y: layer.y,
-        width: layer.width,
-        height: layer.height
-      };
-    });
-    this.activeLayerId = layerId;
-    this.layerRevision += 1;
-    this.layerProbeMessage = `${layerName} 不透明度：${Math.round(nextOpacity * 100)}%`;
-    this.selectedTaskId = 'M1-005';
-  }
-
-  private getLayerName(layerId: string): string {
-    const matchedLayers = this.layerItems.filter((layer: LayerPreviewItem) => layer.id === layerId);
-    return matchedLayers.length > 0 ? matchedLayers[0].name : '未知图层';
   }
 
   private isEditorLayerLocked(layerId: string): boolean {
@@ -896,62 +746,6 @@ struct Index {
     return index >= 0 && index < layers.length - 1;
   }
 
-  private getLayerVisible(layerId: string): boolean {
-    const matchedLayers = this.layerItems.filter((layer: LayerPreviewItem) => layer.id === layerId);
-    return matchedLayers.length > 0 ? matchedLayers[0].visible : false;
-  }
-
-  private getLayerOpacityPercent(layerId: string): string {
-    const matchedLayers = this.layerItems.filter((layer: LayerPreviewItem) => layer.id === layerId);
-    if (matchedLayers.length === 0) {
-      return '--';
-    }
-    return `${Math.round(matchedLayers[0].opacity * 100)}%`;
-  }
-
-  private selectLayer(layerId: string): void {
-    this.activeLayerId = layerId;
-    this.layerRevision += 1;
-    this.layerProbeMessage = `当前操作图层：${this.getLayerName(layerId)}`;
-    this.selectedTaskId = 'M1-005';
-  }
-
-  private getLayerRenderKey(layer: LayerPreviewItem): string {
-    // ArkUI ForEach 会根据 key 复用子组件，M1 验收需要把显隐和透明度变化也纳入 key。
-    const opacityValue = Math.round(layer.opacity * 100);
-    const activeFlag = this.activeLayerId === layer.id ? 'active' : 'idle';
-    return `${layer.id}-${layer.visible}-${opacityValue}-${activeFlag}-${this.layerRevision}`;
-  }
-
-  private runProjectRoundTrip(): void {
-    const hostContext = this.getUIContext().getHostContext();
-    if (hostContext === undefined) {
-      this.projectMessage = '项目文件验证失败：未获取到 Context';
-      return;
-    }
-    if (!this.hasImportedAsset) {
-      this.projectMessage = '请先导入一张图片或 RAW，再保存项目 JSON';
-      return;
-    }
-
-    try {
-      const result = ProjectFileService.runRoundTrip(hostContext, this.importedAsset, this.layerItems);
-      this.projectMessage = result.status;
-      this.projectVersionText = result.documentVersion.toString();
-      this.projectLayerCountText = result.layerCount.toString();
-      this.projectPathText = result.path;
-      this.projectImportedUriText = result.importedUri;
-      this.resetHistory(this.editorSession);
-      this.selectedTaskId = 'M1-006';
-      this.logEvent('project_create');
-      this.refreshM9Readiness();
-    } catch (error) {
-      this.projectMessage = ProjectFileService.formatError(error as Error);
-      this.refreshM9Readiness();
-      this.logEvent('project_create');
-    }
-  }
-
   private async saveSessionToFile(): Promise<void> {
     const hostContext = this.getUIContext().getHostContext();
     if (hostContext === undefined) {
@@ -966,10 +760,8 @@ struct Index {
       this.sessionRecoveredVersionText = result.documentVersion.toString();
       this.sessionRecoveredLayerCountText = result.layerCount.toString();
       this.sessionRecoveredImportedUriText = result.importedUri;
-      this.refreshM9Readiness();
     } catch (error) {
       this.sessionRecoveredMessage = ProjectFileService.formatError(error as Error);
-      this.refreshM9Readiness();
       this.logEvent('project_create');
     }
   }
@@ -1002,13 +794,12 @@ struct Index {
     this.sessionRecoveredVersionText = sessionFromFile.document.documentVersion.toString();
     this.sessionRecoveredLayerCountText = sessionFromFile.document.layers.length.toString();
     this.sessionRecoveredImportedUriText = sessionFromFile.document.importedAsset.uri;
-    this.refreshM9Readiness();
   }
 
   private exportCurrentCanvas(format: 'jpeg' | 'png'): void {
     const hostContext = this.getUIContext().getHostContext();
     if (hostContext === undefined) {
-      this.projectMessage = '导出失败：未拿到 Context';
+      this.editorStatusMessage = '导出失败：未拿到 Context';
       return;
     }
 
@@ -1018,42 +809,12 @@ struct Index {
       const nextRecords = this.exportRecords.slice(0, 5);
       nextRecords.unshift(newRecord);
       this.exportRecords = nextRecords;
-      this.projectMessage = `导出成功：${result.path}`;
-      this.selectedTaskId = 'M5-003';
+      this.editorStatusMessage = `导出成功：${result.path}`;
       this.logEvent('export_success');
-      this.refreshM9Readiness();
     } catch (error) {
-      this.projectMessage = ProjectFileService.formatError(error as Error);
+      this.editorStatusMessage = ProjectFileService.formatError(error as Error);
       this.logEvent('export_failed');
-      this.refreshM9Readiness();
     }
-  }
-
-  private refreshM9Readiness(): void {
-    const readiness: string[] = [];
-    if (this.currentView !== 'editor') {
-      readiness.push('√ 主入口可见：首页、编辑器、技术门禁按钮可切换。');
-    }
-
-    const hasSessionSave = this.sessionRecoveredMessage.includes('成功');
-    readiness.push(hasSessionSave ? '√ 会话保存成功：可读取本地快照。' : '× 会话保存尚未成功：请先保存一次会话。');
-
-    const hasSessionRestore = this.sessionRecoveredMessage.startsWith('已恢复本地会话');
-    readiness.push(hasSessionRestore ? '√ 会话恢复可用。' : '× 会话恢复未执行。');
-
-    const hasHistory = this.canUndo || this.canRedo;
-    readiness.push(hasHistory ? '√ 历史记录栈已发生变化，可做撤销/重做。' : '× 历史记录未触发：建议修改图层后再重试。');
-
-    const hasExportRecord = this.exportRecords.length > 0;
-    readiness.push(hasExportRecord ? '√ 导出闭环可见，导出记录有返回。' : '× 导出记录为空：请执行一次导出。');
-
-    const hasFeedback = this.feedbackSubmitMessage !== '未提交';
-    readiness.push(hasFeedback ? '√ 反馈提交流转入口已就绪。' : '× 反馈提交尚未触发。');
-
-    const hasEntitlement = this.entitlementPlanMessage !== '未加载' && this.entitlementPlanMessage !== '';
-    readiness.push(hasEntitlement ? '√ 订阅与远程配置可刷新。' : '× 订阅/远程配置未刷新。');
-
-    this.m9ReadinessText = readiness.join('\n');
   }
 
   build() {
@@ -1061,8 +822,6 @@ struct Index {
       Column({ space: 18 }) {
         if (this.currentView === 'editor') {
           this.editorShell()
-        } else if (this.currentView === 'm1') {
-          this.m1Launchpad()
         } else {
           this.homeShell()
         }
@@ -1107,11 +866,6 @@ struct Index {
           .onClick(() => {
             this.openEditor();
           })
-
-        Button('技术门禁')
-          .onClick(() => {
-            this.openM1Launchpad();
-          })
       }
 
       Text(`API ${REQUIRED_HARMONY_API_LEVEL}+`)
@@ -1149,7 +903,7 @@ struct Index {
 
   @Builder
   private homeShell() {
-    this.appHeader('M2 编辑器空壳')
+    this.appHeader('落地版编辑器工作台')
 
     Row({ space: 12 }) {
       Button('新建项目')
@@ -1190,51 +944,19 @@ struct Index {
       .backgroundColor(this.themeTokens.panelStrong)
 
       Column({ space: 12 }) {
-        Row() {
-            Text('M2 ~ M9 验收任务')
-            .fontSize(22)
-            .fontWeight(FontWeight.Bold)
+        Text('MVP 里程碑')
+          .fontSize(22)
+          .fontWeight(FontWeight.Bold)
 
-          Blank()
+        Text('当前版本以正式编辑闭环为主。RAW、图层、会话恢复、导出和反馈已可直接用于验收。')
+          .fontSize(12)
+          .fontColor(this.themeTokens.textTertiary)
 
-          Text('点击任务查看步骤')
-            .fontSize(12)
-            .fontColor(this.themeTokens.textDisabled)
-        }
-        .width('100%')
-
-        ForEach(this.getAllAcceptanceTasks(), (task: M2AcceptanceTask) => {
-          Row() {
-            Column({ space: 4 }) {
-              Text(`${task.id} ${task.title}`)
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-
-              Text(`${task.phase} · ${task.status}`)
-                .fontSize(12)
-                .fontColor(this.themeTokens.textDisabled)
-            }
-            .alignItems(HorizontalAlign.Start)
-
-            Blank()
-
-            Text(task.status)
-              .fontSize(12)
-              .fontColor(this.themeTokens.infoText)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(6)
-              .backgroundColor(this.themeTokens.panelMuted)
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(8)
-          .backgroundColor(this.selectedM2TaskId === task.id ? this.themeTokens.panelMuted : this.themeTokens.panel)
-          .onClick(() => {
-            this.selectedM2TaskId = task.id;
-          })
-        }, (task: M2AcceptanceTask) => task.id)
-
-        this.m2AcceptanceDetail()
+        this.mementoCard('导入', `图片导入 ${this.hasImportedAsset ? '完成' : '未开始'} · RAW 探测 ${this.rawProbeMessage.includes('成功') ? '完成' : this.rawProbeMessage.includes('中') ? '进行中' : '待执行'}`)
+        this.mementoCard('图层', this.editorSession.document.layers.length > 0 ? `已就绪：${this.editorSession.document.layers.length} 个图层` : '待导入素材')
+        this.mementoCard('文件', this.sessionRecoveredPathText)
+        this.mementoCard('导出', `${this.exportRecords.length === 0 ? '未导出' : `最近 ${this.exportRecords.length} 条`}`)
+        this.mementoCard('反馈', `最近提交 ${this.feedbackSubmitMessage}`)
       }
       .layoutWeight(1)
       .padding(18)
@@ -1243,41 +965,6 @@ struct Index {
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-  }
-
-  @Builder
-  private m2AcceptanceDetail() {
-    Column({ space: 8 }) {
-      Text(`${this.getSelectedM2Task().id} 操作步骤`)
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-
-      this.acceptanceInfoBlock('入口', this.getSelectedM2Task().entry)
-      this.acceptanceInfoBlock('怎么操作', this.getSelectedM2Task().operationSteps)
-      this.acceptanceInfoBlock('通过标准', this.getSelectedM2Task().passCriteria)
-      this.acceptanceInfoBlock('失败记录', this.getSelectedM2Task().failRecord)
-    }
-    .width('100%')
-    .padding(14)
-    .borderRadius(8)
-    .backgroundColor(this.themeTokens.panel)
-  }
-
-  @Builder
-  private acceptanceInfoBlock(label: string, value: string) {
-    Column({ space: 4 }) {
-      Text(label)
-        .fontSize(12)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.themeTokens.infoText)
-
-      Text(value)
-        .fontSize(12)
-        .fontColor(this.themeTokens.textSecondary)
-        .lineHeight(20)
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -1309,10 +996,22 @@ struct Index {
   }
 
   @Builder
-  private m1Launchpad() {
-    this.appHeader('M0 / M1 技术门禁启动台')
-    this.actionBar()
-    this.taskAndDetail()
+  private mementoCard(title: string, detail: string) {
+    Column({ space: 4 }) {
+      Text(title)
+        .fontSize(13)
+        .fontColor(this.themeTokens.textTertiary)
+
+      Text(detail)
+        .fontSize(13)
+        .fontColor(this.themeTokens.textSecondary)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(8)
+    .backgroundColor(this.themeTokens.panel)
   }
 
   @Builder
@@ -1875,9 +1574,54 @@ struct Index {
       .fontSize(20)
       .fontWeight(FontWeight.Bold)
 
-    Text('M7/M8 工作流入口，含反馈、配置、订阅和导出记录。')
+    Text('落地版工作流入口：反馈、配置、订阅、RAW 信息与导出记录。')
       .fontSize(12)
       .fontColor(this.themeTokens.textDisabled)
+
+    Text('RAW / EXIF')
+      .fontSize(16)
+      .fontWeight(FontWeight.Medium)
+
+    Row({ space: 10 }) {
+      Button(this.hasImportedAsset ? '读取 RAW / EXIF' : '导入素材后可读取 RAW')
+        .enabled(this.hasImportedAsset && this.activeImportAction === '')
+        .onClick(() => {
+          if (!this.hasImportedAsset) {
+            this.rawProbeMessage = '请先导入素材后再读取 RAW';
+            return;
+          }
+          void this.runRawProbe();
+        })
+
+      Text(this.rawProbeMessage)
+        .fontSize(12)
+        .fontColor(this.themeTokens.success)
+        .layoutWeight(1)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+
+    this.importInfoRow('图像信息', this.rawProbeResult.imageInfo)
+    this.importInfoRow('预览状态', this.rawProbeResult.previewStatus)
+
+    if (this.rawProbeResult.exifItems.length > 0) {
+      Scroll() {
+        Column({ space: 8 }) {
+          ForEach(this.rawProbeResult.exifItems, (item: RawExifItem) => {
+            this.importInfoRow(item.label, item.value)
+          }, (item: RawExifItem) => `${item.label}-${item.value}-${this.rawProbeRevision}`)
+        }
+      }
+      .width('100%')
+      .height(160)
+      .backgroundColor(this.themeTokens.panel)
+      .padding(8)
+      .borderRadius(8)
+    } else {
+      Text('还未读取到 EXIF，请先读取 RAW。')
+        .fontSize(12)
+        .fontColor(this.themeTokens.textDisabled)
+    }
 
     Button('刷新远程配置')
       .onClick(() => {
@@ -1986,708 +1730,6 @@ struct Index {
     .padding(10)
     .borderRadius(8)
     .backgroundColor(this.themeTokens.panel)
-  }
-
-  @Builder
-  private actionBar() {
-    Row({ space: 12 }) {
-      Button('新建项目')
-        .onClick(() => {
-          this.runProjectRoundTrip();
-        })
-
-      Button('图库导入')
-        .enabled(this.activeImportAction !== 'photo')
-        .onClick(() => {
-          this.importFromPhotoLibrary();
-        })
-
-      Button('文件 / RAW 导入')
-        .enabled(this.activeImportAction !== 'file')
-        .onClick(() => {
-          this.importFromFilePicker();
-        })
-
-      Button('RAW / EXIF 探测')
-        .onClick(() => {
-          this.runRawProbe();
-        })
-    }
-  }
-
-  @Builder
-  private taskAndDetail() {
-    Row({ space: 20 }) {
-      Column({ space: 10 }) {
-        Text('门禁任务')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-
-        ForEach(M0_M1_SPIKES, (task: SpikeTask) => {
-          Row() {
-            Column({ space: 4 }) {
-              Text(`${task.id} ${task.title}`)
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-
-              Text(`${task.phase} · ${task.status}`)
-                .fontSize(12)
-                .fontColor(this.themeTokens.textDisabled)
-            }
-            .alignItems(HorizontalAlign.Start)
-
-            Blank()
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(8)
-          .backgroundColor(this.selectedTaskId === task.id ? this.themeTokens.panelMuted : this.themeTokens.panel)
-          .onClick(() => {
-            this.selectedTaskId = task.id;
-          })
-        }, (task: SpikeTask) => task.id)
-      }
-      .width('36%')
-      .padding(16)
-      .borderRadius(8)
-      .backgroundColor(this.themeTokens.panelStrong)
-
-      Column({ space: 14 }) {
-        Text(this.getSelectedTask().title)
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-
-        Text('请选择任务并执行对应真机验证。')
-          .fontSize(14)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Divider()
-
-        if (this.selectedTaskId === 'M1-003') {
-          this.rawProbePanel()
-        } else if (this.selectedTaskId === 'M1-004') {
-          this.canvasProbePanel()
-        } else if (this.selectedTaskId === 'M1-005') {
-          this.layerProbePanel()
-        } else if (this.selectedTaskId.startsWith('M4-')) {
-          this.m4AcceptancePanel()
-        } else if (this.selectedTaskId === 'M1-006') {
-          this.projectProbePanel()
-        } else if (this.selectedTaskId.startsWith('M5-') || this.selectedTaskId.startsWith('M7-') || this.selectedTaskId.startsWith('M8-') || this.selectedTaskId.startsWith('M9-')) {
-          this.m5ToM9AcceptancePanel()
-        } else {
-          this.importProbePanel()
-        }
-      }
-      .width('64%')
-      .padding(20)
-      .borderRadius(8)
-      .backgroundColor(this.themeTokens.panel)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Top)
-  }
-
-  @Builder
-  private importProbePanel() {
-    Text('导入验证')
-      .fontSize(16)
-      .fontWeight(FontWeight.Medium)
-
-    Text(this.importMessage)
-      .fontSize(14)
-      .fontColor(this.hasImportedAsset ? this.themeTokens.success : this.themeTokens.textDisabled)
-
-    if (this.hasImportedAsset) {
-      Column({ space: 8 }) {
-        this.importInfoRow('来源', this.importedAsset.source)
-        this.importInfoRow('文件名', this.importedAsset.fileName)
-        this.importInfoRow('扩展名', this.importedAsset.extension)
-        this.importInfoRow('文件大小', this.importedAsset.sizeText)
-        this.importInfoRow('修改时间', this.importedAsset.modifiedTimeText)
-        this.importInfoRow('RAW 候选', this.importedAsset.isRawCandidate ? '是' : '否')
-        this.importInfoRow('原图选择', this.importedAsset.isOriginalPhoto ? '是' : '否')
-        this.importInfoRow('URI', this.importedAsset.uri)
-      }
-      .width('100%')
-      .padding(12)
-      .borderRadius(8)
-      .backgroundColor(this.themeTokens.panelStrong)
-    }
-  }
-
-  @Builder
-  private m4AcceptancePanel() {
-    Text('M4 图层 Alpha 验收提示')
-      .fontSize(16)
-      .fontWeight(FontWeight.Medium)
-
-    Text(`任务：${this.getSelectedM2Task().title}`)
-      .fontSize(13)
-      .fontColor(this.themeTokens.textSecondary)
-
-    Text('操作步骤：')
-      .fontSize(12)
-      .fontColor(this.themeTokens.textTertiary)
-
-    Text(this.getSelectedM2Task().operationSteps)
-      .fontSize(12)
-      .fontColor(this.themeTokens.textDisabled)
-
-    Text('通过标准：')
-      .fontSize(12)
-      .fontColor(this.themeTokens.textTertiary)
-
-    Text(this.getSelectedM2Task().passCriteria)
-      .fontSize(12)
-      .fontColor(this.themeTokens.textDisabled)
-
-    Button('快速切到编辑器')
-      .onClick(() => {
-        this.openEditor();
-      })
-  
-    Text(this.editorSession.document.layers.length > 0 ? '当前图层模型可编辑' : '暂无图层')
-      .fontSize(12)
-      .fontColor(this.themeTokens.success)
-  }
-
-  @Builder
-  private m5ToM9AcceptancePanel() {
-    Text(`验收任务：${this.getSelectedM2Task().title}`)
-      .fontSize(16)
-      .fontWeight(FontWeight.Medium)
-
-    Text(`阶段：${this.getSelectedM2Task().phase}`)
-      .fontSize(12)
-      .fontColor(this.themeTokens.textDisabled)
-
-    Text('操作步骤：')
-      .fontSize(12)
-      .fontColor(this.themeTokens.textTertiary)
-
-    Text(this.getSelectedM2Task().operationSteps)
-      .fontSize(12)
-      .fontColor(this.themeTokens.textDisabled)
-
-    Text('通过标准：')
-      .fontSize(12)
-      .fontColor(this.themeTokens.textTertiary)
-
-    Text(this.getSelectedM2Task().passCriteria)
-      .fontSize(12)
-      .fontColor(this.themeTokens.textDisabled)
-
-    if (this.getSelectedM2Task().id === 'M5-001') {
-      Row({ space: 12 }) {
-        Button('保存会话')
-          .onClick(() => {
-            void this.saveSessionToFile();
-          })
-
-        Button('恢复会话')
-          .onClick(() => {
-            this.restoreSessionFromLocal();
-          })
-      }
-      this.acceptanceInfoBlock('会话恢复状态', this.sessionRecoveredMessage);
-      this.acceptanceInfoBlock('会话存储路径', this.sessionRecoveredPathText);
-      this.acceptanceInfoBlock('会话版本号', this.sessionRecoveredVersionText);
-      this.acceptanceInfoBlock('会话图层数', this.sessionRecoveredLayerCountText);
-      this.acceptanceInfoBlock('导入资产引用', this.sessionRecoveredImportedUriText);
-    }
-
-    if (this.getSelectedM2Task().id === 'M5-002') {
-      Row({ space: 12 }) {
-        Button('撤销')
-          .enabled(this.canUndo)
-          .onClick(() => {
-            this.undo();
-          })
-
-        Button('重做')
-          .enabled(this.canRedo)
-          .onClick(() => {
-            this.redo();
-          })
-      }
-      this.acceptanceInfoBlock('历史状态', `${this.canUndo ? '可' : '不可'}撤销，${this.canRedo ? '可' : '不可'}重做`);
-    }
-
-    if (this.getSelectedM2Task().id === 'M5-003') {
-      Row({ space: 12 }) {
-        Button('导出 JPEG')
-          .onClick(() => {
-            this.exportCurrentCanvas('jpeg');
-          })
-
-        Button('导出 PNG')
-          .onClick(() => {
-            this.exportCurrentCanvas('png');
-          })
-      }
-      this.acceptanceInfoBlock('导出记录', this.exportRecords.join('\n') || '暂无导出记录');
-    }
-
-    if (this.getSelectedM2Task().id === 'M7-001') {
-      Text('反馈提交入口在编辑器右侧「帮助」面板。')
-        .fontSize(12)
-        .fontColor(this.themeTokens.success);
-      this.acceptanceInfoBlock('反馈状态', this.feedbackSubmitMessage);
-    }
-
-    if (this.getSelectedM2Task().id === 'M7-002') {
-      this.acceptanceInfoBlock('远程配置', this.remoteConfigMessage);
-      this.acceptanceInfoBlock('配置版本', this.remoteVersionText);
-      Row({ space: 12 }) {
-        Button('刷新配置')
-          .onClick(() => {
-            void this.refreshRemoteConfig();
-          })
-      }
-    }
-
-    if (this.getSelectedM2Task().id === 'M8-001') {
-      this.acceptanceInfoBlock('订阅状态', this.entitlementMessage);
-      this.acceptanceInfoBlock('权益', this.entitlementPlanMessage);
-      this.acceptanceInfoBlock('订阅特性', this.entitlementFeatureMessage);
-      Row({ space: 12 }) {
-        Button('刷新订阅')
-          .onClick(() => {
-            void this.refreshEntitlement();
-          })
-      }
-    }
-
-    if (this.getSelectedM2Task().id === 'M8-002' || this.getSelectedM2Task().id === 'M8-003' || this.getSelectedM2Task().id === 'M9-001') {
-      Text('请在运维后台查看反馈流转和订阅看板。')
-        .fontSize(12)
-        .fontColor(this.themeTokens.textDisabled);
-    }
-
-    if (this.getSelectedM2Task().id === 'M9-001') {
-      this.acceptanceInfoBlock('发布前关键环节预检', this.m9ReadinessText);
-
-      Row({ space: 12 }) {
-        Button('返回首页')
-          .onClick(() => {
-            this.openHome();
-          })
-
-        Button('打开编辑器')
-          .onClick(() => {
-            this.openEditor();
-          })
-
-        Button('重新计算预检')
-          .onClick(() => {
-            this.refreshM9Readiness();
-          })
-      }
-    }
-  }
-
-  @Builder
-  private rawProbePanel() {
-    Row({ space: 12 }) {
-      Button('执行 RAW / EXIF 探测')
-        .onClick(() => {
-          this.runRawProbe();
-        })
-
-      Text(this.rawProbeMessage)
-        .fontSize(13)
-        .fontColor(this.themeTokens.success)
-    }
-
-    Column({ space: 8 }) {
-      Row({ space: 10 }) {
-        Text('图像信息')
-          .width(72)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Text(this.rawImageInfoText)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textSecondary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-      }
-      .width('100%')
-
-      Row({ space: 10 }) {
-        Text('预览状态')
-          .width(72)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Text(this.rawPreviewStatusText)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textSecondary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-      }
-      .width('100%')
-
-      ForEach(this.rawProbeResult.exifItems, (item: RawExifItem) => {
-        this.importInfoRow(item.label, item.value)
-      }, (item: RawExifItem) => `${item.label}-${item.value}-${this.rawProbeRevision}`)
-    }
-    .width('100%')
-    .padding(12)
-    .borderRadius(8)
-    .backgroundColor(this.themeTokens.panelStrong)
-  }
-
-  @Builder
-  private canvasProbePanel() {
-    Row({ space: 10 }) {
-      Button('-')
-        .width(44)
-        .onClick(() => {
-          this.zoomCanvas(-0.1);
-        })
-
-      Text(`${this.canvasScale.toFixed(2)}x`)
-        .fontSize(14)
-        .fontColor(this.themeTokens.textSecondary)
-
-      Button('+')
-        .width(44)
-        .onClick(() => {
-          this.zoomCanvas(0.1);
-        })
-
-      Button('重置')
-        .onClick(() => {
-          this.resetCanvasProbe();
-        })
-    }
-
-    Stack() {
-      this.canvasPreviewContent()
-    }
-    .width('100%')
-    .height(280)
-    .borderRadius(8)
-    .backgroundColor(this.themeTokens.panelStrong)
-    .onTouch((event: TouchEvent) => {
-      this.updatePanInputModeFromEvent(event);
-    })
-        .gesture(
-      PanGesture({ fingers: 1, direction: PanDirection.All })
-          .onActionStart((_event: GestureEvent) => {
-            this.updatePanInputModeFromEvent(_event);
-            this.resetPanOffsets();
-          })
-        .onActionUpdate((event: GestureEvent) => {
-          // GestureEvent 的 offset 是本次手势累计值，需要转成增量，否则画布会越拖越快。
-          const isStylusPan = this.activePanInputType === 'stylus';
-          const deltaX = this.calculatePanStep(event.offsetX - this.lastPanOffsetX, isStylusPan);
-          const deltaY = this.calculatePanStep(event.offsetY - this.lastPanOffsetY, isStylusPan);
-          this.canvasOffsetX += deltaX;
-          this.canvasOffsetY += deltaY;
-          this.lastPanOffsetX = event.offsetX;
-          this.lastPanOffsetY = event.offsetY;
-          this.selectedTaskId = 'M1-004';
-        })
-        .onActionEnd(() => {
-          this.resetPanOffsets();
-        })
-        .onActionCancel(() => {
-          this.resetPanOffsets();
-        })
-    )
-  }
-
-  @Builder
-  private canvasPreviewContent() {
-    Stack() {
-      if (this.hasImportedAsset && !this.importedAsset.isRawCandidate) {
-        // 普通图片先走 ArkUI Image 预览，验证平移和缩放的交互链路。
-        Image(this.importedAsset.uri)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-      } else {
-        Column({ space: 8 }) {
-          Text(this.hasImportedAsset ? 'RAW 需先完成解码预览' : '请先导入普通图片')
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.themeTokens.textPrimary)
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.themeTokens.infoBg)
-      }
-
-      Text(`offset: ${this.canvasOffsetX.toFixed(0)}, ${this.canvasOffsetY.toFixed(0)}`)
-        .fontSize(12)
-        .fontColor(this.themeTokens.textTertiary)
-        .padding(8)
-        .backgroundColor(this.themeTokens.overlayBg)
-        .borderRadius(6)
-        .position({ x: 12, y: 12 })
-    }
-    .width(320)
-    .height(210)
-    .borderRadius(8)
-    .clip(true)
-    .backgroundColor(this.themeTokens.control)
-    .scale({ x: this.canvasScale, y: this.canvasScale })
-    .translate({ x: this.canvasOffsetX, y: this.canvasOffsetY })
-  }
-
-  @Builder
-  private layerProbePanel() {
-    Text(this.layerProbeMessage)
-      .fontSize(14)
-      .fontColor(this.themeTokens.success)
-
-    Text('操作预期：隐藏/显示会让上方对应图层消失或恢复；淡化/加深会让对应图层变淡或变实。当前被操作图层会出现蓝色描边。')
-      .fontSize(12)
-      .fontColor(this.themeTokens.textDisabled)
-
-    this.activeLayerQuickControl()
-
-    Row({ space: 14 }) {
-      Stack() {
-        ForEach(this.layerItems, (layer: LayerPreviewItem) => {
-          if (layer.visible) {
-            this.layerPreviewItem(layer)
-          }
-        }, (layer: LayerPreviewItem) => this.getLayerRenderKey(layer))
-      }
-      .width('56%')
-      .height(336)
-      .borderRadius(8)
-      .backgroundColor(this.themeTokens.panelStrong)
-
-      Scroll() {
-        Column({ space: 8 }) {
-          ForEach(this.layerItems, (layer: LayerPreviewItem) => {
-            Row({ space: 8 }) {
-              Button(layer.visible ? '隐藏图层' : '显示图层')
-                .width(86)
-                .onClick(() => {
-                  this.updateLayerVisibility(layer.id);
-                })
-
-              Column({ space: 2 }) {
-                Text(layer.name)
-                  .fontSize(12)
-                  .fontColor(this.themeTokens.textSecondary)
-
-                Text(layer.visible ? '当前显示' : '当前隐藏')
-                  .fontSize(10)
-                  .fontColor(layer.visible ? this.themeTokens.success : this.themeTokens.border)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Button('淡化')
-                .width(54)
-                .onClick(() => {
-                  this.updateLayerOpacity(layer.id, -0.1);
-                })
-
-              Text(`${Math.round(layer.opacity * 100)}%`)
-                .fontSize(12)
-                .fontColor(this.themeTokens.textDisabled)
-                .width(44)
-
-              Button('加深')
-                .width(54)
-                .onClick(() => {
-                  this.updateLayerOpacity(layer.id, 0.1);
-                })
-            }
-            .width('100%')
-            .padding(8)
-            .borderRadius(8)
-            .backgroundColor(this.activeLayerId === layer.id ? this.themeTokens.panelMuted : this.themeTokens.panel)
-            .onClick(() => {
-              this.selectLayer(layer.id);
-            })
-          }, (layer: LayerPreviewItem) => this.getLayerRenderKey(layer))
-        }
-        .width('100%')
-      }
-      .height(336)
-      .layoutWeight(1)
-      .padding(10)
-      .borderRadius(8)
-      .backgroundColor(this.themeTokens.panelStrong)
-    }
-    .width('100%')
-  }
-
-  @Builder
-  private activeLayerQuickControl() {
-    Row({ space: 10 }) {
-      Column({ space: 2 }) {
-        Text(`当前图层：${this.getLayerName(this.activeLayerId)}`)
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeTokens.textPrimary)
-
-        Text(`${this.getLayerVisible(this.activeLayerId) ? '显示' : '隐藏'} · ${this.getLayerOpacityPercent(this.activeLayerId)}`)
-          .fontSize(10)
-          .fontColor(this.themeTokens.textDisabled)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      Button(this.getLayerVisible(this.activeLayerId) ? '隐藏当前' : '显示当前')
-        .width(84)
-        .onClick(() => {
-          this.updateLayerVisibility(this.activeLayerId);
-        })
-
-      Button('淡化当前')
-        .width(78)
-        .onClick(() => {
-          this.updateLayerOpacity(this.activeLayerId, -0.1);
-        })
-
-      Button('加深当前')
-        .width(78)
-        .onClick(() => {
-          this.updateLayerOpacity(this.activeLayerId, 0.1);
-        })
-    }
-    .width('100%')
-    .padding(10)
-    .borderRadius(8)
-    .backgroundColor(this.themeTokens.panelMuted)
-  }
-
-  @Builder
-  private layerPreviewItem(layer: LayerPreviewItem) {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(layer.color)
-
-      if (this.hasImportedAsset && !this.importedAsset.isRawCandidate) {
-        // M1 用同一张导入图模拟 10 个图片图层，正式版会替换为独立图层资源。
-        Image(this.importedAsset.uri)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-          .opacity(0.52)
-      }
-
-      Text(layer.name)
-        .fontSize(10)
-        .fontColor(this.themeTokens.panel)
-        .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-        .backgroundColor(this.themeTokens.selectionOverlayBg)
-        .borderRadius(4)
-        .position({ x: 8, y: 8 })
-
-      if (this.activeLayerId === layer.id) {
-        Text('当前操作')
-          .fontSize(10)
-          .fontColor(this.themeTokens.textPrimary)
-          .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-          .backgroundColor(this.themeTokens.selectedTagBg)
-          .borderRadius(4)
-          .position({ x: 8, y: 32 })
-      }
-    }
-    .width(layer.width)
-    .height(layer.height)
-    .borderRadius(8)
-    .clip(true)
-    .opacity(layer.opacity)
-    .border({
-      width: this.activeLayerId === layer.id ? 3 : 0,
-      color: this.themeTokens.controlActive
-    })
-    .position({ x: layer.x, y: layer.y })
-    .onClick(() => {
-      this.selectLayer(layer.id);
-    })
-  }
-
-  @Builder
-  private projectProbePanel() {
-    Row({ space: 12 }) {
-      Button('保存并读取项目 JSON')
-        .onClick(() => {
-          this.runProjectRoundTrip();
-        })
-
-      Text(this.projectMessage)
-        .fontSize(13)
-        .fontColor(this.themeTokens.success)
-    }
-
-    Column({ space: 8 }) {
-      Row({ space: 10 }) {
-        Text('版本')
-          .width(72)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Text(this.projectVersionText)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textSecondary)
-          .layoutWeight(1)
-      }
-      .width('100%')
-
-      Row({ space: 10 }) {
-        Text('图层数')
-          .width(72)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Text(this.projectLayerCountText)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textSecondary)
-          .layoutWeight(1)
-      }
-      .width('100%')
-
-      Row({ space: 10 }) {
-        Text('路径')
-          .width(72)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Text(this.projectPathText)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textSecondary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-      }
-      .width('100%')
-
-      Row({ space: 10 }) {
-        Text('导入 URI')
-          .width(72)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textDisabled)
-
-        Text(this.projectImportedUriText)
-          .fontSize(12)
-          .fontColor(this.themeTokens.textSecondary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-      }
-      .width('100%')
-    }
-    .width('100%')
-    .padding(12)
-    .borderRadius(8)
-    .backgroundColor(this.themeTokens.panelStrong)
   }
 
   @Builder
