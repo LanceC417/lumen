@@ -44,7 +44,7 @@ export class ContinuationService {
     if (assetUri === '') {
       return 'no-asset';
     }
-    // M2 只生成轻量提示，不在流转载荷里塞入大文件哈希，避免后续跨设备传输过重。
+    // 仅保留轻量摘要，避免在跨设备流转里把大文件哈希传输开销带入主流程。
     return `${assetUri.length}-${assetUri.substring(Math.max(0, assetUri.length - 12))}`;
   }
 }

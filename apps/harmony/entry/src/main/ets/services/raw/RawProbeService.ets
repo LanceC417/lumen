@@ -2,7 +2,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { ImportedAsset } from '../../models/ImportedAsset';
-import { RawExifItem, RawProbeResult } from '../../models/M1SpikeResult';
+import { RawExifItem, RawProbeResult } from '../../models/ImageProbeContracts';
+import { NativeRawEngineService } from './NativeRawEngineService';
 
 const EXIF_KEYS: Array<image.PropertyKey> = [
   image.PropertyKey.MAKE,
@@ -22,8 +23,22 @@ interface RawSourceHandle {
   openMethod: string;
 }
 
+interface RawImageInfoSize {
+  width: number;
+  height: number;
+}
+
+interface RawImageInfo {
+  size: RawImageInfoSize;
+}
+
 export class RawProbeService {
   static async probe(asset: ImportedAsset): Promise<RawProbeResult> {
+    const nativeProbe = await NativeRawEngineService.probe(asset.uri);
+    if (nativeProbe !== undefined) {
+      return nativeProbe;
+    }
+
     const handle = RawProbeService.createSource(asset.uri);
     const exifItems = await RawProbeService.readExifItems(handle.source);
     const imageInfo = await RawProbeService.readImageInfo(handle.source);
@@ -61,8 +76,8 @@ export class RawProbeService {
 
   private static async readImageInfo(source: image.ImageSource): Promise<string> {
     try {
-      const info = await source.getImageInfo();
-      return `${info.size.width} x ${info.size.height}`;
+      const info = await source.getImageInfo() as RawImageInfo;
+      return `${info.size.width} x ${info.size.height} · 基础信息已读取`;
     } catch (error) {
       return RawProbeService.formatError(error as Error);
     }
@@ -70,8 +85,7 @@ export class RawProbeService {
 
   private static createSource(uri: string): RawSourceHandle {
     try {
-      // Picker 返回的 file://media URI 在真机上不一定能被 ImageKit 直接识别，
-      // 先打开文件描述符再创建 ImageSource，能更接近真实 RAW 管线的读取方式。
+      // 图库/文件 URI 有差异时先尝试 fd 入口，最大化兼容真机文件系统访问路径。
       const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       const source = image.createImageSource(file.fd);
       if (source !== undefined) {
@@ -83,7 +97,7 @@ export class RawProbeService {
       }
       RawProbeService.closeFile(file);
     } catch (error) {
-      // fd 入口失败后继续尝试 URI 入口，最终错误由下面的空对象检查给出。
+      // fd 入口失败后继续尝试 URI 入口，避免单一路径导致 RAW 探测中断。
     }
 
     const source = image.createImageSource(uri);
@@ -98,14 +112,14 @@ export class RawProbeService {
 
   private static async readPreviewStatus(source: image.ImageSource): Promise<string> {
     try {
-      // M1 只验证是否能生成低采样预览，正式 RAW 管线后续再做色彩和缓存策略。
+      // 先做低采样预览，确认解码链路可用；后续再接入 C++ 引擎增强色彩和缓存。
       const pixelMap = await source.createPixelMap({ sampleSize: 16 });
       await pixelMap.release();
       return '可生成低采样预览';
     } catch (error) {
       const message = RawProbeService.describeError(error as Error);
       if (message === '') {
-        return 'ImageKit 当前未生成 RAW PixelMap 预览，需进入 RAW 解码引擎评审';
+        return 'ImageKit 当前未生成 RAW PixelMap 预览，可尝试更换文件路径后重试';
       }
       return `ImageKit 预览失败：${message}`;
     }
@@ -136,7 +150,7 @@ export class RawProbeService {
     try {
       await source.release();
     } catch (error) {
-      // 释放失败不影响门禁结论，只避免后续扩展时误判为 RAW 探测失败。
+      // 资源释放失败不影响探测结果，后续会话会重新建立文件句柄。
     }
   }
 
@@ -147,7 +161,7 @@ export class RawProbeService {
     try {
       fileIo.closeSync(file);
     } catch (error) {
-      // 关闭失败不影响门禁结论，后续真实 RAW 管线会统一做资源生命周期管理。
+      // 关闭失败不影响当前探测，关闭异常会在下次导入时重试建立句柄。
     }
   }
 }

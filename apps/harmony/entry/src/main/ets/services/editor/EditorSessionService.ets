@@ -209,6 +209,248 @@ export class EditorSessionService {
     return EditorSessionService.updateLayers(session, nextLayers);
   }
 
+  static renameLayer(session: EditorSession, layerId: string, nextName: string): EditorSession {
+    const trimmedName = nextName.trim();
+    if (trimmedName.length === 0) {
+      return session;
+    }
+
+    const nextLayers = EditorSessionService.changeLayer(
+      session.document.layers,
+      layerId,
+      (layer: EditorLayer) => {
+        const nextLayer = EditorSessionService.copyLayer(layer);
+        nextLayer.name = trimmedName;
+        return nextLayer;
+      }
+    );
+
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  static duplicateLayer(session: EditorSession, layerId: string): EditorSession {
+    const sourceIndex = EditorSessionService.findLayerIndex(session.document.layers, layerId);
+    if (sourceIndex < 0) {
+      return session;
+    }
+
+    const sourceLayer = session.document.layers[sourceIndex];
+    const duplicatedLayer = EditorSessionService.copyLayer(sourceLayer);
+    duplicatedLayer.id = `copy-${Date.now()}-${sourceLayer.id}`;
+    duplicatedLayer.name = `${sourceLayer.name}（副本）`;
+    duplicatedLayer.x = sourceLayer.x + 12;
+    duplicatedLayer.y = sourceLayer.y + 12;
+
+    const nextLayers = session.document.layers.slice();
+    nextLayers.splice(sourceIndex + 1, 0, duplicatedLayer);
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.layers = nextLayers;
+
+    return {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: duplicatedLayer.id,
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: true
+    };
+  }
+
+  static deleteLayer(session: EditorSession, layerId: string): EditorSession {
+    const sourceIndex = EditorSessionService.findLayerIndex(session.document.layers, layerId);
+    if (sourceIndex < 0) {
+      return session;
+    }
+
+    const sourceLayer = session.document.layers[sourceIndex];
+    if (sourceLayer.locked) {
+      return session;
+    }
+
+    if (session.document.layers.length <= 1) {
+      return session;
+    }
+
+    const nextLayers = session.document.layers.slice();
+    nextLayers.splice(sourceIndex, 1);
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.layers = nextLayers;
+
+    let nextSelectedLayerId = session.selectedLayerId;
+    if (nextSelectedLayerId === layerId) {
+      if (nextLayers.length > 0) {
+        const fallbackIndex = Math.min(sourceIndex, nextLayers.length - 1);
+        nextSelectedLayerId = nextLayers[fallbackIndex].id;
+      } else {
+        nextSelectedLayerId = '';
+      }
+    }
+
+    const nextSession: EditorSession = {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: nextSelectedLayerId,
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: true
+    };
+
+    if (nextSelectedLayerId === '') {
+      nextSession.selectedLayerId = nextDocument.layers.length > 0 ? nextDocument.layers[0].id : '';
+      return nextSession;
+    }
+
+    return nextSession;
+  }
+
+  static moveLayerOffset(session: EditorSession, layerId: string, deltaX: number, deltaY: number): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.x = layer.x + deltaX;
+      nextLayer.y = layer.y + deltaY;
+      return nextLayer;
+    });
+
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  static scaleLayer(session: EditorSession, layerId: string, deltaScale: number): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.scaleX = Math.max(0.2, Math.min(3, layer.scaleX + deltaScale));
+      nextLayer.scaleY = Math.max(0.2, Math.min(3, layer.scaleY + deltaScale));
+      return nextLayer;
+    });
+
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  static rotateLayer(session: EditorSession, layerId: string, deltaRotation: number): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.rotation = (layer.rotation + deltaRotation + 360) % 360;
+      return nextLayer;
+    });
+
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  static applyQuickCrop(session: EditorSession, layerId: string, mode: 'free' | 'square' | 'ratio16x9' | 'boundary'): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      const sourceWidth = layer.width > 0 ? layer.width : 1;
+      const sourceHeight = layer.height > 0 ? layer.height : 1;
+      const sourceRatio = sourceWidth / sourceHeight;
+
+      let nextWidth = sourceWidth;
+      let nextHeight = sourceHeight;
+      if (mode === 'square') {
+        const targetSide = Math.min(sourceWidth, sourceHeight);
+        nextWidth = targetSide;
+        nextHeight = targetSide;
+      } else if (mode === 'ratio16x9') {
+        if (sourceRatio > 16 / 9) {
+          nextWidth = sourceHeight * (16 / 9);
+          nextHeight = sourceHeight;
+        } else {
+          nextWidth = sourceWidth;
+          nextHeight = sourceWidth / (16 / 9);
+        }
+      } else if (mode === 'free') {
+        nextWidth = Math.max(120, sourceWidth * 0.9);
+        nextHeight = Math.max(80, sourceHeight * 0.9);
+      } else if (mode === 'boundary') {
+        nextWidth = sourceWidth * 0.96;
+        nextHeight = sourceHeight * 0.96;
+      }
+
+      const boundedWidth = Math.max(32, nextWidth);
+      const boundedHeight = Math.max(32, nextHeight);
+      nextLayer.width = Math.round(boundedWidth);
+      nextLayer.height = Math.round(boundedHeight);
+      nextLayer.x = Math.round(layer.x + (sourceWidth - boundedWidth) / 2);
+      nextLayer.y = Math.round(layer.y + (sourceHeight - boundedHeight) / 2);
+      nextLayer.name = `${layer.name} · 已裁剪`;
+      return nextLayer;
+    });
+
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  static addSampleLayer(session: EditorSession, sourceLayerId: string): EditorSession {
+    const sourceIndex = EditorSessionService.findLayerIndex(session.document.layers, sourceLayerId);
+    if (sourceIndex < 0) {
+      return session;
+    }
+
+    const sourceLayer = session.document.layers[sourceIndex];
+    const sampleLayer = EditorSessionService.copyLayer(sourceLayer);
+    sampleLayer.id = `sample-${Date.now()}-${sourceLayer.id}`;
+    sampleLayer.name = `印章样本 · ${sourceLayer.name}`;
+    sampleLayer.type = '印章样本';
+    sampleLayer.color = '#FDE68A';
+    sampleLayer.x = sourceLayer.x + 14;
+    sampleLayer.y = sourceLayer.y + 14;
+    sampleLayer.opacity = Math.max(0.3, sourceLayer.opacity * 0.7);
+    sampleLayer.locked = false;
+
+    const nextLayers = session.document.layers.slice();
+    nextLayers.splice(sourceIndex + 1, 0, sampleLayer);
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.layers = nextLayers;
+
+    return {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: sampleLayer.id,
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: true
+    };
+  }
+
+  static addTextGuideLayer(session: EditorSession, text: string): EditorSession {
+    const textLayer = EditorSessionService.createTextStubLayer(session.document.layers.length + 1, text);
+    const nextLayers = session.document.layers.slice();
+    nextLayers.push(textLayer);
+
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.layers = nextLayers;
+
+    return {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: textLayer.id,
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: true
+    };
+  }
+
+  static tagLayer(session: EditorSession, layerId: string, tag: string, color = '#A78BFA'): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      if (nextLayer.type === tag) {
+        return nextLayer;
+      }
+      nextLayer.type = tag;
+      nextLayer.color = color;
+      nextLayer.name = `${layer.name}（${tag}）`;
+      return nextLayer;
+    });
+
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  static annotateLayerOpacityHint(session: EditorSession, layerId: string, deltaOpacity: number): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.opacity = Math.max(0.2, Math.min(1, layer.opacity + deltaOpacity));
+      return nextLayer;
+    });
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
   static markSaved(session: EditorSession): EditorSession {
     const nextDocument = EditorSessionService.copyDocument(session.document);
     nextDocument.documentVersion = session.document.documentVersion + 1;
@@ -232,7 +474,7 @@ export class EditorSessionService {
       document,
       viewport: defaultViewport,
       selectedLayerId: document.layers[0].id,
-      activeTool: '移动',
+      activeTool: '浏览',
       activePanel: '图层',
       dirty: false
     };
@@ -261,17 +503,16 @@ export class EditorSessionService {
 
   private static createStarterLayers(): EditorLayer[] {
     const backgroundMeta = EditorSessionService.createLayerMeta('背景', 1);
-    const shapeMeta = EditorSessionService.createLayerMeta('形状', 2);
 
     const backgroundLayer: EditorLayer = {
       id: 'background-1',
-      name: '空白背景',
+      name: '背景',
       type: '背景',
       visible: true,
       locked: true,
       opacity: 1,
       assetUri: '',
-      color: '#E2E8F0',
+      color: '#FFFFFF',
       x: backgroundMeta.x,
       y: backgroundMeta.y,
       width: backgroundMeta.width,
@@ -281,72 +522,12 @@ export class EditorSessionService {
       scaleY: backgroundMeta.scaleY,
       blendMode: backgroundMeta.blendMode
     };
-
-    const shapeLayer: EditorLayer = {
-      id: 'shape-1',
-      name: '形状图层',
-      type: '形状',
-      visible: true,
-      locked: false,
-      opacity: 0.86,
-      assetUri: '',
-      color: '#2563EB',
-      x: shapeMeta.x,
-      y: shapeMeta.y,
-      width: shapeMeta.width,
-      height: shapeMeta.height,
-      rotation: shapeMeta.rotation,
-      scaleX: shapeMeta.scaleX,
-      scaleY: shapeMeta.scaleY,
-      blendMode: shapeMeta.blendMode
-    };
-
-    return [backgroundLayer, shapeLayer];
+    return [backgroundLayer];
   }
 
   private static createImportedAssetLayers(asset: ImportedAsset): EditorLayer[] {
     const assetLayer = EditorSessionService.createAssetLayer(asset, 1);
-    const adjustmentMeta = EditorSessionService.createLayerMeta('调整', 4);
-    const textMeta = EditorSessionService.createLayerMeta('文字', 5);
-    const adjustmentLayer: EditorLayer = {
-      id: 'adjustment-1',
-      name: '基础调色',
-      type: '调整',
-      visible: true,
-      locked: false,
-      opacity: 0.72,
-      assetUri: '',
-      color: '#10B981',
-      x: adjustmentMeta.x,
-      y: adjustmentMeta.y,
-      width: adjustmentMeta.width,
-      height: adjustmentMeta.height,
-      rotation: adjustmentMeta.rotation,
-      scaleX: adjustmentMeta.scaleX,
-      scaleY: adjustmentMeta.scaleY,
-      blendMode: adjustmentMeta.blendMode
-    };
-
-    const textLayer: EditorLayer = {
-      id: 'text-1',
-      name: '文字标记',
-      type: '文字',
-      visible: true,
-      locked: false,
-      opacity: 0.9,
-      assetUri: '',
-      color: '#F97316',
-      x: textMeta.x,
-      y: textMeta.y,
-      width: textMeta.width,
-      height: textMeta.height,
-      rotation: textMeta.rotation,
-      scaleX: textMeta.scaleX,
-      scaleY: textMeta.scaleY,
-      blendMode: textMeta.blendMode
-    };
-
-    return [assetLayer, adjustmentLayer, textLayer];
+    return [assetLayer];
   }
 
   private static createAssetLayer(asset: ImportedAsset, index: number): EditorLayer {
@@ -386,6 +567,30 @@ export class EditorSessionService {
       scaleX: DEFAULT_SCALE,
       scaleY: DEFAULT_SCALE,
       blendMode: DEFAULT_BLEND_MODE
+    };
+  }
+
+  private static createTextStubLayer(index: number, text: string): EditorLayer {
+    const meta = EditorSessionService.createLayerMeta('文本', index);
+    const safeText = text.trim().length > 0 ? text : '标题';
+
+    return {
+      id: `text-${Date.now()}-${index}`,
+      name: safeText,
+      type: '文本',
+      visible: true,
+      locked: false,
+      opacity: 0.9,
+      assetUri: '',
+      color: '#A5B4FC',
+      x: meta.x + 20,
+      y: meta.y + 20,
+      width: Math.max(120, safeText.length * 12 + 20),
+      height: 46,
+      rotation: meta.rotation,
+      scaleX: meta.scaleX,
+      scaleY: meta.scaleY,
+      blendMode: meta.blendMode
     };
   }
 

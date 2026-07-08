@@ -1,20 +1,42 @@
-import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { resolveLumenTheme } from '../constants/LumenTheme';
+import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { Configuration } from '@ohos.app.ability.Configuration';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
-import { LUMEN_DARK_THEME, LUMEN_LIGHT_THEME } from '../constants/LumenTheme';
+import { NativeRawBootstrap } from '../services/raw/NativeRawBootstrap';
 
 const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
+// AppStorage 中存储系统深浅色模式的键名，页面层用 @StorageProp 同名绑定。
+const STORAGE_KEY_DARK_MODE = 'lumenIsDarkMode';
 
 // EntryAbility 负责应用启动和窗口生命周期。编辑引擎初始化不要放在这里，
 // 这样启动更快，也方便后续单独测试 RAW 和渲染模块。
+//
+// 主题采用“系统跟随”策略：启动与系统切换时把颜色模式写入 AppStorage，
+// 页面层通过 @StorageProp 同步刷新主题，无需页面自行反射 Context，
+// 规避 ArkTS 23 对 Context 反射访问的限制。
 export default class EntryAbility extends UIAbility {
+  // 持有主窗口引用，便于 onConfigurationUpdate 时刷新系统栏配色。
+  private mainWindow: window.Window | null = null;
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    // 启动时优先初始化本地原生能力挂接，避免进入页面后再做一次性探测。
+    NativeRawBootstrap.init();
+    // 启动即把系统颜色模式写入 AppStorage，页面层首帧就能拿到正确主题。
+    AppStorage.setOrCreate<boolean>(STORAGE_KEY_DARK_MODE, this.readIsDarkModeFromContext());
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability created');
   }
 
+  // 系统切换深浅色等配置时回调，这里只关心 colorMode，实时同步到页面层。
+  onConfigurationUpdate(newConfig: Configuration): void {
+    const isDark = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    AppStorage.setOrCreate<boolean>(STORAGE_KEY_DARK_MODE, isDark);
+    this.applySystemBarTheme(isDark);
+    hilog.info(LOG_DOMAIN, LOG_TAG, 'Configuration updated, dark mode: %{public}s', String(isDark));
+  }
+
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    // M2 先保留系统分享、碰一碰、自由流转等二次拉起入口；真实素材解析放到 ImportService 适配层。
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability received new want: %{public}s', JSON.stringify(want));
   }
 
@@ -37,48 +59,56 @@ export default class EntryAbility extends UIAbility {
   }
 
   private configureMainWindow(windowStage: window.WindowStage): void {
-    // M0 启动台先把系统栏颜色和页面底色统一，避免平板横屏时出现上下两条白边。
-    // 真正编辑器阶段再根据画布模式决定是否进入完全沉浸式。
+    // 启动时统一系统栏与底色，避免横屏和不同主题下出现窗口边缘视觉抖动。
     const isDarkMode = this.readIsDarkModeFromContext();
-    const theme = isDarkMode ? LUMEN_DARK_THEME : LUMEN_LIGHT_THEME;
     windowStage.getMainWindow((error, mainWindow) => {
       if (error.code) {
         hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to get main window: %{public}s', JSON.stringify(error));
         return;
       }
 
+      this.mainWindow = mainWindow;
       mainWindow.setWindowLayoutFullScreen(true).then(() => {
         hilog.info(LOG_DOMAIN, LOG_TAG, 'Window layout full screen enabled');
       }).catch((layoutError: Error) => {
         hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to enable full screen layout: %{public}s', JSON.stringify(layoutError));
       });
 
-      mainWindow.setWindowSystemBarProperties({
-        statusBarColor: theme.background,
-        navigationBarColor: theme.background,
-        statusBarContentColor: theme.textPrimary,
-        navigationBarContentColor: theme.textPrimary
-      });
+      this.applySystemBarTheme(isDarkMode);
     });
   }
 
+  // 系统栏跟随主题刷新；深浅切换时不重新拿窗口，复用启动时缓存的主窗口。
+  private applySystemBarTheme(isDarkMode: boolean): void {
+    if (this.mainWindow === null) {
+      return;
+    }
+    // setWindowSystemBarProperties 在参数异常时可能同步抛错，包裹 try/catch 避免阻塞主题切换流程。
+    try {
+      const theme = resolveLumenTheme(isDarkMode);
+      this.mainWindow.setWindowSystemBarProperties({
+        statusBarColor: theme.topBar,
+        navigationBarColor: theme.statusBar,
+        statusBarContentColor: theme.textPrimary,
+        navigationBarContentColor: theme.textPrimary
+      });
+    } catch (e) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to apply system bar theme: %{public}s', JSON.stringify(e));
+    }
+  }
+
   private readIsDarkModeFromContext(): boolean {
-    const hostContext = this.context as unknown as Record<string, unknown>;
-    const hostConfig = (hostContext['config'] as unknown as Record<string, unknown>) ?? undefined;
-    if (hostConfig === undefined) {
+    // 通过 context.config.colorMode 读取系统颜色模式，这是 AbilityContext 的标准 API，
+    // 不涉及反射，API 23 可稳定使用。
+    try {
+      const config = this.context?.config;
+      if (config === undefined || config === null) {
+        return false;
+      }
+      return config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    } catch (e) {
+      // 读取失败时回退浅色，避免阻塞启动。
       return false;
     }
-
-    const rawColorMode = hostConfig['colorMode'];
-    if (typeof rawColorMode === 'string') {
-      return rawColorMode.toLowerCase() === 'dark';
-    }
-
-    if (typeof rawColorMode === 'number') {
-      // API 文档里 colorMode 常见为 number 枚举，不同版本常量值存在差异。
-      return rawColorMode === 2 || rawColorMode === 3;
-    }
-
-    return false;
   }
 }

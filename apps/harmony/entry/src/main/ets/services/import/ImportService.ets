@@ -15,7 +15,7 @@ interface ImportFileStat {
 export class ImportService {
   static async pickFromPhotoLibrary(): Promise<ImportedAsset | undefined> {
     const selectOptions = new photoAccessHelper.PhotoSelectOptions();
-    // 图库入口只验证图片路径；RAW 和相机专业格式保留给文件选择器入口。
+    // 图库入口优先普通图片；RAW 与相机 RAW 格式在文件入口处理。
     selectOptions.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
     selectOptions.maxSelectNumber = 1;
     selectOptions.maxPhotoSelectNumber = 1;
@@ -82,7 +82,7 @@ export class ImportService {
         modifiedTimeSeconds: stat.mtime
       };
     } catch (error) {
-      // Picker 返回的 URI 在部分模拟器上可能只能临时访问；失败时仍保留 URI 供门禁验证。
+      // Picker 返回的 URI 在部分运行环境只能临时访问；失败时仍保留 URI 供后续恢复尝试。
       return {
         sizeBytes: 0,
         modifiedTimeSeconds: 0
@@ -101,7 +101,7 @@ export class ImportService {
     try {
       return decodeURIComponent(uri);
     } catch (error) {
-      // 部分系统 URI 可能包含非标准转义，解析失败时保留原始 URI，不能中断导入门禁。
+      // 部分系统 URI 可能包含非标准转义，解析失败时保留原始 URI，避免中断导入流程。
       return uri;
     }
   }

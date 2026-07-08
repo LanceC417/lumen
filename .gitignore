@@ -33,3 +33,6 @@ local.properties
 # Local editor state
 .idea/
 .vscode/
+
+# Local tool caches
+.workbuddy/

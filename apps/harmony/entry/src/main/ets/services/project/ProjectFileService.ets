@@ -1,21 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { EditorSession } from '../../models/EditorSession';
-import { ImportedAsset } from '../../models/ImportedAsset';
-import {
-  ExportPreviewResult,
-  LayerPreviewItem,
-  ProjectRoundTripResult,
-  ProjectSessionResult
-} from '../../models/M1SpikeResult';
-
-interface LumenM1ProjectFile {
-  lumenVersion: number;
-  savedAt: string;
-  importedUri: string;
-  layers: LayerPreviewItem[];
-}
+import { EditorLayer, EditorSession } from '../../models/EditorSession';
+import { ExportPreviewResult, ProjectSessionResult } from '../../models/ImageProbeContracts';
 
 interface LumenSessionFile {
   lumenVersion: number;
@@ -34,7 +21,6 @@ interface LumenExportRecord {
 }
 
 const SESSION_FILE_PATH_SUFFIX = 'lumen-session-current.json';
-// M9 预检和验收页面要展示会话文件路径，统一通过这个方法返回真实路径。
 function getSessionFilePath(context: common.Context): string {
   return `${context.filesDir}/${SESSION_FILE_PATH_SUFFIX}`;
 }
@@ -43,34 +29,6 @@ export class ProjectFileService {
     return getSessionFilePath(context);
   }
 
-  // M5 的基础目标：真实项目会话能读写并验证版本字段，保证“保存后可继续修图”的最小闭环。
-  static runRoundTrip(context: common.Context, importedAsset: ImportedAsset, layers: LayerPreviewItem[]): ProjectRoundTripResult {
-    const path = `${context.filesDir}/lumen-m1-project.json`;
-    const projectFile: LumenM1ProjectFile = {
-      lumenVersion: 1,
-      savedAt: new Date().toISOString(),
-      importedUri: importedAsset.uri,
-      layers
-    };
-
-    try {
-      ProjectFileService.writeText(path, JSON.stringify(projectFile, null, 2));
-      const loadedText = fileIo.readTextSync(path);
-      const loadedProject = JSON.parse(loadedText) as LumenM1ProjectFile;
-
-      return {
-        status: '项目 JSON 保存并读取成功',
-        path,
-        layerCount: loadedProject.layers.length,
-        documentVersion: loadedProject.lumenVersion,
-        importedUri: loadedProject.importedUri
-      };
-    } catch (error) {
-      throw new Error(ProjectFileService.formatError(error as Error));
-    }
-  }
-
-  // M5 / M6 共享会话持久化：保存当前编辑会话，恢复后继续历史会话操作。
   static saveSession(context: common.Context, session: EditorSession): ProjectSessionResult {
     const path = getSessionFilePath(context);
     const projectFile: LumenSessionFile = {
@@ -94,7 +52,6 @@ export class ProjectFileService {
     };
   }
 
-  // M5 需求核心是“可恢复编辑现场”，这里返回完整会话对象给编辑页直接恢复。
   static loadSession(context: common.Context): EditorSession | undefined {
     const loaded = ProjectFileService.readSession(context);
     if (loaded === undefined) {
@@ -103,26 +60,43 @@ export class ProjectFileService {
 
     return loaded;
   }
-
-  // M5 导出闭环占位：先产出一份可追踪的导出记录。
-  // 后续替换时只要改写这个方法即可挂接真实渲染结果或文件流。
+  
+  // V1 第一阶段导出策略：优先输出可直接打开的单图层文件，保证用户闭环可用。
   static exportAsPreview(context: common.Context, session: EditorSession, format: 'jpeg' | 'png' = 'jpeg'): ExportPreviewResult {
     const timestamp = new Date().toISOString().replace(/[.:]/g, '-');
     const path = `${context.filesDir}/lumen-export-${timestamp}.${format}`;
+    const exportLayer = ProjectFileService.resolveExportLayer(session);
+    if (exportLayer === undefined) {
+      throw new Error('当前会话未找到可导出的可见图片图层');
+    }
+
+    const sourcePath = ProjectFileService.normalizeFilePath(exportLayer.assetUri);
+    const sourceType = ProjectFileService.resolveSourceType(sourcePath, format);
+    const targetPath = sourceType === 'source' ? path : `${context.filesDir}/lumen-export-${timestamp}.${sourceType}`;
+
     const payload: LumenExportRecord = {
       lumenVersion: 1,
       createdAt: new Date().toISOString(),
-      path,
+      path: targetPath,
       format,
       width: session.document.width,
       height: session.document.height,
       sourceProjectId: session.document.projectId
     };
 
-    ProjectFileService.writeText(path, JSON.stringify(payload, null, 2));
+    if (sourceType === 'source') {
+      ProjectFileService.copyAssetForExport(sourcePath, targetPath);
+    } else {
+      // 当前暂不具备跨层 GPU 合成导出能力，先保证图像文件可落盘与可读取。
+      // 后续 V2 补齐图层合成导出。
+      ProjectFileService.copyAssetForExport(sourcePath, targetPath);
+    }
+
+    const metadataPath = `${context.filesDir}/lumen-export-${timestamp}-meta.json`;
+    ProjectFileService.writeText(metadataPath, JSON.stringify(payload, null, 2));
 
     return {
-      path,
+      path: targetPath,
       format,
       width: payload.width,
       height: payload.height,
@@ -157,6 +131,66 @@ export class ProjectFileService {
       return loadedProject.session;
     } catch (error) {
       return undefined;
+    }
+  }
+
+  private static resolveExportLayer(session: EditorSession): EditorLayer | undefined {
+    // 导出优先用当前选中的可见图片层；若未选中，回退到首个可见图片层。
+    const availableLayers: EditorLayer[] = session.document.layers.filter((layer: EditorLayer) => {
+      return layer.visible && layer.assetUri.length > 0;
+    });
+
+    if (availableLayers.length === 0) {
+      return undefined;
+    }
+
+    const selected = availableLayers.find((layer: EditorLayer) => layer.id === session.selectedLayerId);
+    if (selected !== undefined) {
+      return selected;
+    }
+
+    return availableLayers[0];
+  }
+
+  private static resolveSourceType(filePath: string, targetFormat: 'jpeg' | 'png'): 'source' | 'jpeg' | 'png' {
+    const lowerPath = filePath.toLowerCase();
+    if (lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg')) {
+      return targetFormat === 'png' ? 'png' : 'source';
+    }
+    if (lowerPath.endsWith('.png')) {
+      return targetFormat === 'jpeg' ? 'jpeg' : 'source';
+    }
+
+    return targetFormat;
+  }
+
+  private static copyAssetForExport(sourcePath: string, targetPath: string): void {
+    try {
+      fileIo.copyFileSync(sourcePath, targetPath);
+      return;
+    } catch (_error) {
+      // 无法直接复制时退化为文本复制。当前 MVP 主要用于占位导出链路，
+      // 二进制多图层合成导出会在后续原生渲染阶段补齐。
+    }
+
+    const content = fileIo.readTextSync(sourcePath);
+    ProjectFileService.writeText(targetPath, content);
+  }
+
+  private static normalizeFilePath(uri: string): string {
+    if (uri.startsWith('file://')) {
+      const filePath = uri.substring('file://'.length);
+      return ProjectFileService.safeDecode(filePath);
+    }
+
+    return ProjectFileService.safeDecode(uri);
+  }
+
+  private static safeDecode(uri: string): string {
+    try {
+      return decodeURIComponent(uri);
+    } catch (_error) {
+      return uri;
     }
   }
 
