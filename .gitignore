@@ -36,3 +36,6 @@ local.properties
 
 # Local tool caches
 .workbuddy/
+
+# Design system (local only, synced via DesignSync)
+lumen-ui-design/
