@@ -1298,6 +1298,8 @@ struct Index {
           .fontSize(22)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
       Blank()
@@ -1305,6 +1307,9 @@ struct Index {
       Text(subtitle)
         .fontSize(LUMEN_METRICS.fontMd)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 260 })
     }
     .width('100%')
     .padding({ left: LUMEN_METRICS.spaceXl, right: LUMEN_METRICS.spaceXl, top: LUMEN_METRICS.spaceLg, bottom: LUMEN_METRICS.spaceSm })
@@ -1325,11 +1330,13 @@ struct Index {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.themeTokens().textPrimary)
                 .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
 
               Text('统一素材导入入口，图片与 RAW 由你在系统选择器中决定。跨设备接续与碰一碰导入保留为系统级无感能力。')
                 .fontSize(LUMEN_METRICS.fontLg)
                 .fontColor(this.themeTokens().textSecondary)
                 .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
 
               Row({ space: LUMEN_METRICS.spaceMd }) {
                 this.primaryButton('导入素材（图片 / RAW）', this.activeImportAction === '', () => {
@@ -1378,6 +1385,8 @@ struct Index {
                       .fontSize(LUMEN_METRICS.fontLg)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(this.themeTokens().textPrimary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                     Text(this.editorSession.dirty ? '未保存' : '已保存')
                       .fontSize(LUMEN_METRICS.fontXs)
@@ -1392,10 +1401,14 @@ struct Index {
                       .fontSize(LUMEN_METRICS.fontXl)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(this.themeTokens().textPrimary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                     Text(`${this.editorSession.document.layers.length} 个图层 · ${this.editorSession.document.colorProfile}`)
                       .fontSize(LUMEN_METRICS.fontMd)
                       .fontColor(this.themeTokens().textSecondary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }
                   .alignItems(HorizontalAlign.Start)
 
@@ -1483,28 +1496,40 @@ struct Index {
   // 通用强调按钮：实心强调色，用于主操作。
   @Builder
   private primaryButton(label: string, enabled: boolean, action: () => void) {
-    Button(label)
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Text(label)
+        .fontSize(LUMEN_METRICS.fontMd)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.themeTokens().accentText)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 176 })
+    }
       .enabled(enabled)
       .backgroundColor(this.themeTokens().accent)
-      .fontColor(this.themeTokens().accentText)
-      .fontSize(LUMEN_METRICS.fontMd)
-      .fontWeight(FontWeight.Medium)
       .height(40)
       .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
       .borderRadius(LUMEN_METRICS.radiusMd)
+      .constraintSize({ maxWidth: 220 })
       .onClick(() => action())
   }
 
   // 通用次级按钮：浅底，用于辅助操作。
   @Builder
   private ghostButton(label: string, action: () => void) {
-    Button(label)
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Text(label)
+        .fontSize(LUMEN_METRICS.fontMd)
+        .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 156 })
+    }
       .backgroundColor(this.themeTokens().control)
-      .fontColor(this.themeTokens().textPrimary)
-      .fontSize(LUMEN_METRICS.fontMd)
       .height(40)
       .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
       .borderRadius(LUMEN_METRICS.radiusMd)
+      .constraintSize({ maxWidth: 200 })
       .onClick(() => action())
   }
 
@@ -1538,6 +1563,8 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontXs)
         .fontColor(active ? this.themeTokens().iconActive : this.themeTokens().textTertiary)
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: LUMEN_METRICS.toolButton + 12 })
     }
     .onClick(() => action())
   }
@@ -1550,6 +1577,8 @@ struct Index {
           .fontSize(LUMEN_METRICS.fontLg)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         Text(summary)
           .fontSize(LUMEN_METRICS.fontSm)
@@ -1585,6 +1614,8 @@ struct Index {
       Text(title)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(detail)
         .fontSize(LUMEN_METRICS.fontSm)
@@ -1606,6 +1637,8 @@ struct Index {
       Text(title)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(detail)
         .fontSize(LUMEN_METRICS.fontMd)
@@ -1628,6 +1661,8 @@ struct Index {
       Text(title)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(detail)
         .fontSize(LUMEN_METRICS.fontMd)
@@ -1650,6 +1685,8 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontXl)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(detail)
         .fontSize(LUMEN_METRICS.fontSm)
@@ -1820,10 +1857,16 @@ struct Index {
         Text(this.getCurrentToolDefinition().section)
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.themeTokens().textTertiary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: LUMEN_METRICS.railWidth - 12 })
         Text(this.getCurrentToolDefinition().name)
           .fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: LUMEN_METRICS.railWidth - 12 })
       }
       .padding({ top: LUMEN_METRICS.spaceSm })
       .border({ width: { top: 1 }, color: this.themeTokens().divider })
@@ -1903,6 +1946,9 @@ struct Index {
         Text(this.editorSession.activeTool)
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.themeTokens().textTertiary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 72 })
         Text(this.hasImportedAsset ? this.importedAsset.fileName : '空白项目')
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.themeTokens().textDisabled)
@@ -1956,14 +2002,20 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontTitle)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(`${this.editorSession.document.width} x ${this.editorSession.document.height} · ${this.editorSession.document.colorProfile}`)
         .fontSize(LUMEN_METRICS.fontMd)
         .fontColor(this.themeTokens().textSecondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text('导入素材，或保持空白画布开始布局。')
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .justifyContent(FlexAlign.Center)
     .width('100%')
@@ -2038,6 +2090,8 @@ struct Index {
         Text(label)
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(active ? this.themeTokens().iconActive : this.themeTokens().textSecondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }
     .layoutWeight(1)
@@ -2115,6 +2169,8 @@ struct Index {
           .fontSize(LUMEN_METRICS.fontLg)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         Blank()
 
@@ -2208,6 +2264,9 @@ struct Index {
       Text(label)
         .fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 58 })
     }
     .layoutWeight(1)
     .alignItems(HorizontalAlign.Center)
@@ -2220,6 +2279,8 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontLg)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       this.importInfoRow('当前工具', this.editorSession.activeTool)
       this.importInfoRow('已选图层', this.getEditorLayerName(this.editorSession.selectedLayerId))
@@ -2234,6 +2295,8 @@ struct Index {
           .fontSize(LUMEN_METRICS.fontMd)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         if (this.isEditingLayerName) {
           TextInput({ placeholder: '输入图层名称', text: this.layerNameDraft })
@@ -2335,6 +2398,8 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontMd)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(this.getCurrentToolDefinition().description)
         .fontSize(LUMEN_METRICS.fontSm)
@@ -2359,6 +2424,8 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontMd)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(this.getToolQuickActions(), (action: string) => {
@@ -2391,10 +2458,14 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontLg)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(this.continuationStatus)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().success)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Row({ space: LUMEN_METRICS.spaceSm }) {
         this.primaryButton('保存现场', true, () => {
@@ -2428,10 +2499,14 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontLg)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(this.touchImportStatus)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().success)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       this.ghostButton('接收近场候选', () => {
         this.receiveRecentCrossDeviceCandidate();
@@ -2469,15 +2544,21 @@ struct Index {
         .fontSize(LUMEN_METRICS.fontLg)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text('保留一条简单的支持入口，方便收集问题与产品建议。')
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text('照片信息')
         .fontSize(LUMEN_METRICS.fontMd)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.themeTokens().textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Row({ space: LUMEN_METRICS.spaceSm }) {
         this.primaryButton(this.hasImportedAsset ? '读取照片信息' : '导入后可读取', this.hasImportedAsset && this.activeImportAction === '', () => {
@@ -2519,6 +2600,8 @@ struct Index {
         Text('导入素材后可读取基础信息。')
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.themeTokens().textTertiary)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
       Column({ space: LUMEN_METRICS.spaceSm }) {
@@ -2526,6 +2609,8 @@ struct Index {
           .fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         this.feedbackTypeOptions()
 
@@ -2584,6 +2669,9 @@ struct Index {
       Text(this.editorSession.activeTool)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 72 })
 
       Text(this.getEditorLayerName(this.editorSession.selectedLayerId))
         .fontSize(LUMEN_METRICS.fontSm)
@@ -2595,6 +2683,9 @@ struct Index {
       Text(`${this.editorSession.document.layers.length} 图层`)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 72 })
     }
     .width('100%')
     .height(28)
@@ -2610,6 +2701,8 @@ struct Index {
         .width(64)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text(value)
         .fontSize(LUMEN_METRICS.fontSm)

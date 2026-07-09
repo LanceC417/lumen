@@ -68,13 +68,22 @@ export default class EntryAbility extends UIAbility {
       }
 
       this.mainWindow = mainWindow;
-      mainWindow.setWindowLayoutFullScreen(true).then(() => {
-        hilog.info(LOG_DOMAIN, LOG_TAG, 'Window layout full screen enabled');
-      }).catch((layoutError: Error) => {
-        hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to enable full screen layout: %{public}s', JSON.stringify(layoutError));
-      });
-
+      this.enterImmersiveFullScreen(mainWindow);
       this.applySystemBarTheme(isDarkMode);
+    });
+  }
+
+  private enterImmersiveFullScreen(mainWindow: window.Window): void {
+    // setWindowLayoutFullScreen 只让内容延伸到系统栏区域，不会主动隐藏状态栏。
+    // Lumen 是专业编辑器工作区，进入应用后应完整占用屏幕，因此这里同步隐藏状态栏和导航栏。
+    const hiddenSystemBars: Array<'status' | 'navigation'> = [];
+    mainWindow.setWindowLayoutFullScreen(true).then(() => {
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'Window layout full screen enabled');
+      return mainWindow.setWindowSystemBarEnable(hiddenSystemBars);
+    }).then(() => {
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'System bars hidden for immersive editor shell');
+    }).catch((layoutError: Error) => {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to enter immersive full screen: %{public}s', JSON.stringify(layoutError));
     });
   }
 
@@ -83,6 +92,7 @@ export default class EntryAbility extends UIAbility {
     if (this.mainWindow === null) {
       return;
     }
+    this.enterImmersiveFullScreen(this.mainWindow);
     // setWindowSystemBarProperties 在参数异常时可能同步抛错，包裹 try/catch 避免阻塞主题切换流程。
     try {
       const theme = resolveLumenTheme(isDarkMode);
