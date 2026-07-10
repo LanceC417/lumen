@@ -93,8 +93,13 @@ const FEEDBACK_TYPE_OPTIONS: FeedbackTypeOption[] = [
 const EDITOR_TOOLS: EditorToolDefinition[] = [
   {
     name: '浏览',
-    description: '用于查看、缩放和拖动画布。',
+    description: '查看与导航画布。',
     section: '浏览'
+  },
+  {
+    name: '移动',
+    description: '调整选中图层的位置。',
+    section: '变换'
   },
   {
     name: '裁剪',
@@ -151,7 +156,11 @@ interface ToolQuickActionSection {
 const EDITOR_TOOL_QUICK_ACTIONS: ToolQuickActionSection[] = [
   {
     toolName: '浏览',
-    actions: ['适配窗口', '重置画布', '标注参考线']
+    actions: []
+  },
+  {
+    toolName: '移动',
+    actions: []
   },
   {
     toolName: '裁剪',
@@ -224,6 +233,10 @@ struct Index {
   @State private sessionRecoveredLayerCountText: string = '尚未读取';
   @State private sessionRecoveredImportedUriText: string = '尚未读取';
   @State private exportRecords: string[] = [];
+  @State private showExportDialog: boolean = false;
+  @State private exportFormat: 'jpeg' | 'png' = 'jpeg';
+  @State private showFeedbackDialog: boolean = false;
+  @State private swipedLayerId: string = '';
   @State private canUndo: boolean = false;
   @State private canRedo: boolean = false;
   @State private importEventText: string = '未上报';
@@ -241,6 +254,10 @@ struct Index {
   @State private activePanInputType: 'touch' | 'stylus' = 'touch';
   private lastPanOffsetX: number = 0;
   private lastPanOffsetY: number = 0;
+  private canvasPinchStartZoom: number = 1;
+  private layerLastPanOffsetX: number = 0;
+  private layerLastPanOffsetY: number = 0;
+  private layerGestureChanged: boolean = false;
   // 笔端位移速率优化参数：降低 M-Pencil 在高压感采样下的“跳动/过冲”。
   private readonly penPanStepLimitPx: number = 24;
   private readonly penPanScaleTouch: number = 1;
@@ -313,8 +330,8 @@ struct Index {
   }
 
   private updatePanInputModeFromEvent(event: GestureEvent | TouchEvent): void {
-    // 先统一按 touch 处理，避免依赖 ArkTS 23 下未稳定暴露的输入源字段。
-    this.activePanInputType = 'touch';
+    // API 23 已稳定暴露 sourceTool，可区分手指与 M-Pencil，并为笔迹工具保留独立分支。
+    this.activePanInputType = event.sourceTool === SourceTool.Pen ? 'stylus' : 'touch';
   }
 
   // 限制每次增量步长，减少 M-Pencil 采样抖动导致的过大偏移。
@@ -514,6 +531,13 @@ struct Index {
     this.currentView = 'editor';
   }
 
+  private createBlankLayer(): void {
+    const nextSession = EditorSessionService.addBlankLayer(this.editorSession);
+    this.updateEditorSession(nextSession);
+    this.syncSelectedLayerDraft(nextSession);
+    this.editorStatusMessage = `已新建空白图层：${this.getEditorLayerName(nextSession.selectedLayerId)}`;
+  }
+
   private selectEditorTool(toolName: string): void {
     const tool = EDITOR_TOOLS.find((item: EditorToolDefinition) => item.name === toolName);
     if (tool === undefined) {
@@ -521,7 +545,9 @@ struct Index {
       return;
     }
 
-    const nextSession = EditorSessionService.updateTool(this.editorSession, toolName);
+    const toolSession = EditorSessionService.updateTool(this.editorSession, toolName);
+    // 工具切换后打开检查器，让右侧面板始终显示当前工具可执行的真实操作。
+    const nextSession = EditorSessionService.updateActivePanel(toolSession, '检查器');
     this.updateEditorSession(nextSession, false);
     this.editorStatusMessage = `${tool.name}：${tool.description}`;
   }
@@ -592,6 +618,11 @@ struct Index {
     return `${Math.round(layer.opacity * 100)}%`;
   }
 
+  private getSelectedEditorLayerOpacityValue(): number {
+    const layer = this.getEditorLayer(this.editorSession.selectedLayerId);
+    return layer === undefined ? 100 : Math.round(layer.opacity * 100);
+  }
+
   private getSelectedEditorLayerRotationText(): string {
     const layer = this.getEditorLayer(this.editorSession.selectedLayerId);
     if (layer === undefined) {
@@ -619,7 +650,7 @@ struct Index {
   private getToolQuickActions(): string[] {
     const matched = EDITOR_TOOL_QUICK_ACTIONS.find((item: ToolQuickActionSection) => item.toolName === this.editorSession.activeTool);
     if (matched === undefined) {
-      return ['适配窗口', '重置画布'];
+      return [];
     }
     return matched.actions;
   }
@@ -793,7 +824,7 @@ struct Index {
   }
 
   private normalizeActivePanel(panelName: string): string {
-    return panelName === '属性' ? '检查器' : panelName;
+    return panelName === '' || panelName === '属性' ? '检查器' : panelName;
   }
 
   private zoomEditorCanvas(delta: number): void {
@@ -804,7 +835,7 @@ struct Index {
       offsetY: this.editorSession.viewport.offsetY,
       rotation: this.editorSession.viewport.rotation
     });
-    this.updateEditorSession(nextSession);
+    this.updateEditorSession(nextSession, false);
   }
 
   private resetEditorCanvas(): void {
@@ -814,9 +845,93 @@ struct Index {
       offsetY: 0,
       rotation: 0
     });
-    this.updateEditorSession(resetSession);
+    this.updateEditorSession(resetSession, false);
     this.editorLastPanOffsetX = 0;
     this.editorLastPanOffsetY = 0;
+    this.editorStatusMessage = '画布已恢复为 100%';
+  }
+
+  private startCanvasPinch(): void {
+    this.canvasPinchStartZoom = this.editorSession.viewport.zoom;
+  }
+
+  private updateCanvasPinch(event: GestureEvent): void {
+    const nextZoom = Math.max(0.25, Math.min(4, this.canvasPinchStartZoom * event.scale));
+    this.updateEditorSession(EditorSessionService.updateViewport(this.editorSession, {
+      zoom: nextZoom,
+      offsetX: this.editorSession.viewport.offsetX,
+      offsetY: this.editorSession.viewport.offsetY,
+      rotation: this.editorSession.viewport.rotation
+    }), false);
+  }
+
+  private finishCanvasPinch(): void {
+    this.editorStatusMessage = `画布缩放：${Math.round(this.editorSession.viewport.zoom * 100)}%`;
+  }
+
+  private startLayerMove(layer: EditorLayer, event: GestureEvent): void {
+    if (this.editorSession.activeTool !== '移动' || layer.locked) {
+      return;
+    }
+    this.updatePanInputModeFromEvent(event);
+    this.layerLastPanOffsetX = 0;
+    this.layerLastPanOffsetY = 0;
+    this.layerGestureChanged = false;
+    if (this.editorSession.selectedLayerId !== layer.id) {
+      const selectedSession = EditorSessionService.updateSelectedLayer(this.editorSession, layer.id);
+      this.updateEditorSession(selectedSession, false);
+      this.syncSelectedLayerDraft(selectedSession);
+    }
+  }
+
+  private updateLayerMove(layer: EditorLayer, event: GestureEvent): void {
+    if (this.editorSession.activeTool !== '移动' || layer.locked) {
+      return;
+    }
+
+    const useStylusScale = this.activePanInputType === 'stylus';
+    const deltaX = this.calculatePanStep(event.offsetX - this.layerLastPanOffsetX, useStylusScale);
+    const deltaY = this.calculatePanStep(event.offsetY - this.layerLastPanOffsetY, useStylusScale);
+    const viewportZoom = this.editorSession.viewport.zoom <= 0 ? 1 : this.editorSession.viewport.zoom;
+    const nextSession = EditorSessionService.moveLayerOffset(
+      this.editorSession,
+      layer.id,
+      deltaX / viewportZoom,
+      deltaY / viewportZoom
+    );
+    this.updateEditorSession(nextSession, false);
+    this.layerLastPanOffsetX = event.offsetX;
+    this.layerLastPanOffsetY = event.offsetY;
+    this.layerGestureChanged = true;
+  }
+
+  private finishLayerMove(layer: EditorLayer): void {
+    if (this.editorSession.activeTool !== '移动') {
+      return;
+    }
+    if (this.layerGestureChanged) {
+      // 连续拖动只在结束时写入一次撤销历史，避免每个采样点占用历史记录。
+      this.pushHistory(this.editorSession);
+      this.editorStatusMessage = `已移动图层：${layer.name}`;
+    }
+    this.layerLastPanOffsetX = 0;
+    this.layerLastPanOffsetY = 0;
+    this.layerGestureChanged = false;
+  }
+
+  private inspectLayerFromGesture(layerId: string): void {
+    const selectedSession = EditorSessionService.updateSelectedLayer(this.editorSession, layerId);
+    const inspectedSession = EditorSessionService.updateActivePanel(selectedSession, '检查器');
+    this.updateEditorSession(inspectedSession, false);
+    this.syncSelectedLayerDraft(inspectedSession);
+    this.editorStatusMessage = `正在调整：${this.getEditorLayerName(layerId)}`;
+  }
+
+  private focusLayerFromLongPress(layerId: string): void {
+    const selectedSession = EditorSessionService.updateSelectedLayer(this.editorSession, layerId);
+    this.updateEditorSession(selectedSession, false);
+    this.syncSelectedLayerDraft(selectedSession);
+    this.editorStatusMessage = `已选中图层：${this.getEditorLayerName(layerId)}`;
   }
 
   private saveContinuationSnapshot(): void {
@@ -994,6 +1109,16 @@ struct Index {
     this.editorStatusMessage = `图层透明度已更新：${this.getEditorLayerName(layerId)} ${opacityText}%`;
   }
 
+  private setEditorLayerOpacity(layerId: string, value: number): void {
+    if (this.isEditorLayerLocked(layerId)) {
+      this.editorStatusMessage = `图层已锁定，无法修改透明度：${this.getEditorLayerName(layerId)}`;
+      return;
+    }
+    const nextSession = EditorSessionService.setLayerOpacity(this.editorSession, layerId, value / 100);
+    this.updateEditorSession(nextSession, false);
+    this.editorStatusMessage = `图层透明度：${Math.round(value)}%`;
+  }
+
   private moveEditorLayer(layerId: string, direction: 'up' | 'down'): void {
     if (this.isEditorLayerLocked(layerId)) {
       this.editorStatusMessage = `图层已锁定，无法重排：${this.getEditorLayerName(layerId)}`;
@@ -1104,6 +1229,20 @@ struct Index {
     this.updateEditorSession(nextSession);
     this.syncSelectedLayerDraft(nextSession);
     this.editorStatusMessage = `已删除图层：${layerName}`;
+  }
+
+  // 图层左滑只负责揭示删除操作，真正删除仍由明确的红色按钮触发，避免误触丢失内容。
+  private finishLayerSwipe(layer: EditorLayer, offsetX: number): void {
+    const canDelete = !layer.locked && this.editorSession.document.layers.length > 1;
+    if (offsetX < -36 && canDelete) {
+      this.swipedLayerId = layer.id;
+      return;
+    }
+
+    this.swipedLayerId = '';
+    if (offsetX < -36 && !canDelete) {
+      this.editorStatusMessage = layer.locked ? '锁定图层不能删除' : '项目至少需要保留一个图层';
+    }
   }
 
   private moveLayer(layerId: string, deltaX: number, deltaY: number): void {
@@ -1217,9 +1356,10 @@ struct Index {
       return;
     }
 
-    let normalizedSession = sessionFromFile.activeTool === '移动'
-      ? EditorSessionService.updateTool(sessionFromFile, '浏览')
-      : sessionFromFile;
+    const migratedSession = EditorSessionService.normalizeCanvasLayout(sessionFromFile);
+    let normalizedSession = migratedSession.activeTool === '移动'
+      ? EditorSessionService.updateTool(migratedSession, '浏览')
+      : migratedSession;
     normalizedSession = EditorSessionService.updateActivePanel(
       normalizedSession,
       this.normalizeActivePanel(normalizedSession.activePanel)
@@ -1256,6 +1396,12 @@ struct Index {
     }
   }
 
+  private confirmExport(): void {
+    const format = this.exportFormat;
+    this.showExportDialog = false;
+    this.exportCurrentCanvas(format);
+  }
+
   build() {
     // 全屏固定工作区：不再外层 Scroll，编辑器与首页各自管理内部滚动，
     // 这样编辑器成为真正的固定五区工作区，画布不会被滚动容器挤压。
@@ -1269,6 +1415,10 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+
+      if (this.showFeedbackDialog) {
+        this.feedbackDialog()
+      }
     }
     .width('100%')
     .height('100%')
@@ -1282,215 +1432,219 @@ struct Index {
   @Builder
   private appHeader(subtitle: string) {
     Row() {
-      Row({ space: 10 }) {
-        // 品牌标记：圆角色块 + Lumen，替代纯文字标题，提升识别度。
-        Text('L')
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.themeTokens().accentText)
-          .width(34)
-          .height(34)
-          .textAlign(TextAlign.Center)
-          .borderRadius(LUMEN_METRICS.radiusMd)
-          .backgroundColor(this.themeTokens().accent)
-
+      Row({ space: LUMEN_METRICS.spaceMd }) {
         Text('Lumen')
-          .fontSize(22)
+          .fontSize(24)
           .fontWeight(FontWeight.Bold)
+          .fontStyle(FontStyle.Italic)
           .fontColor(this.themeTokens().textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        Text(subtitle)
+          .fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.themeTokens().textTertiary)
+          .maxLines(1)
       }
 
       Blank()
 
-      Text(subtitle)
-        .fontSize(LUMEN_METRICS.fontMd)
-        .fontColor(this.themeTokens().textTertiary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: 260 })
+      Text('本地项目')
+        .fontSize(LUMEN_METRICS.fontSm)
+        .fontColor(this.themeTokens().iconActive)
+        .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+        .borderRadius(LUMEN_METRICS.radiusSm)
+        .backgroundColor(this.themeTokens().panelStrong)
     }
     .width('100%')
-    .padding({ left: LUMEN_METRICS.spaceXl, right: LUMEN_METRICS.spaceXl, top: LUMEN_METRICS.spaceLg, bottom: LUMEN_METRICS.spaceSm })
+    .height(58)
+    .padding({ left: LUMEN_METRICS.spaceXl, right: LUMEN_METRICS.spaceXl })
+    .backgroundColor(this.themeTokens().topBar)
+    .border({ width: { bottom: 1 }, color: this.themeTokens().divider })
   }
 
   @Builder
   private homeShell() {
     Column() {
-      this.appHeader('面向鸿蒙平板的专业影像编辑器')
+      this.appHeader('鸿蒙专业影像编辑器')
 
-      Scroll() {
-        Column({ space: LUMEN_METRICS.spaceXl }) {
-          Row({ space: LUMEN_METRICS.spaceLg }) {
-            // 左：欢迎与操作
-            Column({ space: LUMEN_METRICS.spaceXl }) {
-              Text('一块大屏，完成导入、图层编辑与导出。')
+      Row() {
+        this.homeNavigationRail()
+
+        Column({ space: LUMEN_METRICS.spaceLg }) {
+          Row() {
+            Column({ space: 3 }) {
+              Text('全部项目')
                 .fontSize(LUMEN_METRICS.fontTitle)
-                .fontWeight(FontWeight.Bold)
+                .fontWeight(FontWeight.Medium)
                 .fontColor(this.themeTokens().textPrimary)
-                .maxLines(2)
+
+              Text(this.hasImportedAsset ? this.importMessage : '项目保存在本机，导入素材后自动建立编辑项目。')
+                .fontSize(LUMEN_METRICS.fontSm)
+                .fontColor(this.themeTokens().textTertiary)
+                .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-              Text('统一素材导入入口，图片与 RAW 由你在系统选择器中决定。跨设备接续与碰一碰导入保留为系统级无感能力。')
-                .fontSize(LUMEN_METRICS.fontLg)
-                .fontColor(this.themeTokens().textSecondary)
-                .maxLines(3)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-              Row({ space: LUMEN_METRICS.spaceMd }) {
-                this.primaryButton('导入素材（图片 / RAW）', this.activeImportAction === '', () => {
-                  void this.importFromPrimaryEntry();
-                })
-
-                this.ghostButton('开始新建', () => {
-                  this.createBlankEditorProject();
-                })
-
-                this.ghostButton('继续编辑', () => {
-                  this.openEditor();
-                })
-              }
-
-              Row({ space: LUMEN_METRICS.spaceMd }) {
-                this.metricCard('当前项目', this.editorSession.document.projectName === '' ? '未命名项目' : this.editorSession.document.projectName)
-                this.metricCard('图层数量', `${this.editorSession.document.layers.length} 个图层`)
-                this.metricCard('工作色彩', this.editorSession.document.colorProfile)
-              }
             }
-            .layoutWeight(1)
-            .justifyContent(FlexAlign.Center)
-            .padding(LUMEN_METRICS.spaceXl)
-            .borderRadius(LUMEN_METRICS.radiusLg)
-            .backgroundColor(this.themeTokens().panel)
-            .border({ width: 1, color: this.themeTokens().borderStrong })
 
-            // 右：工作区预览，用 workspace 衬底模拟画布氛围，颜色跟随主题而非硬编码。
-            Column({ space: LUMEN_METRICS.spaceLg }) {
-              Text('工作区预览')
-                .fontSize(LUMEN_METRICS.fontXl)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.themeTokens().textPrimary)
+            Blank()
 
-              Stack() {
-                Column()
-                  .width('100%')
-                  .height('100%')
-                  .borderRadius(LUMEN_METRICS.radiusMd)
-                  .backgroundColor(this.themeTokens().canvas)
-
-                Column({ space: LUMEN_METRICS.spaceLg }) {
-                  Row({ space: 10 }) {
-                    Text('Lumen')
-                      .fontSize(LUMEN_METRICS.fontLg)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.themeTokens().textPrimary)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                    Text(this.editorSession.dirty ? '未保存' : '已保存')
-                      .fontSize(LUMEN_METRICS.fontXs)
-                      .fontColor(this.editorSession.dirty ? this.themeTokens().warning : this.themeTokens().success)
-                      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                      .borderRadius(LUMEN_METRICS.radiusPill)
-                      .backgroundColor(this.editorSession.dirty ? this.themeTokens().warningBg : this.themeTokens().successBg)
-                  }
-
-                  Column({ space: LUMEN_METRICS.spaceSm }) {
-                    Text(this.editorSession.document.projectName === '' ? '未命名项目' : this.editorSession.document.projectName)
-                      .fontSize(LUMEN_METRICS.fontXl)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(this.themeTokens().textPrimary)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                    Text(`${this.editorSession.document.layers.length} 个图层 · ${this.editorSession.document.colorProfile}`)
-                      .fontSize(LUMEN_METRICS.fontMd)
-                      .fontColor(this.themeTokens().textSecondary)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .alignItems(HorizontalAlign.Start)
-
-                  Row({ space: 10 }) {
-                    this.previewMetric('导入', this.hasImportedAsset ? this.importedAsset.fileName : '等待素材')
-                    this.previewMetric('接续', '系统自动处理')
-                  }
-
-                  Blank()
-
-                  Text('打开应用后，可直接继续编辑或接收素材接入。')
-                    .fontSize(LUMEN_METRICS.fontSm)
-                    .fontColor(this.themeTokens().textTertiary)
-                    .maxLines(2)
-                }
-                .width('100%')
-                .height('100%')
-                .padding(LUMEN_METRICS.spaceXl)
-                .alignItems(HorizontalAlign.Start)
-              }
-              .width('100%')
-              .height('100%')
-            }
-            .layoutWeight(1)
-            .padding(LUMEN_METRICS.spaceXl)
-            .borderRadius(LUMEN_METRICS.radiusLg)
-            .backgroundColor(this.themeTokens().workspace)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-
-          Row({ space: LUMEN_METRICS.spaceLg }) {
-            this.featureHighlightCard('统一导入', '一个素材导入入口，图片和 RAW 由你在系统选择器中直接选择。')
-            this.featureHighlightCard('专业工具', '浏览、裁剪、污点修复、印章、套索、自动选择、蒙版、钢笔、文字等统一纳入工作区。')
-            this.featureHighlightCard('无感接续', '碰一碰与跨设备继续编辑走系统接续能力，不在界面中单独暴露操作入口。')
+            this.primaryButton('导入素材', this.activeImportAction === '', () => {
+              void this.importFromPrimaryEntry();
+            })
           }
           .width('100%')
 
-          Row({ space: LUMEN_METRICS.spaceXl }) {
-            Column({ space: LUMEN_METRICS.spaceLg }) {
-              Text('继续当前项目')
-                .fontSize(LUMEN_METRICS.fontXl)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.themeTokens().textPrimary)
-
-              this.projectCard(this.editorSession.document.projectName, `${this.editorSession.document.layers.length} 个图层 · ${this.editorSession.dirty ? '有未保存修改' : '已保存到本地'}`, '打开项目')
-              this.projectCard('最近素材', this.hasImportedAsset ? this.importedAsset.fileName : '尚未导入素材', '导入素材')
-            }
-            .layoutWeight(1)
-            .padding(LUMEN_METRICS.spaceXl)
-            .borderRadius(LUMEN_METRICS.radiusLg)
-            .backgroundColor(this.themeTokens().panel)
-            .border({ width: 1, color: this.themeTokens().borderStrong })
-
-            Column({ space: LUMEN_METRICS.spaceMd }) {
-              Text('当前状态')
-                .fontSize(LUMEN_METRICS.fontXl)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.themeTokens().textPrimary)
-
-              this.mementoCard('导出记录', this.exportRecords.length > 0 ? `最近已有 ${this.exportRecords.length} 条导出记录` : '当前还没有导出文件')
-              this.mementoCard('产品反馈', this.feedbackSubmitMessage.includes('成功') ? '最近已提交反馈' : '编辑器内已提供反馈入口')
-              this.mementoCard('系统接续', '应用打开时自动等待接续与近场导入')
-            }
-            .layoutWeight(1)
-            .padding(LUMEN_METRICS.spaceXl)
-            .borderRadius(LUMEN_METRICS.radiusLg)
-            .backgroundColor(this.themeTokens().panel)
-            .border({ width: 1, color: this.themeTokens().borderStrong })
+          Flex({ wrap: FlexWrap.Wrap }) {
+            this.homeProjectTile()
+            this.homeActionTile('导入照片或 RAW', 'folder', '系统文件选择器', () => {
+              void this.importFromPrimaryEntry();
+            })
+            this.homeActionTile('新建空白画布', 'plus', '6000 × 4000 · Display P3', () => {
+              this.createBlankEditorProject();
+            })
           }
           .width('100%')
-          .alignItems(VerticalAlign.Top)
         }
-        .width('100%')
-        .padding({ left: LUMEN_METRICS.spaceXl, right: LUMEN_METRICS.spaceXl, bottom: LUMEN_METRICS.spaceXl })
+        .layoutWeight(1)
+        .height('100%')
+        .padding(LUMEN_METRICS.spaceXl)
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
       .layoutWeight(1)
-      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  private homeNavigationRail() {
+    Column({ space: 3 }) {
+      this.homeNavItem('layers', '全部项目', true, () => {})
+      this.homeNavItem('reset', '最近编辑', false, () => {
+        this.openEditor();
+      })
+
+      Text('项目操作')
+        .fontSize(LUMEN_METRICS.fontXs)
+        .fontColor(this.themeTokens().textDisabled)
+        .width('100%')
+        .margin({ top: 18, bottom: 6 })
+
+      this.homeNavItem('folder', '导入素材', false, () => {
+        void this.importFromPrimaryEntry();
+      })
+      this.homeNavItem('plus', '新建画布', false, () => {
+        this.createBlankEditorProject();
+      })
+
+      Blank()
+
+      this.homeNavItem('help', '产品反馈', false, () => {
+        this.showFeedbackDialog = true;
+      })
+    }
+    .width(184)
+    .height('100%')
+    .padding({ left: 10, right: 10, top: 16, bottom: 16 })
+    .backgroundColor(this.themeTokens().panel)
+    .border({ width: { right: 1 }, color: this.themeTokens().divider })
+  }
+
+  @Builder
+  private homeNavItem(iconName: string, label: string, active: boolean, action: () => void) {
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Row({ space: 12 }) {
+        LumenIcon({ name: iconName, iconSize: LUMEN_METRICS.iconSm, color: active ? this.themeTokens().iconActive : this.themeTokens().icon })
+        Text(label)
+          .fontSize(LUMEN_METRICS.fontMd)
+          .fontWeight(active ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(active ? this.themeTokens().iconActive : this.themeTokens().textSecondary)
+      }
+      .width('100%')
+      .height('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 12, right: 12 })
+    .borderRadius(LUMEN_METRICS.radiusSm)
+    .backgroundColor(active ? this.themeTokens().layerRowActive : Color.Transparent)
+    .onClick(() => action())
+  }
+
+  @Builder
+  private homeProjectTile() {
+    Column() {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.hasImportedAsset && this.importedAsset.uri !== '') {
+          Image(this.importedAsset.uri)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+        } else {
+          LumenIcon({ name: 'layers', iconSize: 34, color: this.themeTokens().iconActive })
+        }
+
+        Text(this.hasImportedAsset && this.importedAsset.isRawCandidate ? 'RAW' : '项目')
+          .fontSize(10)
+          .fontColor(this.themeTokens().iconActive)
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+          .borderRadius(4)
+          .backgroundColor(this.themeTokens().overlayBg)
+          .position({ x: 10, y: 10 })
+      }
+      .width('100%')
+      .height(128)
+      .backgroundColor(this.themeTokens().panelMuted)
+
+      Column({ space: 4 }) {
+        Text(this.editorSession.document.projectName === '' ? '未命名项目' : this.editorSession.document.projectName)
+          .fontSize(LUMEN_METRICS.fontMd)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.themeTokens().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(`${this.editorSession.document.layers.length} 个图层 · ${this.editorSession.dirty ? '未保存' : '已保存'}`)
+          .fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.themeTokens().textTertiary)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(LUMEN_METRICS.spaceMd)
+    }
+    .width(250)
+    .borderRadius(LUMEN_METRICS.radiusMd)
+    .backgroundColor(this.themeTokens().panelStrong)
+    .border({ width: 1, color: this.themeTokens().divider })
+    .clip(true)
+    .margin({ right: LUMEN_METRICS.spaceLg, bottom: LUMEN_METRICS.spaceLg })
+    .onClick(() => {
+      this.openEditor();
+    })
+  }
+
+  @Builder
+  private homeActionTile(title: string, iconName: string, detail: string, action: () => void) {
+    Column({ space: 10 }) {
+      LumenIcon({ name: iconName, iconSize: 30, color: this.themeTokens().iconActive })
+      Text(title)
+        .fontSize(LUMEN_METRICS.fontMd)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.themeTokens().textPrimary)
+      Text(detail)
+        .fontSize(LUMEN_METRICS.fontXs)
+        .fontColor(this.themeTokens().textTertiary)
+        .maxLines(1)
+    }
+    .width(210)
+    .height(186)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(LUMEN_METRICS.radiusMd)
+    .backgroundColor(this.themeTokens().panel)
+    .border({ width: 1, color: this.themeTokens().divider, style: BorderStyle.Dashed })
+    .margin({ right: LUMEN_METRICS.spaceLg, bottom: LUMEN_METRICS.spaceLg })
+    .onClick(() => action())
   }
 
   // 通用强调按钮：实心强调色，用于主操作。
@@ -1540,32 +1694,55 @@ struct Index {
       LumenIcon({ name: iconName, iconSize: LUMEN_METRICS.iconMd, color: enabled ? this.themeTokens().icon : this.themeTokens().textDisabled })
     }
     .enabled(enabled)
-    .width(36)
-    .height(36)
+    .width(44)
+    .height(44)
     .borderRadius(LUMEN_METRICS.radiusSm)
     .backgroundColor(Color.Transparent)
     .onClick(() => action())
   }
 
-  // 工具栏按钮：图标 + 小字标签，选中态高亮。
+  // 顶部栏操作统一使用图标和文字，避免仅靠小图标造成含义不清与视觉基线错位。
   @Builder
-  private toolButton(iconName: string, label: string, active: boolean, action: () => void) {
-    Column({ space: 4 }) {
-      Button({ type: ButtonType.Normal, stateEffect: true }) {
-        LumenIcon({ name: iconName, iconSize: LUMEN_METRICS.iconMd, color: active ? this.themeTokens().iconActive : this.themeTokens().icon })
+  private toolbarActionButton(iconName: string, label: string, primary: boolean, action: () => void) {
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Row({ space: 7 }) {
+        LumenIcon({
+          name: iconName,
+          iconSize: 22,
+          color: primary ? this.themeTokens().accentText : this.themeTokens().icon
+        })
+        Text(label)
+          .fontSize(LUMEN_METRICS.fontMd)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(primary ? this.themeTokens().accentText : this.themeTokens().textPrimary)
       }
-      .width(LUMEN_METRICS.toolButton)
-      .height(LUMEN_METRICS.toolButton)
-      .borderRadius(LUMEN_METRICS.radiusMd)
-      .backgroundColor(active ? this.themeTokens().layerRowActive : Color.Transparent)
-
-      Text(label)
-        .fontSize(LUMEN_METRICS.fontXs)
-        .fontColor(active ? this.themeTokens().iconActive : this.themeTokens().textTertiary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: LUMEN_METRICS.toolButton + 12 })
+      .alignItems(VerticalAlign.Center)
     }
+    .height(44)
+    .padding({ left: 14, right: 14 })
+    .borderRadius(LUMEN_METRICS.radiusSm)
+    .backgroundColor(primary ? this.themeTokens().accent : this.themeTokens().control)
+    .onClick(() => action())
+  }
+
+  // 工具轨保持纯图标，当前工具名称由底部状态栏承担，避免挤占画布高度。
+  @Builder
+  private toolButton(iconName: string, label: string, action: () => void) {
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      LumenIcon({
+        name: iconName,
+        iconSize: 28,
+        color: this.editorSession.activeTool === label ? this.themeTokens().iconActive : this.themeTokens().icon
+      })
+    }
+    .width(LUMEN_METRICS.toolButton)
+    .height(LUMEN_METRICS.toolButton)
+    .borderRadius(LUMEN_METRICS.radiusSm)
+    .border({
+      width: this.editorSession.activeTool === label ? 1 : 0,
+      color: this.editorSession.activeTool === label ? this.themeTokens().accent : Color.Transparent
+    })
+    .backgroundColor(this.editorSession.activeTool === label ? this.themeTokens().layerRowActive : Color.Transparent)
     .onClick(() => action())
   }
 
@@ -1706,18 +1883,26 @@ struct Index {
   private editorShell() {
     // 专业编辑器五区固定工作区：顶部栏 / 左工具栏 / 中央画布 / 右面板 / 底部状态栏。
     // 全部固定不滚动，画布获得最大空间，对标 Pixelmator Pro 工作区结构。
-    Column() {
-      this.editorTopBar()
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {
+        this.editorTopBar()
 
-      Row() {
-        this.editorToolRail()
-        this.editorCanvasPanel()
-        this.editorSidePanel()
+        Row() {
+          this.editorToolRail()
+          this.editorCanvasPanel()
+          this.editorSidePanel()
+        }
+        .width('100%')
+        .layoutWeight(1)
+
+        this.editorStatusBar()
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
 
-      this.editorStatusBar()
+      if (this.showExportDialog) {
+        this.editorExportDialog()
+      }
     }
     .width('100%')
     .height('100%')
@@ -1727,30 +1912,30 @@ struct Index {
   private editorTopBar() {
     Row() {
       // 左：返回 + 项目名 + 保存状态。
-      Row({ space: LUMEN_METRICS.spaceMd }) {
+      Row({ space: LUMEN_METRICS.spaceSm }) {
         this.iconButton('back', () => {
           this.openHome();
         }, true)
 
-        Text(this.editorSession.document.projectName === '' ? '未命名项目' : this.editorSession.document.projectName)
-          .fontSize(LUMEN_METRICS.fontLg)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.themeTokens().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 240 })
-
-        Text(this.editorSession.dirty ? '未保存' : '已保存')
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.editorSession.dirty ? this.themeTokens().warning : this.themeTokens().success)
-          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-          .borderRadius(LUMEN_METRICS.radiusPill)
-          .backgroundColor(this.editorSession.dirty ? this.themeTokens().warningBg : this.themeTokens().successBg)
+        Column({ space: 2 }) {
+          Text(this.editorSession.document.projectName === '' ? '未命名项目' : this.editorSession.document.projectName)
+            .fontSize(LUMEN_METRICS.fontMd)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.themeTokens().textPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 240 })
+          Text(this.editorSession.dirty ? '有未保存修改' : '已保存到本地')
+            .fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.editorSession.dirty ? this.themeTokens().warning : this.themeTokens().textTertiary)
+        }
+        .alignItems(HorizontalAlign.Start)
       }
+      .alignItems(VerticalAlign.Center)
 
       Blank()
 
-      // 中：撤销 / 重做。
+      // 中：撤销、缩放和适配窗口归为一个稳定的工具组，避免图标散落在顶栏。
       Row({ space: LUMEN_METRICS.spaceXs }) {
         this.iconButton('undo', () => {
           this.undo();
@@ -1758,44 +1943,47 @@ struct Index {
         this.iconButton('redo', () => {
           this.redo();
         }, this.canRedo)
+        this.iconButton('minus', () => {
+          this.zoomEditorCanvas(-0.1);
+        }, true)
+        Text(`${Math.round(this.editorSession.viewport.zoom * 100)}%`)
+          .fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.themeTokens().textTertiary)
+          .width(42)
+          .textAlign(TextAlign.Center)
+        this.iconButton('plus', () => {
+          this.zoomEditorCanvas(0.1);
+        }, true)
+        this.iconButton('reset', () => {
+          this.resetEditorCanvas();
+        }, true)
       }
+      .height(48)
+      .padding({ left: 4, right: 4 })
+      .alignItems(VerticalAlign.Center)
+      .borderRadius(LUMEN_METRICS.radiusSm)
+      .backgroundColor(this.themeTokens().panelMuted)
 
       Blank()
 
-      // 右：导入 + 保存 + 导出（原生 bindMenu 菜单）。
+      // 右：三个文件操作使用相同高度、图标尺寸和文字基线。
       Row({ space: LUMEN_METRICS.spaceSm }) {
-        this.ghostButton('导入', () => {
+        this.toolbarActionButton('folder', '导入', false, () => {
           void this.importFromPrimaryEntry();
         })
-        this.iconButton('save', () => {
+        this.toolbarActionButton('save', '保存', false, () => {
           void this.saveSessionToFile();
-        }, true)
-
-        Button({ type: ButtonType.Normal, stateEffect: true }) {
-          Row({ space: 6 }) {
-            LumenIcon({ name: 'export', iconSize: LUMEN_METRICS.iconSm, color: this.themeTokens().accentText })
-            Text('导出')
-              .fontSize(LUMEN_METRICS.fontMd)
-              .fontColor(this.themeTokens().accentText)
-          }
-        }
-        .height(40)
-        .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
-        .borderRadius(LUMEN_METRICS.radiusMd)
-        .backgroundColor(this.themeTokens().accent)
-        .bindMenu([
-          { value: '导出 JPEG', action: () => {
-            this.exportCurrentCanvas('jpeg');
-          } },
-          { value: '导出 PNG', action: () => {
-            this.exportCurrentCanvas('png');
-          } }
-        ])
+        })
+        this.toolbarActionButton('export', '导出', true, () => {
+          this.showExportDialog = true;
+        })
       }
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .height(LUMEN_METRICS.topBarHeight)
     .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
+    .alignItems(VerticalAlign.Center)
     .backgroundColor(this.themeTokens().topBar)
     .border({ width: { bottom: 1 }, color: this.themeTokens().divider })
   }
@@ -1804,6 +1992,9 @@ struct Index {
   private getToolIconName(toolName: string): string {
     if (toolName === '浏览') {
       return 'browse';
+    }
+    if (toolName === '移动') {
+      return 'move';
     }
     if (toolName === '裁剪') {
       return 'crop';
@@ -1839,9 +2030,9 @@ struct Index {
   private editorToolRail() {
     Column() {
       Scroll() {
-        Column({ space: LUMEN_METRICS.spaceXs }) {
+        Column({ space: 5 }) {
           ForEach(EDITOR_TOOLS, (tool: EditorToolDefinition) => {
-            this.toolButton(this.getToolIconName(tool.name), tool.name, this.editorSession.activeTool === tool.name, () => {
+            this.toolButton(this.getToolIconName(tool.name), tool.name, () => {
               this.selectEditorTool(tool.name);
             })
           }, (tool: EditorToolDefinition) => `${tool.name}-${tool.section}`)
@@ -1852,26 +2043,6 @@ struct Index {
       .scrollBar(BarState.Off)
       .align(Alignment.Top)
 
-      // 当前工具说明：底部固定，与工具列表分隔。
-      Column({ space: 2 }) {
-        Text(this.getCurrentToolDefinition().section)
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.themeTokens().textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: LUMEN_METRICS.railWidth - 12 })
-        Text(this.getCurrentToolDefinition().name)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeTokens().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: LUMEN_METRICS.railWidth - 12 })
-      }
-      .padding({ top: LUMEN_METRICS.spaceSm })
-      .border({ width: { top: 1 }, color: this.themeTokens().divider })
-      .width('100%')
-      .alignItems(HorizontalAlign.Center)
     }
     .width(LUMEN_METRICS.railWidth)
     .height('100%')
@@ -1882,25 +2053,32 @@ struct Index {
 
   @Builder
   private editorCanvasPanel() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      // 画布工作区：用 workspace 深衬底让画布浮起，手势直接挂在工作区上。
-      Stack() {
-        this.editorCanvasContent()
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(this.themeTokens().workspace)
-      .onTouch((event: TouchEvent) => {
-        this.updatePanInputModeFromEvent(event);
-      })
-      .gesture(
+    // 画布工作区只承载画布和手势。旧的顶部浮层会与文档竞争布局，因此不再覆盖画面。
+    Stack({ alignContent: Alignment.Center }) {
+      this.editorCanvasContent()
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .height('100%')
+    .backgroundColor(this.themeTokens().workspace)
+    .onTouch((event: TouchEvent) => {
+      this.updatePanInputModeFromEvent(event);
+    })
+    .gesture(
+      GestureGroup(GestureMode.Parallel,
         PanGesture({ fingers: 1, direction: PanDirection.All })
-          .onActionStart((_event: GestureEvent) => {
-            this.updatePanInputModeFromEvent(_event);
+          .onActionStart((event: GestureEvent) => {
+            if (this.editorSession.activeTool !== '浏览') {
+              return;
+            }
+            this.updatePanInputModeFromEvent(event);
             this.resetPanOffsets();
           })
           .onActionUpdate((event: GestureEvent) => {
-            // 使用每次增量滑动更新，避免长时间拖拽出现累计速度放大的漂移。
+            if (this.editorSession.activeTool !== '浏览') {
+              return;
+            }
+            // 浏览模式的一指拖动只改变画布视口；图层移动由“移动”工具单独处理。
             const isStylusPan = this.activePanInputType === 'stylus';
             const deltaX = this.calculatePanStep(event.offsetX - this.editorLastPanOffsetX, isStylusPan);
             const deltaY = this.calculatePanStep(event.offsetY - this.editorLastPanOffsetY, isStylusPan);
@@ -1916,63 +2094,39 @@ struct Index {
             this.editorLastPanOffsetY = event.offsetY;
           })
           .onActionEnd(() => {
-            this.updateEditorSession(this.editorSession, true);
+            if (this.editorSession.activeTool === '浏览') {
+              this.editorStatusMessage = '画布位置已更新';
+            }
             this.resetPanOffsets();
           })
           .onActionCancel(() => {
             this.resetPanOffsets();
+          }),
+        PinchGesture({ fingers: 2, distance: 5 })
+          .onActionStart(() => {
+            this.startCanvasPinch();
+          })
+          .onActionUpdate((event: GestureEvent) => {
+            this.updateCanvasPinch(event);
+          })
+          .onActionEnd(() => {
+            this.finishCanvasPinch();
+          }),
+        TapGesture({ fingers: 1, count: 2 })
+          .onAction(() => {
+            if (this.editorSession.activeTool === '浏览') {
+              this.resetEditorCanvas();
+            }
           })
       )
-
-      // 浮动缩放控制条：顶部浮层，半透明背景，对标专业编辑器的画布工具浮层。
-      Row({ space: LUMEN_METRICS.spaceSm }) {
-        this.iconButton('minus', () => {
-          this.zoomEditorCanvas(-0.1);
-        }, true)
-        Text(`${Math.round(this.editorSession.viewport.zoom * 100)}%`)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(this.themeTokens().textSecondary)
-          .width(52)
-          .textAlign(TextAlign.Center)
-        this.iconButton('plus', () => {
-          this.zoomEditorCanvas(0.1);
-        }, true)
-        this.iconButton('reset', () => {
-          this.resetEditorCanvas();
-        }, true)
-
-        Blank()
-
-        Text(this.editorSession.activeTool)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(this.themeTokens().textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 72 })
-        Text(this.hasImportedAsset ? this.importedAsset.fileName : '空白项目')
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.themeTokens().textDisabled)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 180 })
-      }
-      .width('100%')
-      .padding({ left: LUMEN_METRICS.spaceMd, right: LUMEN_METRICS.spaceMd, top: 6, bottom: 6 })
-      .backgroundColor(this.themeTokens().overlayBg)
-      .border({ width: 1, color: this.themeTokens().divider })
-      .borderRadius(LUMEN_METRICS.radiusMd)
-      .margin({ left: LUMEN_METRICS.spaceMd, right: LUMEN_METRICS.spaceMd, top: LUMEN_METRICS.spaceMd })
-    }
-    .width('100%')
-    .layoutWeight(1)
-    .height('100%')
+    )
   }
 
   @Builder
   private editorCanvasContent() {
-    Stack() {
-      // 画布纸面：scale/translate 后会露出外层 workspace 衬底，
-      // 形成“画布浮在工作区”的专业效果。
+    // 900×600 与默认 6000×4000 文档保持同一宽高比，并尽量铺满目标平板的编辑区。
+    // 保留少量工作区边缘用于缩放和平移反馈，避免上一版画布只占中央一小块。
+    Stack({ alignContent: Alignment.TopStart }) {
       Stack() {
         ForEach(this.editorSession.document.layers, (layer: EditorLayer) => {
           if (layer.visible) {
@@ -1984,24 +2138,25 @@ struct Index {
           this.renderEmptyCanvasHint()
         }
       }
-      .width('100%')
-      .height('100%')
+      .width(900)
+      .height(600)
       .backgroundColor(this.themeTokens().canvas)
-      .border({ width: 1, color: this.themeTokens().border })
+      .border({ width: 1, color: this.themeTokens().borderStrong })
+      .borderRadius(LUMEN_METRICS.radiusSm)
       .scale({ x: this.editorSession.viewport.zoom, y: this.editorSession.viewport.zoom })
       .translate({ x: this.editorSession.viewport.offsetX, y: this.editorSession.viewport.offsetY })
     }
-    .width('100%')
-    .height('100%')
+    .width(900)
+    .height(600)
   }
 
   @Builder
   private renderEmptyCanvasHint() {
     Column({ space: LUMEN_METRICS.spaceSm }) {
-      Text('从这里开始')
-        .fontSize(LUMEN_METRICS.fontTitle)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.themeTokens().textPrimary)
+      Text('新建画布')
+        .fontSize(LUMEN_METRICS.fontXl)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.themeTokens().textSecondary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
@@ -2011,7 +2166,7 @@ struct Index {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-      Text('导入素材，或保持空白画布开始布局。')
+      Text('从“导入”开始，或直接添加文字与图形。')
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
         .maxLines(1)
@@ -2024,28 +2179,28 @@ struct Index {
 
   @Builder
   private renderEditorLayer(layer: EditorLayer) {
-    // 当前素材未加载到贴图时，先用占位块保证图层层级、透明度和交互可验证。
-    if (layer.assetUri === '') {
+    // 背景层只提供文档底色，不应显示选中边框或开发期标签。
+    if (layer.type === '背景') {
+      Column()
+        .width(layer.width)
+        .height(layer.height)
+        .backgroundColor(this.themeTokens().canvas)
+        .position({ x: layer.x, y: layer.y })
+    } else if (layer.assetUri === '') {
+      // 当前素材未加载到贴图时，仍保留可见的图层边界与名称，便于文字/蒙版等图层操作。
       Stack() {
-        Text(layer.name)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(this.themeTokens().accentText)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .backgroundColor(this.themeTokens().selectedTagBg)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .position({ x: 8, y: 8 })
-
-        if (this.editorSession.selectedLayerId === layer.id) {
-          Text('当前操作')
-            .fontSize(10)
+        if (layer.type !== '空白图层') {
+          Text(layer.name)
+            .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.themeTokens().accentText)
-            .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-            .backgroundColor(this.themeTokens().accent)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .backgroundColor(this.themeTokens().selectedTagBg)
             .borderRadius(LUMEN_METRICS.radiusSm)
-            .position({ x: 8, y: 30 })
+            .position({ x: 8, y: 8 })
         }
+
       }
       .width(layer.width)
       .height(layer.height)
@@ -2061,62 +2216,115 @@ struct Index {
       .onClick(() => {
         this.selectEditorLayer(layer.id);
       })
+      .parallelGesture(
+        GestureGroup(GestureMode.Parallel,
+          PanGesture({ fingers: 1, direction: PanDirection.All })
+            .onActionStart((event: GestureEvent) => {
+              this.startLayerMove(layer, event);
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              this.updateLayerMove(layer, event);
+            })
+            .onActionEnd(() => {
+              this.finishLayerMove(layer);
+            })
+            .onActionCancel(() => {
+              this.finishLayerMove(layer);
+            }),
+          TapGesture({ fingers: 1, count: 2 })
+            .onAction(() => {
+              this.inspectLayerFromGesture(layer.id);
+            }),
+          LongPressGesture({ fingers: 1, repeat: false, duration: 420 })
+            .onAction(() => {
+              this.focusLayerFromLongPress(layer.id);
+            })
+        )
+      )
     } else {
-      Image(layer.assetUri)
-        .width(layer.width)
-        .height(layer.height)
-        .objectFit(ImageFit.Contain)
-        .borderRadius(LUMEN_METRICS.radiusSm)
-        .opacity(layer.opacity)
-        .scale({ x: layer.scaleX, y: layer.scaleY })
-        .rotate({ x: 0, y: 0, z: 1, angle: layer.rotation })
-        .border({
-          width: this.editorSession.selectedLayerId === layer.id ? 2 : 0,
-          color: this.themeTokens().selectionStroke
-        })
-        .position({ x: layer.x, y: layer.y })
-        .onClick(() => {
-          this.selectEditorLayer(layer.id);
-        })
+      Stack({ alignContent: Alignment.TopStart }) {
+        Image(layer.assetUri)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Contain)
+
+        if (this.editorSession.selectedLayerId === layer.id) {
+          Text(layer.name)
+            .fontSize(10)
+            .fontColor(this.themeTokens().accentText)
+            .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+            .backgroundColor(this.themeTokens().accent)
+            .borderRadius(LUMEN_METRICS.radiusSm)
+            .position({ x: 6, y: 6 })
+        }
+      }
+      .width(layer.width)
+      .height(layer.height)
+      .opacity(layer.opacity)
+      .scale({ x: layer.scaleX, y: layer.scaleY })
+      .rotate({ x: 0, y: 0, z: 1, angle: layer.rotation })
+      .border({ width: this.editorSession.selectedLayerId === layer.id ? 2 : 0, color: this.themeTokens().selectionStroke })
+      .position({ x: layer.x, y: layer.y })
+      .onClick(() => {
+        this.selectEditorLayer(layer.id);
+      })
+      .parallelGesture(
+        GestureGroup(GestureMode.Parallel,
+          PanGesture({ fingers: 1, direction: PanDirection.All })
+            .onActionStart((event: GestureEvent) => {
+              this.startLayerMove(layer, event);
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              this.updateLayerMove(layer, event);
+            })
+            .onActionEnd(() => {
+              this.finishLayerMove(layer);
+            })
+            .onActionCancel(() => {
+              this.finishLayerMove(layer);
+            }),
+          TapGesture({ fingers: 1, count: 2 })
+            .onAction(() => {
+              this.inspectLayerFromGesture(layer.id);
+            }),
+          LongPressGesture({ fingers: 1, repeat: false, duration: 420 })
+            .onAction(() => {
+              this.focusLayerFromLongPress(layer.id);
+            })
+        )
+      )
     }
   }
 
   // 侧边栏分段 Tab：图标 + 文字，选中态高亮，对标专业编辑器侧栏分段控件。
   @Builder
-  private panelTab(iconName: string, label: string, active: boolean, action: () => void) {
+  private panelTab(label: string, panelName: string) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Row({ space: 6 }) {
-        LumenIcon({ name: iconName, iconSize: LUMEN_METRICS.iconSm, color: active ? this.themeTokens().iconActive : this.themeTokens().icon })
-        Text(label)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(active ? this.themeTokens().iconActive : this.themeTokens().textSecondary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
+      Text(label)
+        .fontSize(LUMEN_METRICS.fontMd)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.editorSession.activePanel === panelName ? this.themeTokens().iconActive : this.themeTokens().textTertiary)
+        .maxLines(1)
     }
     .layoutWeight(1)
-    .height(36)
-    .borderRadius(LUMEN_METRICS.radiusSm)
-    .backgroundColor(active ? this.themeTokens().layerRowActive : Color.Transparent)
-    .onClick(() => action())
+    .height(48)
+    .border({ width: { bottom: this.editorSession.activePanel === panelName ? 2 : 0 }, color: this.themeTokens().accent })
+    .backgroundColor(Color.Transparent)
+    .onClick(() => {
+      this.selectEditorPanel(panelName);
+    })
   }
 
   @Builder
   private editorSidePanel() {
     Column() {
-      Row({ space: LUMEN_METRICS.spaceXs }) {
-        this.panelTab('layers', '图层', this.editorSession.activePanel === '图层' || this.editorSession.activePanel === '', () => {
-          this.selectEditorPanel('图层');
-        })
-        this.panelTab('slider', '检查器', this.editorSession.activePanel === '检查器', () => {
-          this.selectEditorPanel('检查器');
-        })
-        this.panelTab('help', '帮助', this.editorSession.activePanel === '帮助', () => {
-          this.selectEditorPanel('帮助');
-        })
+      Row() {
+        this.panelTab('调整', '检查器')
+        this.panelTab('图层', '图层')
+        this.panelTab('信息', '帮助')
       }
       .width('100%')
-      .padding(LUMEN_METRICS.spaceSm)
+      .border({ width: { bottom: 1 }, color: this.themeTokens().divider })
 
       // 面板内容区可滚动，避免内容超出面板高度。
       Scroll() {
@@ -2130,9 +2338,13 @@ struct Index {
           }
         }
         .width('100%')
+        .constraintSize({ minHeight: '100%' })
+        .alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Start)
       }
       .width('100%')
       .layoutWeight(1)
+      .align(Alignment.TopStart)
       .scrollBar(BarState.Off)
     }
     .width(LUMEN_METRICS.sideWidth)
@@ -2177,118 +2389,164 @@ struct Index {
         Text(`${this.editorSession.document.layers.length}`)
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.themeTokens().textTertiary)
+
+        this.iconButton('plus', () => {
+          this.createBlankLayer();
+        }, true)
       }
       .width('100%')
 
-      // 图层行：缩略图色块 + 名称/混合 + 眼睛/锁图标，对标 Pixelmator Pro 图层面板。
+      // 图层行支持向左滑动露出删除按钮；锁定层或唯一图层不会开放删除操作。
       ForEach(this.editorSession.document.layers, (layer: EditorLayer) => {
-        Row({ space: LUMEN_METRICS.spaceSm }) {
-          Stack() {
-            if (layer.assetUri === '') {
-              Column()
-                .width('100%')
-                .height('100%')
-                .backgroundColor(layer.color)
-            } else {
-              Image(layer.assetUri)
-                .width('100%')
-                .height('100%')
-                .objectFit(ImageFit.Cover)
+        Stack({ alignContent: Alignment.End }) {
+          Button({ type: ButtonType.Normal, stateEffect: true }) {
+            Column({ space: 2 }) {
+              LumenIcon({ name: 'trash', iconSize: 20, color: '#FFFFFF' })
+              Text('删除')
+                .fontSize(LUMEN_METRICS.fontXs)
+                .fontColor(Color.White)
             }
           }
-          .width(36)
-          .height(36)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .backgroundColor(this.themeTokens().layerThumb)
-          .border({ width: 1, color: this.themeTokens().divider })
-          .opacity(layer.visible ? 1 : 0.4)
+          .width(72)
+          .height(56)
+          .borderRadius(0)
+          .backgroundColor(this.themeTokens().danger)
+          .enabled(!layer.locked && this.editorSession.document.layers.length > 1)
+          .onClick(() => {
+            this.deleteLayer(layer.id);
+            this.swipedLayerId = '';
+          })
 
-          Column({ space: 2 }) {
-            Text(layer.name)
-              .fontSize(LUMEN_METRICS.fontSm)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.themeTokens().textPrimary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: LUMEN_METRICS.spaceSm }) {
+            Stack() {
+              if (layer.assetUri === '') {
+                Column()
+                  .width('100%')
+                  .height('100%')
+                  .backgroundColor(layer.color)
+              } else {
+                Image(layer.assetUri)
+                  .width('100%')
+                  .height('100%')
+                  .objectFit(ImageFit.Cover)
+              }
+            }
+            .width(38)
+            .height(38)
+            .borderRadius(LUMEN_METRICS.radiusSm)
+            .backgroundColor(this.themeTokens().layerThumb)
+            .border({ width: 1, color: this.themeTokens().divider })
+            .opacity(layer.visible ? 1 : 0.4)
 
-            Text(`${Math.round(layer.opacity * 100)}% · ${layer.blendMode}`)
-              .fontSize(LUMEN_METRICS.fontXs)
-              .fontColor(this.themeTokens().textTertiary)
+            Column({ space: 2 }) {
+              Text(layer.name)
+                .fontSize(LUMEN_METRICS.fontSm)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.themeTokens().textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+              Text(`${Math.round(layer.opacity * 100)}% · ${layer.blendMode}`)
+                .fontSize(LUMEN_METRICS.fontXs)
+                .fontColor(this.themeTokens().textTertiary)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            this.iconButton(layer.visible ? 'eye' : 'eyeOff', () => {
+              this.toggleEditorLayerVisibility(layer.id);
+            }, !layer.locked)
+            this.iconButton(layer.locked ? 'lock' : 'unlock', () => {
+              this.toggleEditorLayerLock(layer.id);
+            }, true)
           }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-
-          this.iconButton(layer.visible ? 'eye' : 'eyeOff', () => {
-            this.toggleEditorLayerVisibility(layer.id);
-          }, !layer.locked)
-          this.iconButton(layer.locked ? 'lock' : 'unlock', () => {
-            this.toggleEditorLayerLock(layer.id);
-          }, true)
+          .width('100%')
+          .height(56)
+          .padding({ left: LUMEN_METRICS.spaceSm, right: LUMEN_METRICS.spaceSm })
+          .border({ width: this.editorSession.selectedLayerId === layer.id ? 1 : 0, color: this.themeTokens().selectionStroke })
+          .backgroundColor(this.editorSession.selectedLayerId === layer.id ? this.themeTokens().layerRowActive : this.themeTokens().sideBar)
+          .translate({ x: this.swipedLayerId === layer.id ? -72 : 0, y: 0 })
+          .onClick(() => {
+            if (this.swipedLayerId === layer.id) {
+              this.swipedLayerId = '';
+              return;
+            }
+            this.swipedLayerId = '';
+            this.selectEditorLayer(layer.id);
+          })
+          .gesture(
+            PanGesture({ fingers: 1, direction: PanDirection.Horizontal })
+              .onActionEnd((event: GestureEvent) => {
+                this.finishLayerSwipe(layer, event.offsetX);
+              })
+              .onActionCancel(() => {
+                this.swipedLayerId = '';
+              })
+          )
         }
         .width('100%')
-        .padding({ left: LUMEN_METRICS.spaceSm, right: LUMEN_METRICS.spaceSm, top: 6, bottom: 6 })
+        .height(56)
         .borderRadius(LUMEN_METRICS.radiusSm)
-        .backgroundColor(this.editorSession.selectedLayerId === layer.id ? this.themeTokens().layerRowActive : Color.Transparent)
-        .onClick(() => {
-          this.selectEditorLayer(layer.id);
-        })
+        .backgroundColor(this.themeTokens().dangerBg)
+        .clip(true)
       }, (layer: EditorLayer) => `${layer.id}-${this.editorSession.selectedLayerId}-${layer.visible}-${layer.locked}-${layer.opacity}-${layer.blendMode}`)
     }
     .width('100%')
-    .padding({ left: LUMEN_METRICS.spaceMd, right: LUMEN_METRICS.spaceMd, bottom: LUMEN_METRICS.spaceMd })
+    .alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Start)
+    .padding({
+      left: LUMEN_METRICS.spaceLg,
+      right: LUMEN_METRICS.spaceLg,
+      top: LUMEN_METRICS.spaceLg,
+      bottom: LUMEN_METRICS.spaceLg
+    })
   }
 
-  // 检查器小节标签。
   @Builder
-  private inspectorLabel(label: string) {
-    Text(label)
-      .fontSize(LUMEN_METRICS.fontXs)
-      .fontColor(this.themeTokens().textTertiary)
-      .margin({ top: LUMEN_METRICS.spaceXs })
-  }
-
-  // 检查器图标操作按钮：图标 + 标签，均分排列。
-  @Builder
-  private iconActionButton(iconName: string, label: string, enabled: boolean, action: () => void) {
-    Column({ space: 2 }) {
-      Button({ type: ButtonType.Normal, stateEffect: true }) {
-        LumenIcon({ name: iconName, iconSize: LUMEN_METRICS.iconSm, color: enabled ? this.themeTokens().icon : this.themeTokens().textDisabled })
+  private layerOpacityControl() {
+    Column({ space: 6 }) {
+      Row() {
+        Text('透明度')
+          .fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.themeTokens().textSecondary)
+        Blank()
+        Text(this.getSelectedEditorLayerOpacityText())
+          .fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.themeTokens().textPrimary)
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(4)
+          .backgroundColor(this.themeTokens().control)
       }
-      .enabled(enabled)
-      .width(40)
-      .height(40)
-      .borderRadius(LUMEN_METRICS.radiusSm)
-      .backgroundColor(this.themeTokens().control)
-      .onClick(() => action())
+      .width('100%')
 
-      Text(label)
-        .fontSize(LUMEN_METRICS.fontXs)
-        .fontColor(this.themeTokens().textTertiary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: 58 })
+      Slider({ value: this.getSelectedEditorLayerOpacityValue(), min: 10, max: 100, step: 1 })
+        .selectedColor(this.themeTokens().accent)
+        .trackColor(this.themeTokens().control)
+        .blockColor(this.themeTokens().textPrimary)
+        .onChange((value: number) => {
+          this.setEditorLayerOpacity(this.editorSession.selectedLayerId, value);
+        })
     }
-    .layoutWeight(1)
-    .alignItems(HorizontalAlign.Center)
+    .width('100%')
   }
 
   @Builder
   private editorPropertiesPanel() {
     Column({ space: LUMEN_METRICS.spaceMd }) {
-      Text('检查器')
+      Text(this.editorSession.activeTool)
         .fontSize(LUMEN_METRICS.fontLg)
-        .fontWeight(FontWeight.Bold)
+        .fontWeight(FontWeight.Medium)
         .fontColor(this.themeTokens().textPrimary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-      this.importInfoRow('当前工具', this.editorSession.activeTool)
+      this.toolCapabilityCard()
+      if (this.getToolQuickActions().length > 0) {
+        this.editorToolQuickActions()
+      }
+
       this.importInfoRow('已选图层', this.getEditorLayerName(this.editorSession.selectedLayerId))
       this.importInfoRow('画布', `${this.editorSession.document.width} x ${this.editorSession.document.height}`)
-      this.importInfoRow('色彩', this.editorSession.document.colorProfile)
-
-      this.toolCapabilityCard()
-      this.editorToolQuickActions()
 
       if (this.editorSession.selectedLayerId !== '') {
         Text('图层')
@@ -2324,77 +2582,28 @@ struct Index {
         if (this.hasSelectedEditorLayer()) {
           this.importInfoRow('可见', this.getSelectedEditorLayerVisibleText())
           this.importInfoRow('锁定', this.getSelectedEditorLayerLockText())
-          this.importInfoRow('透明度', this.getSelectedEditorLayerOpacityText())
+          this.layerOpacityControl()
           this.importInfoRow('混合', this.getEditorLayerBlendMode(this.editorSession.selectedLayerId))
           this.importInfoRow('旋转', this.getSelectedEditorLayerRotationText())
           this.importInfoRow('缩放', this.getSelectedEditorLayerScaleText())
-
-          this.inspectorLabel('排序')
-          Row({ space: LUMEN_METRICS.spaceXs }) {
-            this.iconActionButton('up', '上移', this.canMoveLayerUp(this.editorSession.selectedLayerId), () => {
-              this.moveEditorLayerUp(this.editorSession.selectedLayerId);
-            })
-            this.iconActionButton('down', '下移', this.canMoveLayerDown(this.editorSession.selectedLayerId), () => {
-              this.moveEditorLayerDown(this.editorSession.selectedLayerId);
-            })
-            this.iconActionButton('copy', '复制', true, () => {
-              this.duplicateLayer(this.editorSession.selectedLayerId);
-            })
-            this.iconActionButton('trash', '删除', this.editorSession.document.layers.length > 1 && !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.deleteLayer(this.editorSession.selectedLayerId);
-            })
-          }
-          .width('100%')
-
-          this.inspectorLabel('移动')
-          Row({ space: LUMEN_METRICS.spaceXs }) {
-            this.iconActionButton('back', '左移', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.moveLayer(this.editorSession.selectedLayerId, -10, 0);
-            })
-            this.iconActionButton('redo', '右移', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.moveLayer(this.editorSession.selectedLayerId, 10, 0);
-            })
-            this.iconActionButton('up', '上移', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.moveLayer(this.editorSession.selectedLayerId, 0, -10);
-            })
-            this.iconActionButton('down', '下移', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.moveLayer(this.editorSession.selectedLayerId, 0, 10);
-            })
-          }
-          .width('100%')
-
-          this.inspectorLabel('缩放')
-          Row({ space: LUMEN_METRICS.spaceXs }) {
-            this.iconActionButton('minus', '缩小', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.scaleLayer(this.editorSession.selectedLayerId, -0.1);
-            })
-            this.iconActionButton('plus', '放大', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.scaleLayer(this.editorSession.selectedLayerId, 0.1);
-            })
-          }
-          .width('100%')
-
-          this.inspectorLabel('旋转')
-          Row({ space: LUMEN_METRICS.spaceXs }) {
-            this.iconActionButton('rotateLeft', '左旋', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.rotateLayer(this.editorSession.selectedLayerId, -10);
-            })
-            this.iconActionButton('rotateRight', '右旋', !this.isEditorLayerLocked(this.editorSession.selectedLayerId), () => {
-              this.rotateLayer(this.editorSession.selectedLayerId, 10);
-            })
-          }
-          .width('100%')
         }
       }
     }
     .width('100%')
-    .padding({ left: LUMEN_METRICS.spaceMd, right: LUMEN_METRICS.spaceMd, bottom: LUMEN_METRICS.spaceMd })
+    .alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Start)
+    .padding({
+      left: LUMEN_METRICS.spaceLg,
+      right: LUMEN_METRICS.spaceLg,
+      top: LUMEN_METRICS.spaceLg,
+      bottom: LUMEN_METRICS.spaceLg
+    })
   }
 
   @Builder
   private toolCapabilityCard() {
-    Column({ space: 6 }) {
-      Text(this.getCurrentToolDefinition().name)
+    Column({ space: 5 }) {
+      Text(`${this.getCurrentToolDefinition().section} · ${this.getCurrentToolDefinition().name}`)
         .fontSize(LUMEN_METRICS.fontMd)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.themeTokens().textPrimary)
@@ -2404,17 +2613,40 @@ struct Index {
       Text(this.getCurrentToolDefinition().description)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textSecondary)
-        .maxLines(3)
+        .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-      this.importInfoRow('类别', this.getCurrentToolDefinition().section)
-      this.importInfoRow('状态', '当前可选')
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .padding(LUMEN_METRICS.spaceMd)
     .borderRadius(LUMEN_METRICS.radiusMd)
     .backgroundColor(this.themeTokens().panelStrong)
+  }
+
+  // 快捷动作使用语义图标，避免一组外形相同的胶囊按钮难以快速扫描。
+  private getToolQuickActionIcon(action: string): string {
+    if (action.includes('重置') || action.includes('适配')) {
+      return 'reset';
+    }
+    if (action.includes('删除') || action.includes('移除')) {
+      return 'trash';
+    }
+    if (action.includes('缩小') || action.includes('减少')) {
+      return 'minus';
+    }
+    if (action.includes('放大') || action.includes('增加') || action.includes('添加') || action.includes('创建')) {
+      return 'plus';
+    }
+    if (action.includes('旋转')) {
+      return 'rotateRight';
+    }
+    if (action.includes('移动') || action.includes('位置')) {
+      return 'move';
+    }
+    if (action.includes('复制')) {
+      return 'copy';
+    }
+    return this.getToolIconName(this.editorSession.activeTool);
   }
 
   @Builder
@@ -2427,16 +2659,27 @@ struct Index {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-      Flex({ wrap: FlexWrap.Wrap }) {
+      Column({ space: 6 }) {
         ForEach(this.getToolQuickActions(), (action: string) => {
-          Button(action)
-            .height(32)
-            .padding({ left: LUMEN_METRICS.spaceMd, right: LUMEN_METRICS.spaceMd })
-            .fontSize(LUMEN_METRICS.fontSm)
+          Button({ type: ButtonType.Normal, stateEffect: true }) {
+            Row({ space: 10 }) {
+              LumenIcon({ name: this.getToolQuickActionIcon(action), iconSize: 20, color: this.themeTokens().icon })
+              Text(action)
+                .fontSize(LUMEN_METRICS.fontSm)
+                .fontColor(this.themeTokens().textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Blank()
+            }
+            .width('100%')
+            .height('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+            .width('100%')
+            .height(42)
+            .padding({ left: 12, right: 12 })
             .backgroundColor(this.themeTokens().control)
-            .fontColor(this.themeTokens().textPrimary)
-            .borderRadius(LUMEN_METRICS.radiusPill)
-            .margin({ right: LUMEN_METRICS.spaceXs, bottom: LUMEN_METRICS.spaceXs })
+            .borderRadius(LUMEN_METRICS.radiusSm)
             .onClick(() => {
               this.applyToolQuickAction(action);
             })
@@ -2540,18 +2783,23 @@ struct Index {
   @Builder
   private helpPanel() {
     Column({ space: LUMEN_METRICS.spaceMd }) {
-      Text('支持与反馈')
+      Text('项目与照片信息')
         .fontSize(LUMEN_METRICS.fontLg)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.themeTokens().textPrimary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-      Text('保留一条简单的支持入口，方便收集问题与产品建议。')
-        .fontSize(LUMEN_METRICS.fontSm)
-        .fontColor(this.themeTokens().textTertiary)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Column({ space: LUMEN_METRICS.spaceSm }) {
+        this.importInfoRow('项目', this.editorSession.document.projectName)
+        this.importInfoRow('画布', `${this.editorSession.document.width} × ${this.editorSession.document.height}`)
+        this.importInfoRow('色彩空间', this.editorSession.document.colorProfile)
+        this.importInfoRow('图层', `${this.editorSession.document.layers.length} 个`)
+      }
+      .width('100%')
+      .padding(LUMEN_METRICS.spaceMd)
+      .borderRadius(LUMEN_METRICS.radiusMd)
+      .backgroundColor(this.themeTokens().panelStrong)
 
       Text('照片信息')
         .fontSize(LUMEN_METRICS.fontMd)
@@ -2560,8 +2808,17 @@ struct Index {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-      Row({ space: LUMEN_METRICS.spaceSm }) {
-        this.primaryButton(this.hasImportedAsset ? '读取照片信息' : '导入后可读取', this.hasImportedAsset && this.activeImportAction === '', () => {
+      Column({ space: LUMEN_METRICS.spaceSm }) {
+        Button(this.hasImportedAsset ? '读取照片信息' : '导入素材后可读取')
+          .width('100%')
+          .height(42)
+          .fontSize(LUMEN_METRICS.fontSm)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.hasImportedAsset ? this.themeTokens().accentText : this.themeTokens().textDisabled)
+          .borderRadius(LUMEN_METRICS.radiusSm)
+          .backgroundColor(this.hasImportedAsset ? this.themeTokens().accent : this.themeTokens().control)
+          .enabled(this.hasImportedAsset && this.activeImportAction === '')
+          .onClick(() => {
           if (!this.hasImportedAsset) {
             this.rawProbeMessage = '请先导入素材后再读取照片信息';
             return;
@@ -2571,12 +2828,12 @@ struct Index {
 
         Text(this.rawProbeMessage)
           .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(this.themeTokens().success)
-          .layoutWeight(1)
+          .fontColor(this.rawProbeResult.exifItems.length > 0 ? this.themeTokens().success : this.themeTokens().textTertiary)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
+      .alignItems(HorizontalAlign.Start)
 
       this.importInfoRow('图像信息', this.rawProbeResult.imageInfo)
       this.importInfoRow('预览状态', this.rawProbeResult.previewStatus)
@@ -2604,51 +2861,221 @@ struct Index {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
-      Column({ space: LUMEN_METRICS.spaceSm }) {
-        Text('产品反馈')
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeTokens().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        this.feedbackTypeOptions()
-
-        TextInput({ placeholder: '反馈标题', text: this.feedbackTitleText })
-          .fontSize(LUMEN_METRICS.fontSm)
-          .backgroundColor(this.themeTokens().panelStrong)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .onChange((value: string) => {
-            this.feedbackTitleText = value;
-          })
-
-        TextInput({ placeholder: '反馈描述', text: this.feedbackDescriptionText })
-          .fontSize(LUMEN_METRICS.fontSm)
-          .backgroundColor(this.themeTokens().panelStrong)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .onChange((value: string) => {
-            this.feedbackDescriptionText = value;
-          })
-
-        TextInput({ placeholder: '联系方式（可选）', text: this.feedbackContactText })
-          .fontSize(LUMEN_METRICS.fontSm)
-          .backgroundColor(this.themeTokens().panelStrong)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .onChange((value: string) => {
-            this.feedbackContactText = value;
-          })
-
-        this.primaryButton(`提交反馈：${this.feedbackSubmitMessage}`, true, () => {
-          void this.submitFeedback();
-        })
-      }
-      .width('100%')
-      .padding(LUMEN_METRICS.spaceMd)
-      .backgroundColor(this.themeTokens().panelStrong)
-      .borderRadius(LUMEN_METRICS.radiusMd)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Start)
+    .padding({
+      left: LUMEN_METRICS.spaceLg,
+      right: LUMEN_METRICS.spaceLg,
+      top: LUMEN_METRICS.spaceLg,
+      bottom: LUMEN_METRICS.spaceLg
+    })
+  }
+
+  // 产品反馈属于全局能力，不依赖当前是否打开项目，因此统一使用模态弹窗承载。
+  @Builder
+  private feedbackDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.themeTokens().shadow)
+        .onClick(() => {
+          this.showFeedbackDialog = false;
+        })
+
+      Column() {
+        Row() {
+          Column({ space: 3 }) {
+            Text('产品反馈')
+              .fontSize(LUMEN_METRICS.fontXl)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.themeTokens().textPrimary)
+
+            Text(this.feedbackSubmitMessage)
+              .fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.feedbackSubmitMessage.includes('失败') ? this.themeTokens().danger : this.themeTokens().textTertiary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+
+          Blank()
+
+          Button('关闭')
+            .height(36)
+            .fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.themeTokens().textSecondary)
+            .borderRadius(LUMEN_METRICS.radiusSm)
+            .backgroundColor(this.themeTokens().control)
+            .onClick(() => {
+              this.showFeedbackDialog = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 16 })
+        .border({ width: { bottom: 1 }, color: this.themeTokens().divider })
+
+        Column({ space: LUMEN_METRICS.spaceMd }) {
+          this.feedbackTypeOptions()
+
+          TextInput({ placeholder: '反馈标题', text: this.feedbackTitleText })
+            .height(42)
+            .fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.themeTokens().textPrimary)
+            .backgroundColor(this.themeTokens().control)
+            .borderRadius(LUMEN_METRICS.radiusSm)
+            .onChange((value: string) => {
+              this.feedbackTitleText = value;
+            })
+
+          TextArea({ placeholder: '请描述遇到的问题或产品建议', text: this.feedbackDescriptionText })
+            .height(104)
+            .fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.themeTokens().textPrimary)
+            .backgroundColor(this.themeTokens().control)
+            .borderRadius(LUMEN_METRICS.radiusSm)
+            .onChange((value: string) => {
+              this.feedbackDescriptionText = value;
+            })
+
+          TextInput({ placeholder: '联系方式（可选）', text: this.feedbackContactText })
+            .height(42)
+            .fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.themeTokens().textPrimary)
+            .backgroundColor(this.themeTokens().control)
+            .borderRadius(LUMEN_METRICS.radiusSm)
+            .onChange((value: string) => {
+              this.feedbackContactText = value;
+            })
+        }
+        .width('100%')
+        .padding(20)
+
+        Row({ space: LUMEN_METRICS.spaceSm }) {
+          Blank()
+          this.ghostButton('取消', () => {
+            this.showFeedbackDialog = false;
+          })
+          this.primaryButton('提交反馈', this.feedbackSubmitMessage !== '提交中', () => {
+            void this.submitFeedback();
+          })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+        .border({ width: { top: 1 }, color: this.themeTokens().divider })
+      }
+      .width(540)
+      .borderRadius(LUMEN_METRICS.radiusMd)
+      .backgroundColor(this.themeTokens().panelElevated)
+      .border({ width: 1, color: this.themeTokens().borderStrong })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  private exportOptionButton(label: string, format: 'jpeg' | 'png') {
+    Button(label)
+      .layoutWeight(1)
+      .height(36)
+      .fontSize(LUMEN_METRICS.fontSm)
+      .fontColor(this.exportFormat === format ? this.themeTokens().iconActive : this.themeTokens().textSecondary)
+      .borderRadius(LUMEN_METRICS.radiusSm)
+      .border({ width: 1, color: this.exportFormat === format ? this.themeTokens().accent : this.themeTokens().divider })
+      .backgroundColor(this.exportFormat === format ? this.themeTokens().layerRowActive : this.themeTokens().control)
+      .onClick(() => {
+        this.exportFormat = format;
+      })
+  }
+
+  @Builder
+  private editorExportDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.themeTokens().shadow)
+
+      Column() {
+        Row() {
+          Column({ space: 3 }) {
+            Text('导出设置')
+              .fontSize(LUMEN_METRICS.fontXl)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.themeTokens().textPrimary)
+            Text('按当前画布生成可分享文件')
+              .fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.themeTokens().textTertiary)
+          }
+          .alignItems(HorizontalAlign.Start)
+          Blank()
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 16 })
+        .border({ width: { bottom: 1 }, color: this.themeTokens().divider })
+
+        Row({ space: 18 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.hasImportedAsset && this.importedAsset.uri !== '') {
+              Image(this.importedAsset.uri)
+                .width('100%')
+                .height('100%')
+                .objectFit(ImageFit.Cover)
+            } else {
+              LumenIcon({ name: 'layers', iconSize: 30, color: this.themeTokens().icon })
+            }
+          }
+          .width(160)
+          .height(112)
+          .borderRadius(LUMEN_METRICS.radiusSm)
+          .backgroundColor(this.themeTokens().workspace)
+          .clip(true)
+
+          Column({ space: 12 }) {
+            Text('文件格式')
+              .fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.themeTokens().textTertiary)
+              .width('100%')
+
+            Row({ space: LUMEN_METRICS.spaceSm }) {
+              this.exportOptionButton('JPEG', 'jpeg')
+              this.exportOptionButton('PNG', 'png')
+            }
+            .width('100%')
+
+            this.importInfoRow('尺寸', `${this.editorSession.document.width} × ${this.editorSession.document.height}`)
+            this.importInfoRow('色彩', this.editorSession.document.colorProfile)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .padding(20)
+
+        Row({ space: LUMEN_METRICS.spaceSm }) {
+          Blank()
+          this.ghostButton('取消', () => {
+            this.showExportDialog = false;
+          })
+          this.primaryButton('导出 1 张', true, () => {
+            this.confirmExport();
+          })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+        .border({ width: { top: 1 }, color: this.themeTokens().divider })
+      }
+      .width(520)
+      .borderRadius(LUMEN_METRICS.radiusMd)
+      .backgroundColor(this.themeTokens().panelElevated)
+      .border({ width: 1, color: this.themeTokens().borderStrong })
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
   }
 
   // 底部状态栏：状态消息 + 缩放 + 工具 + 图层，固定一行，对标专业编辑器底栏。
@@ -2698,7 +3125,7 @@ struct Index {
   private importInfoRow(label: string, value: string) {
     Row({ space: LUMEN_METRICS.spaceSm }) {
       Text(label)
-        .width(64)
+        .width(72)
         .fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.themeTokens().textTertiary)
         .maxLines(1)
@@ -2712,5 +3139,7 @@ struct Index {
         .layoutWeight(1)
     }
     .width('100%')
+    .constraintSize({ minHeight: 30 })
+    .alignItems(VerticalAlign.Center)
   }
 }

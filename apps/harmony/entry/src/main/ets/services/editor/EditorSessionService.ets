@@ -20,8 +20,12 @@ const DEFAULT_VIEWPORT: CanvasViewport = {
   rotation: 0
 };
 
-const RENDER_CANVAS_WIDTH = 520;
-const RENDER_CANVAS_HEIGHT = 360;
+const RENDER_CANVAS_WIDTH = 900;
+const RENDER_CANVAS_HEIGHT = 600;
+const LEGACY_RENDER_CANVAS_WIDTH = 520;
+const LEGACY_RENDER_CANVAS_HEIGHT = 360;
+const PREVIOUS_RENDER_CANVAS_WIDTH = 640;
+const PREVIOUS_RENDER_CANVAS_HEIGHT = 426;
 const MIN_LAYER_SIZE = 56;
 const DEFAULT_SCALE = 1;
 const DEFAULT_ROTATION = 0;
@@ -77,6 +81,24 @@ export class EditorSessionService {
     };
   }
 
+  // 新建透明像素图层。图层与当前预览画布同尺寸，后续绘制内容直接落在该图层上。
+  static addBlankLayer(session: EditorSession): EditorSession {
+    const nextLayers = session.document.layers.slice();
+    const blankLayer = EditorSessionService.createBlankLayer(nextLayers.length + 1);
+    nextLayers.push(blankLayer);
+
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.layers = nextLayers;
+    return {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: blankLayer.id,
+      activeTool: session.activeTool,
+      activePanel: '图层',
+      dirty: true
+    };
+  }
+
   static updateViewport(session: EditorSession, viewport: CanvasViewport): EditorSession {
     return {
       document: EditorSessionService.copyDocument(session.document),
@@ -84,7 +106,8 @@ export class EditorSessionService {
       selectedLayerId: session.selectedLayerId,
       activeTool: session.activeTool,
       activePanel: session.activePanel,
-      dirty: true
+      // 缩放和平移属于查看状态，不应把文档标记为未保存。
+      dirty: session.dirty
     };
   }
 
@@ -95,7 +118,7 @@ export class EditorSessionService {
       selectedLayerId: session.selectedLayerId,
       activeTool,
       activePanel: session.activePanel,
-      dirty: true
+      dirty: session.dirty
     };
   }
 
@@ -106,7 +129,7 @@ export class EditorSessionService {
       selectedLayerId: layerId,
       activeTool: session.activeTool,
       activePanel: '图层',
-      dirty: true
+      dirty: session.dirty
     };
   }
 
@@ -158,6 +181,17 @@ export class EditorSessionService {
       return session;
     }
 
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  // 检查器滑杆需要按绝对值写入透明度，避免连续拖动时累计误差。
+  static setLayerOpacity(session: EditorSession, layerId: string, opacity: number): EditorSession {
+    const nextOpacity = Math.max(0.1, Math.min(1, opacity));
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.opacity = nextOpacity;
+      return nextLayer;
+    });
     return EditorSessionService.updateLayers(session, nextLayers);
   }
 
@@ -468,14 +502,58 @@ export class EditorSessionService {
     return JSON.parse(JSON.stringify(session)) as EditorSession;
   }
 
+  // 将早期预览坐标迁移到当前画布，避免旧项目恢复后缩在左上角。
+  // 当前需要兼容两个已发布到测试设备的尺寸：最早的 520×360 和上一版 640×426。
+  static normalizeCanvasLayout(session: EditorSession): EditorSession {
+    let sourceWidth: number = 0;
+    let sourceHeight: number = 0;
+    for (let index: number = 0; index < session.document.layers.length; index += 1) {
+      const layer = session.document.layers[index];
+      const isCanvasLayer = layer.type === '背景' || layer.type === '图片' || layer.type === 'RAW';
+      const isLegacyCanvas = layer.width === LEGACY_RENDER_CANVAS_WIDTH && layer.height === LEGACY_RENDER_CANVAS_HEIGHT;
+      const isPreviousCanvas = layer.width === PREVIOUS_RENDER_CANVAS_WIDTH && layer.height === PREVIOUS_RENDER_CANVAS_HEIGHT;
+      if (isCanvasLayer && (isLegacyCanvas || isPreviousCanvas)) {
+        sourceWidth = layer.width;
+        sourceHeight = layer.height;
+        break;
+      }
+    }
+
+    if (sourceWidth === 0 || sourceHeight === 0) {
+      return session;
+    }
+
+    const ratioX = RENDER_CANVAS_WIDTH / sourceWidth;
+    const ratioY = RENDER_CANVAS_HEIGHT / sourceHeight;
+    const nextLayers = session.document.layers.map((layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.x = Math.round(layer.x * ratioX);
+      nextLayer.y = Math.round(layer.y * ratioY);
+      nextLayer.width = Math.round(layer.width * ratioX);
+      nextLayer.height = Math.round(layer.height * ratioY);
+      return nextLayer;
+    });
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.layers = nextLayers;
+    return {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: session.selectedLayerId,
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: session.dirty
+    };
+  }
+
   private static createSession(document: EditorDocument): EditorSession {
     const defaultViewport = EditorSessionService.copyViewport(DEFAULT_VIEWPORT);
     return {
       document,
       viewport: defaultViewport,
-      selectedLayerId: document.layers[0].id,
+      // 空白项目不预选锁定背景层，避免启动后出现不符合直觉的蓝色选区。
+      selectedLayerId: document.hasImportedAsset ? document.layers[0].id : '',
       activeTool: '浏览',
-      activePanel: '图层',
+      activePanel: '检查器',
       dirty: false
     };
   }
@@ -556,6 +634,28 @@ export class EditorSessionService {
     };
   }
 
+  private static createBlankLayer(index: number): EditorLayer {
+    const layerMeta = EditorSessionService.createLayerMeta('空白图层', index);
+    return {
+      id: `blank-${Date.now()}-${index}`,
+      name: `图层 ${index}`,
+      type: '空白图层',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      assetUri: '',
+      color: '#00000000',
+      x: layerMeta.x,
+      y: layerMeta.y,
+      width: layerMeta.width,
+      height: layerMeta.height,
+      rotation: layerMeta.rotation,
+      scaleX: layerMeta.scaleX,
+      scaleY: layerMeta.scaleY,
+      blendMode: layerMeta.blendMode
+    };
+  }
+
   private static createLayerMeta(layerType: string, index: number): LayerMeta {
     const bounds = EditorSessionService.createLayerBounds(layerType, index);
     return {
@@ -595,7 +695,7 @@ export class EditorSessionService {
   }
 
   private static createLayerBounds(layerType: string, index: number): LayerBounds {
-    if (layerType === '背景' || layerType === '图片' || layerType === 'RAW') {
+    if (layerType === '背景' || layerType === '图片' || layerType === 'RAW' || layerType === '空白图层') {
       return {
         x: 0,
         y: 0,
