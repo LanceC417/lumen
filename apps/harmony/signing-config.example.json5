@@ -1,0 +1,16 @@
+// 仅作为 DevEco Studio > Project Structure > Signing Configs 的字段清单。
+// 本文件不会被 Hvigor 自动读取；所有占位值都必须在仓库之外的本机构建副本中填写。
+// 不要在此文件、build-profile.json5、命令行参数或 Git 历史中保存真实口令与签名路径。
+{
+  "name": "debug-local",
+  "type": "HarmonyOS",
+  "material": {
+    "certpath": "/ABSOLUTE/PATH/OUTSIDE/REPOSITORY/debug.cer",
+    "keyAlias": "YOUR_LOCAL_KEY_ALIAS",
+    "keyPassword": "DO_NOT_STORE_REAL_PASSWORD_HERE",
+    "profile": "/ABSOLUTE/PATH/OUTSIDE/REPOSITORY/debug.p7b",
+    "signAlg": "SHA256withECDSA",
+    "storeFile": "/ABSOLUTE/PATH/OUTSIDE/REPOSITORY/debug.p12",
+    "storePassword": "DO_NOT_STORE_REAL_PASSWORD_HERE"
+  }
+}

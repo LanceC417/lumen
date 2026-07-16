@@ -6,5 +6,7 @@
   "main": "",
   "author": "Lumen",
   "license": "UNLICENSED",
-  "dependencies": {}
+  "dependencies": {
+    "liblumen_video.so": "file:./src/main/cpp/types/liblumen_video"
+  }
 }

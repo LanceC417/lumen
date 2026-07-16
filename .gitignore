@@ -25,10 +25,27 @@ pnpm-debug.log*
 # Harmony / DevEco generated files
 oh_modules/
 .hvigor/
+.cxx/
+.preview/
 local.properties
 *.hap
 *.hsp
 *.app
+
+# Harmony signing material and machine-local signing fragments
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.cer
+*.p7b
+*.p7c
+*.pem
+*.key
+*.csr
+signing.local.json5
+signing-config.local.json5
+.signing/
 
 # Local editor state
 .idea/

@@ -1,0 +1,7 @@
+{
+  "name": "liblumen_video.so",
+  "version": "1.0.0",
+  "description": "Lumen native H.264/NV12/MP4 encoder bridge.",
+  "main": "",
+  "types": "./index.d.ts"
+}

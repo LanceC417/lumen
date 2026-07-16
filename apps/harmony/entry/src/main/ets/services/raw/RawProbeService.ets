@@ -3,7 +3,6 @@ import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { ImportedAsset } from '../../models/ImportedAsset';
 import { RawExifItem, RawProbeResult } from '../../models/ImageProbeContracts';
-import { NativeRawEngineService } from './NativeRawEngineService';
 
 const EXIF_KEYS: Array<image.PropertyKey> = [
   image.PropertyKey.MAKE,
@@ -20,7 +19,6 @@ const EXIF_LABELS: string[] = ['品牌', '机型', '拍摄时间', '快门', '�
 interface RawSourceHandle {
   source: image.ImageSource;
   file?: fileIo.File;
-  openMethod: string;
 }
 
 interface RawImageInfoSize {
@@ -34,11 +32,6 @@ interface RawImageInfo {
 
 export class RawProbeService {
   static async probe(asset: ImportedAsset): Promise<RawProbeResult> {
-    const nativeProbe = await NativeRawEngineService.probe(asset.uri);
-    if (nativeProbe !== undefined) {
-      return nativeProbe;
-    }
-
     const handle = RawProbeService.createSource(asset.uri);
     const exifItems = await RawProbeService.readExifItems(handle.source);
     const imageInfo = await RawProbeService.readImageInfo(handle.source);
@@ -48,36 +41,21 @@ export class RawProbeService {
     RawProbeService.closeFile(handle.file);
 
     return {
-      status: `RAW 探测完成：${handle.openMethod}`,
+      status: '照片信息已读取',
       imageInfo,
       previewStatus,
       exifItems
     };
   }
 
-  static formatError(error: BusinessError | Error): string {
-    const message = RawProbeService.describeError(error);
-    if (message === '') {
-      return 'RAW 探测失败：ImageKit 未返回具体错误信息';
-    }
-    return `RAW 探测失败：${message}`;
-  }
-
-  private static describeError(error: BusinessError | Error): string {
-    const businessError = error as BusinessError;
-    if (businessError.code !== undefined) {
-      return `${businessError.code} ${businessError.message}`;
-    }
-    if (error.message !== undefined && error.message !== '') {
-      return error.message;
-    }
-    return '';
+  static formatError(_error: BusinessError | Error): string {
+    return '无法读取照片信息。请确认文件未损坏且格式受当前设备支持，或转换为 DNG/JPEG 后重试。';
   }
 
   private static async readImageInfo(source: image.ImageSource): Promise<string> {
     try {
       const info = await source.getImageInfo() as RawImageInfo;
-      return `${info.size.width} x ${info.size.height} · 基础信息已读取`;
+      return `${info.size.width} × ${info.size.height}`;
     } catch (error) {
       return RawProbeService.formatError(error as Error);
     }
@@ -91,8 +69,7 @@ export class RawProbeService {
       if (source !== undefined) {
         return {
           source,
-          file,
-          openMethod: 'fd'
+          file
         };
       }
       RawProbeService.closeFile(file);
@@ -102,11 +79,10 @@ export class RawProbeService {
 
     const source = image.createImageSource(uri);
     if (source === undefined) {
-      throw new Error('ImageKit 无法从 URI 或 fd 创建 ImageSource');
+      throw new Error('当前设备无法打开此照片格式');
     }
     return {
-      source,
-      openMethod: 'uri'
+      source
     };
   }
 
@@ -115,13 +91,9 @@ export class RawProbeService {
       // 先做低采样预览，确认解码链路可用；后续再接入 C++ 引擎增强色彩和缓存。
       const pixelMap = await source.createPixelMap({ sampleSize: 16 });
       await pixelMap.release();
-      return '可生成低采样预览';
+      return '预览可用';
     } catch (error) {
-      const message = RawProbeService.describeError(error as Error);
-      if (message === '') {
-        return 'ImageKit 当前未生成 RAW PixelMap 预览，可尝试更换文件路径后重试';
-      }
-      return `ImageKit 预览失败：${message}`;
+      return '此照片格式暂时无法预览。可尝试重新导入，或转换为 DNG/JPEG 后重试。';
     }
   }
 

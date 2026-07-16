@@ -16,7 +16,8 @@ export interface SubscriptionEntitlement {
 }
 
 export interface SignedEntitlementToken {
-  // 免费版允许免登录，因此 userId 只在 Pro 或教育订阅权益中强制存在。
+  // signature 是服务端对其余规范化字段的 HMAC-SHA256，不是客户端可生成的状态标签。
+  // 免费版允许免登录，因此 userId 只在已认证用户的权益中存在。
   userId?: string;
   anonymousDeviceId?: string;
   deviceId: string;
@@ -31,7 +32,8 @@ export interface SignedEntitlementToken {
 }
 
 export interface EntitlementRefreshRequest {
-  // 免费基础版可以只传匿名设备 ID；Pro 刷新必须由服务端登录态解析 userId。
+  // deviceId 必须与 x-device-id 一致；Pro 的 userId 必须来自 Authorization 身份令牌。
+  // 请求体字段只用于契约兼容与一致性校验，服务端不会直接信任客户端上传的 userId。
   userId?: string;
   anonymousDeviceId?: string;
   deviceId: string;

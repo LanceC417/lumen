@@ -11,6 +11,14 @@
     {
       "name": "entry_desc",
       "value": "Lumen 主入口"
+    },
+    {
+      "name": "backend_base_url",
+      "value": ""
+    },
+    {
+      "name": "clipboard_permission_reason",
+      "value": "用于在你点击粘贴时读取剪贴板中的图片并添加到当前项目"
     }
   ]
 }

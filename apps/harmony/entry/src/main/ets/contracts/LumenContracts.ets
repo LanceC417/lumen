@@ -1,27 +1,5 @@
-// 鸿蒙端用于避免与共享包路径解析冲突的本地契约副本。
-// 只放前端调用后台需要的最小类型，保持接口语义与共享包一致。
-
-export type AnalyticsEventName =
-  "app_open"
-  | "project_create"
-  | "image_import"
-  | "raw_import"
-  | "raw_import_failed"
-  | "export_success"
-  | "export_failed"
-  | "subscription_trial_start"
-  | "subscription_purchase_success"
-  | "feedback_submit"
-  | "crash_report";
-
-export interface AnalyticsEvent {
-  name: AnalyticsEventName;
-  anonymousDeviceId: string;
-  appVersion: string;
-  deviceType: "pc" | "pad" | "unknown";
-  occurredAt: string;
-  properties?: Record<string, string | number | boolean>;
-}
+// HarmonyOS 客户端只保留当前实际调用的反馈与最小化产品事件契约，避免把
+// 运维后台、订阅管理等服务端结构一并编译进客户端。字段语义与 packages/shared 保持一致。
 
 export type FeedbackType =
   | "suggestion"
@@ -42,6 +20,18 @@ export type FeedbackStatus =
   | "closed"
   | "deferred";
 
+export type FeedbackAttachmentKind = "screenshot" | "diagnostic" | "image";
+export type FeedbackAttachmentMediaType = "image/jpeg" | "image/png" | "text/plain";
+
+export interface FeedbackAttachmentUpload {
+  clientAttachmentId: string;
+  kind: FeedbackAttachmentKind;
+  fileName: string;
+  mediaType: FeedbackAttachmentMediaType;
+  byteLength: number;
+  dataBase64: string;
+}
+
 export interface FeedbackCreateRequest {
   type: FeedbackType;
   title: string;
@@ -53,16 +43,9 @@ export interface FeedbackCreateRequest {
   userId?: string;
   anonymousDeviceId?: string;
   includeDiagnosticLog?: boolean;
+  // 仅兼容旧版本；该字段不代表已经附带截图。
   includeScreenshotHint?: boolean;
-}
-
-export interface FeedbackRecord extends FeedbackCreateRequest {
-  id: string;
-  status: FeedbackStatus;
-  createdAt: string;
-  updatedAt: string;
-  note?: string;
-  handledBy?: string;
+  attachments?: FeedbackAttachmentUpload[];
 }
 
 export interface FeedbackCreateResponse {
@@ -70,79 +53,31 @@ export interface FeedbackCreateResponse {
   status: FeedbackStatus;
 }
 
-export interface FeedbackQueryRequest {
-  status?: FeedbackStatus;
-  type?: FeedbackType;
-  keyword?: string;
-  limit?: number;
-}
+export type AnalyticsEventName =
+  | "app_open"
+  | "project_create"
+  | "image_import"
+  | "raw_import"
+  | "raw_import_failed"
+  | "workflow_start"
+  | "workflow_success"
+  | "workflow_failed"
+  | "export_success"
+  | "export_failed"
+  | "delivery_failed"
+  | "subscription_trial_start"
+  | "subscription_purchase_success"
+  | "feedback_submit"
+  | "crash_report";
 
-export interface FeedbackUpdateRequest {
-  status?: FeedbackStatus;
-  note?: string;
-  handledBy?: string;
-}
+export type AnalyticsDeviceType = "pc" | "pad" | "unknown";
+export type AnalyticsPropertyValue = string | number | boolean;
 
-export interface FeedbackUpdateResponse {
-  id: string;
-  status: FeedbackStatus;
-  updatedAt: string;
-  message: string;
-}
-
-export interface FeatureFlags {
-  enableAdvancedAdjustments: boolean;
-  enableMaskTools: boolean;
-  enableLocalExport: boolean;
-  enableCloudSyncPlaceholder: boolean;
-  enableAiEnginePlaceholder: boolean;
-  enableAiAgentPlaceholder: boolean;
-}
-
-export interface PlanLimits {
-  freeMaxProjects: number;
-  freeMaxLayers: number;
-  freeMaxExportLongEdge: number;
-}
-
-export interface RemoteConfig {
-  version: number;
-  updatedAt: string;
-  featureFlags: FeatureFlags;
-  planLimits: PlanLimits;
-  watermarkText: string;
-}
-
-export interface RemoteConfigUpdateRequest {
-  version?: number;
-  featureFlags?: Partial<FeatureFlags>;
-  planLimits?: Partial<PlanLimits>;
-  watermarkText?: string;
-}
-
-export interface RemoteConfigResponse {
-  version: number;
-  updatedAt: string;
-}
-
-export interface SignedEntitlementToken {
-  userId?: string;
-  anonymousDeviceId?: string;
-  deviceId: string;
-  plan: "free" | "pro_monthly" | "pro_yearly" | "education";
-  features: string[];
-  limits: Record<string, number>;
-  issuedAt: string;
-  expiresAt: string;
-  entitlementVersion: number;
-  riskState: "normal" | "suspicious" | "blocked";
-  signature: string;
-}
-
-export interface EntitlementRefreshRequest {
-  userId?: string;
-  anonymousDeviceId?: string;
-  deviceId: string;
+export interface AnalyticsEvent {
+  name: AnalyticsEventName;
+  anonymousDeviceId: string;
   appVersion: string;
-  previousTokenId?: string;
+  deviceType: AnalyticsDeviceType;
+  occurredAt: string;
+  properties?: Record<string, AnalyticsPropertyValue>;
 }

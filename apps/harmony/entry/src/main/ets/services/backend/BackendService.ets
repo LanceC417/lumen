@@ -1,289 +1,213 @@
 import { http } from '@kit.NetworkKit';
-  import {
-  AnalyticsEvent,
-  EntitlementRefreshRequest,
+import {
   FeedbackCreateRequest,
-  FeedbackCreateResponse,
-  FeedbackQueryRequest,
-  FeedbackRecord,
-  FeedbackUpdateRequest,
-  FeedbackUpdateResponse,
-  RemoteConfig,
-  RemoteConfigUpdateRequest,
-  RemoteConfigResponse,
-  SignedEntitlementToken
+  FeedbackCreateResponse
 } from '../../contracts/LumenContracts';
+import { AnalyticsEvent } from './AnalyticsEventMath';
+import {
+  normalizeEntitlementToken,
+  normalizeRemoteConfig,
+  RemoteConfig,
+  SignedEntitlementToken
+} from './RemoteAccessMath';
 
-interface DashboardPayload {
-  downloads: number;
-  dau: number;
-  wau: number;
-  feedbackCount: number;
-  openFeedbackCount: number;
-  crashCount: number;
-  rawImportFailures: number;
-  proTrials: number;
-  proConversions: number;
+interface BackendError {
+  error?: string;
 }
 
-interface AdminEntitlementGrant {
+export interface BackendFetchResult<T> {
+  value?: T;
+  errorMessage: string;
+  statusCode: number;
+}
+
+export interface BackendIdentityRequest {
   deviceId: string;
-  plan?: 'free' | 'pro_monthly' | 'pro_yearly' | 'education';
-  userId?: string;
   anonymousDeviceId?: string;
-  reason?: string;
+  authorization?: string;
 }
 
-interface InspectEntitlementRequest {
-  deviceId?: string;
-  userId?: string;
+interface BackendRawResult {
+  responseText: string;
+  errorMessage: string;
+  statusCode: number;
 }
-
-interface FeedbackListResponse {
-  items: FeedbackRecord[];
-}
-
-// 使用 Record 避免 ArkTS 在 23 时代对未声明索引签名和对象字面量的严格限制。
-type QueryValue = string | number | boolean | undefined;
-
-type QueryDict = Record<string, QueryValue>;
 
 export class BackendService {
-  private static readonly baseUrl: string = 'http://127.0.0.1:8787';
-  private static readonly defaultHeaders: Record<string, string> = {
-    'Content-Type': 'application/json'
-  };
+  private static baseUrl: string = '';
 
-  private static buildHeaders(adminToken: string = ''): Record<string, string> {
-    const result: Record<string, string> = {
-      'Content-Type': BackendService.defaultHeaders['Content-Type']
-    };
-
-    if (adminToken.length > 0) {
-      result['x-admin-token'] = adminToken;
-    }
-
-    return result;
+  static configureBaseUrl(value: string): void {
+    const normalized = value.trim();
+    BackendService.baseUrl = normalized.endsWith('/')
+      ? normalized.substring(0, normalized.length - 1)
+      : normalized;
   }
 
-  private static normalizeQuery(query?: QueryDict | FeedbackQueryRequest): QueryDict | undefined {
-    // 把可选查询对象转换为统一的 Record，兼容 ArkTS 严格的索引签名约束。
-    if (query === undefined) {
+  static isConfigured(): boolean {
+    return BackendService.baseUrl !== '';
+  }
+
+  static async fetchRemoteConfig(): Promise<BackendFetchResult<RemoteConfig>> {
+    if (!BackendService.isConfigured()) {
+      return { errorMessage: '服务尚未连接', statusCode: 0 };
+    }
+    const raw = await BackendService.requestString('/config', http.RequestMethod.GET, undefined, undefined);
+    if (raw.statusCode < 200 || raw.statusCode >= 300) {
+      return { errorMessage: raw.errorMessage, statusCode: raw.statusCode };
+    }
+    try {
+      const value = normalizeRemoteConfig(JSON.parse(raw.responseText));
+      if (value === undefined) {
+        return { errorMessage: '服务返回的配置暂时无法使用', statusCode: raw.statusCode };
+      }
+      return { value, errorMessage: '', statusCode: raw.statusCode };
+    } catch (_error) {
+      return { errorMessage: '服务返回的配置暂时无法使用', statusCode: raw.statusCode };
+    }
+  }
+
+  static async fetchCurrentEntitlement(
+    identity: BackendIdentityRequest
+  ): Promise<BackendFetchResult<SignedEntitlementToken>> {
+    if (!BackendService.isConfigured()) {
+      return { errorMessage: '服务尚未连接', statusCode: 0 };
+    }
+    const headers: Record<string, string> = {
+      'x-device-id': identity.deviceId
+    };
+    if (identity.anonymousDeviceId !== undefined && identity.anonymousDeviceId.trim() !== '') {
+      headers['x-anonymous-device-id'] = identity.anonymousDeviceId.trim();
+    }
+    if (identity.authorization !== undefined && identity.authorization.trim() !== '') {
+      headers['Authorization'] = identity.authorization.trim();
+    }
+    const raw = await BackendService.requestString(
+      '/entitlements/current',
+      http.RequestMethod.GET,
+      headers,
+      undefined
+    );
+    if (raw.statusCode < 200 || raw.statusCode >= 300) {
+      return { errorMessage: raw.errorMessage, statusCode: raw.statusCode };
+    }
+    try {
+      const value = normalizeEntitlementToken(JSON.parse(raw.responseText), identity.deviceId);
+      if (value === undefined) {
+        return { errorMessage: '服务返回的权益信息暂时无法使用', statusCode: raw.statusCode };
+      }
+      return { value, errorMessage: '', statusCode: raw.statusCode };
+    } catch (_error) {
+      return { errorMessage: '服务返回的权益信息暂时无法使用', statusCode: raw.statusCode };
+    }
+  }
+
+  static async submitFeedback(
+    payload: FeedbackCreateRequest
+  ): Promise<FeedbackCreateResponse | undefined> {
+    // 未配置部署地址时立即进入调用方的本地待发送队列，不请求设备自身的 localhost。
+    if (BackendService.baseUrl === '') {
       return undefined;
     }
 
-    const normalized: QueryDict = {};
-    const hasStatus = (query as FeedbackQueryRequest).status;
-    if (hasStatus !== undefined) {
-      normalized.status = hasStatus as string;
-    }
-
-    const hasType = (query as FeedbackQueryRequest).type;
-    if (hasType !== undefined) {
-      normalized.type = hasType;
-    }
-
-    const hasKeyword = (query as FeedbackQueryRequest).keyword;
-    if (hasKeyword !== undefined) {
-      normalized.keyword = hasKeyword;
-    }
-
-    const hasLimit = (query as FeedbackQueryRequest).limit;
-    if (hasLimit !== undefined) {
-      normalized.limit = hasLimit;
-    }
-
-    return normalized;
-  }
-
-  private static buildQueryString(query?: QueryDict): string {
-    if (query === undefined) {
-      return '';
-    }
-
-    // 用 key 列表逐项展开，避免 Object.entries 在目标规范下返回元组类型导致推断失败。
-    const pairs: string[] = [];
-    const queryKeys: string[] = Object.keys(query);
-    let index = 0;
-    while (index < queryKeys.length) {
-      const key = queryKeys[index];
-      const rawValue = query[key];
-      const value = rawValue === undefined ? undefined : `${rawValue}`;
-      if (value !== undefined) {
-        const text = `${value}`;
-        if (text.trim() !== '') {
-          pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(text)}`);
-        }
-      }
-      index++;
-    }
-
-    if (pairs.length === 0) {
-      return '';
-    }
-
-    return `?${pairs.join('&')}`;
-  }
-
-  private static async requestJson<T>(
-    path: string,
-    method: http.RequestMethod,
-    headers: Record<string, string>,
-    body?: string
-  ): Promise<T | undefined> {
     const request = http.createHttp();
-    const requestOptions: http.HttpRequestOptions = {
-      method,
-      header: headers,
+    const options: http.HttpRequestOptions = {
+      method: http.RequestMethod.POST,
+      header: {
+        'Content-Type': 'application/json'
+      },
+      extraData: JSON.stringify(payload),
       expectDataType: http.HttpDataType.STRING,
-      connectTimeout: 8000,
-      readTimeout: 8000
+      connectTimeout: 2500,
+      readTimeout: 4000
     };
-    if (body !== undefined && body.length > 0) {
-      requestOptions.extraData = body;
-    }
 
     try {
-      const response = await request.request(`${BackendService.baseUrl}${path}`, requestOptions);
+      const response = await request.request(`${BackendService.baseUrl}/feedback`, options);
       if (response.responseCode >= 200 && response.responseCode < 300) {
-        return JSON.parse(response.result as string) as T;
+        return JSON.parse(response.result as string) as FeedbackCreateResponse;
       }
-      const bodyText = response.result as string;
-      const parsed = JSON.parse(bodyText) as BackendError;
-      console.error(`请求失败: ${response.responseCode} ${parsed.error ?? bodyText}`);
+
+      // 发布日志只记录固定失败分类；服务端正文可能含请求标识、调试栈或用户反馈片段，
+      // 不得进入设备 console。调用方仍会把原始反馈留在有界本地待发送队列中重试。
+      console.error('反馈提交失败 [feedback_http_rejected]');
       return undefined;
-  } catch (_error) {
+    } catch (_error) {
+      // 网络不可达时由调用方写入真实本地待发送队列，不伪造服务端成功结果。
       return undefined;
     } finally {
       request.destroy();
     }
   }
 
-  static async sendEvent(event: AnalyticsEvent): Promise<boolean> {
-    const response: FeedbackUpdateResponse | undefined = await BackendService.requestJson<FeedbackUpdateResponse>(
+  /**
+   * 只发送调用方已经最小化并校验过的产品事件。返回 true 仅代表服务端确实
+   * 接收了事件；未配置或网络失败均返回 false，由有界本地 outbox 决定是否重试。
+   */
+  static async submitAnalyticsEvent(payload: AnalyticsEvent): Promise<boolean> {
+    if (!BackendService.isConfigured()) {
+      return false;
+    }
+    const raw = await BackendService.requestString(
       '/events',
       http.RequestMethod.POST,
-      BackendService.buildHeaders(),
-      JSON.stringify(event)
+      undefined,
+      JSON.stringify(payload)
     );
-    return response !== undefined;
+    return raw.statusCode >= 200 && raw.statusCode < 300;
   }
 
-  static async submitFeedback(request: FeedbackCreateRequest): Promise<FeedbackCreateResponse | undefined> {
-    return await BackendService.requestJson<FeedbackCreateResponse>(
-      '/feedback',
-      http.RequestMethod.POST,
-      BackendService.buildHeaders(),
-      JSON.stringify(request)
-    );
-  }
-
-  static async listFeedback(query?: FeedbackQueryRequest): Promise<FeedbackRecord[]> {
-    const queryString = BackendService.buildQueryString(BackendService.normalizeQuery(query));
-    const response = await BackendService.requestJson<FeedbackListResponse>(
-      `/admin/feedback${queryString}`,
-      http.RequestMethod.GET,
-      BackendService.buildHeaders()
-    );
-    if (response === undefined) {
-      return [];
+  private static async requestString(path: string, method: http.RequestMethod,
+    headers: Record<string, string> | undefined, payload: string | undefined): Promise<BackendRawResult> {
+    const request = http.createHttp();
+    const requestHeaders: Record<string, string> = headers === undefined ? {} : headers;
+    if (payload !== undefined) {
+      requestHeaders['Content-Type'] = 'application/json';
     }
-    return response.items;
-  }
-
-  static async updateFeedbackStatus(
-    id: string,
-    request: FeedbackUpdateRequest,
-    adminToken: string
-  ): Promise<boolean> {
-    const response: FeedbackUpdateResponse | undefined = await BackendService.requestJson<FeedbackUpdateResponse>(
-      `/admin/feedback/${id}`,
-      http.RequestMethod.POST,
-      BackendService.buildHeaders(adminToken),
-      JSON.stringify(request)
-    );
-    return response !== undefined;
-  }
-
-  static async getDashboard(adminToken: string): Promise<DashboardPayload | undefined> {
-    return await BackendService.requestJson<DashboardPayload>(
-      '/admin/dashboard',
-      http.RequestMethod.GET,
-      BackendService.buildHeaders(adminToken)
-    );
-  }
-
-  static async loadRemoteConfig(): Promise<RemoteConfig | undefined> {
-    return await BackendService.requestJson<RemoteConfig>(
-      '/config',
-      http.RequestMethod.GET,
-      BackendService.buildHeaders()
-    );
-  }
-
-  static async updateRemoteConfig(
-    request: RemoteConfigUpdateRequest,
-    adminToken: string
-  ): Promise<RemoteConfigResponse | undefined> {
-    return await BackendService.requestJson<RemoteConfigResponse>(
-      '/admin/config',
-      http.RequestMethod.POST,
-      BackendService.buildHeaders(adminToken),
-      JSON.stringify(request)
-    );
-  }
-
-  static async loadEntitlement(
-    deviceId: string,
-    appVersion: string,
-    userId?: string,
-    anonymousDeviceId?: string
-  ): Promise<SignedEntitlementToken | undefined> {
-    const body: EntitlementRefreshRequest = {
-      deviceId,
-      appVersion,
-      userId,
-      anonymousDeviceId
+    const options: http.HttpRequestOptions = {
+      method,
+      header: requestHeaders,
+      expectDataType: http.HttpDataType.STRING,
+      connectTimeout: 3500,
+      readTimeout: 5000
     };
-
-    return await BackendService.requestJson<SignedEntitlementToken>(
-      '/entitlements/refresh',
-      http.RequestMethod.POST,
-      BackendService.buildHeaders(),
-      JSON.stringify(body)
-    );
+    if (payload !== undefined) {
+      options.extraData = payload;
+    }
+    try {
+      const response = await request.request(`${BackendService.baseUrl}${path}`, options);
+      const responseText = response.result as string;
+      if (response.responseCode >= 200 && response.responseCode < 300) {
+        return { responseText, errorMessage: '', statusCode: response.responseCode };
+      }
+      return {
+        responseText,
+        errorMessage: BackendService.describeFailure(response.responseCode, responseText),
+        statusCode: response.responseCode
+      };
+    } catch (_error) {
+      return { responseText: '', errorMessage: '暂时无法连接服务，已保留本机状态', statusCode: 0 };
+    } finally {
+      request.destroy();
+    }
   }
 
-  static async inspectEntitlement(
-    request: InspectEntitlementRequest,
-    adminToken: string
-  ): Promise<SignedEntitlementToken | undefined> {
-    return await BackendService.requestJson<SignedEntitlementToken>(
-      '/admin/entitlements/inspect',
-      http.RequestMethod.POST,
-      BackendService.buildHeaders(adminToken),
-      JSON.stringify(request)
-    );
+  private static describeFailure(statusCode: number, responseText: string): string {
+    if (statusCode === 401) {
+      return '登录状态已失效，请重新登录后刷新';
+    }
+    if (statusCode === 403) {
+      return '当前设备暂时无法读取权益';
+    }
+    if (statusCode >= 500) {
+      return '服务暂时不可用，请稍后再试';
+    }
+    try {
+      const parsed = JSON.parse(responseText) as BackendError;
+      if (typeof parsed.error === 'string' && parsed.error.trim() !== '') {
+        return parsed.error.trim();
+      }
+    } catch (_error) {
+    }
+    return '请求没有完成，请稍后再试';
   }
-
-  static async grantEntitlement(
-    request: AdminEntitlementGrant,
-    adminToken: string
-  ): Promise<SignedEntitlementToken | undefined> {
-    return await BackendService.requestJson<SignedEntitlementToken>(
-      '/admin/entitlements/grant',
-      http.RequestMethod.POST,
-      BackendService.buildHeaders(adminToken),
-      JSON.stringify(request)
-    );
-  }
-
-  // 返回值可直接用于导出失败回退文案，避免后续因为空值导致崩溃。
-  static extractErrorMessage(error: Error): string {
-    return `后端请求失败：${error.message}`;
-  }
-}
-
-interface BackendError {
-  error?: string;
 }

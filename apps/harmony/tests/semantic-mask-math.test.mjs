@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import {
+  createGroundMaskCoverage,
+  createSkyMaskCoverage,
+  createStarMaskCoverage
+} from '../entry/src/main/ets/services/editor/SemanticMaskMath.ts';
+
+function createRgba(width, height, pixel) {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const value = pixel(x, y);
+      const offset = (y * width + x) * 4;
+      rgba[offset] = value[0];
+      rgba[offset + 1] = value[1];
+      rgba[offset + 2] = value[2];
+      rgba[offset + 3] = value[3] ?? 255;
+    }
+  }
+  return rgba;
+}
+
+const landscapeWidth = 16;
+const landscapeHeight = 10;
+const landscape = createRgba(landscapeWidth, landscapeHeight, (x, y) => {
+  if (y < 5) {
+    return [48 + y * 3, 112 + y * 2, 190 + x, 255];
+  }
+  if (y === 7 && x >= 6 && x <= 9) {
+    // 与顶部天空相似、但被地平线隔开的蓝色水面/玻璃块。
+    return [55, 120, 196, 255];
+  }
+  return [32 + x, 54 + y * 2, 28, 255];
+});
+const skyOptions = { sensitivity: 0.58, featherRadius: 0, edgeProtection: 0.76 };
+const sky = createSkyMaskCoverage(landscape, landscapeWidth, landscapeHeight, skyOptions);
+assert.equal(sky.length, landscapeWidth * landscapeHeight);
+assert.ok(sky[1 * landscapeWidth + 8] > 180, 'top-connected blue sky should be selected');
+assert.ok(sky[8 * landscapeWidth + 2] < 32, 'ground below the horizon should be rejected');
+assert.ok(sky[7 * landscapeWidth + 7] < 64, 'disconnected sky-colored region must not leak into sky');
+
+const ground = createGroundMaskCoverage(landscape, landscapeWidth, landscapeHeight, skyOptions);
+for (let index = 0; index < sky.length; index += 1) {
+  assert.equal(sky[index] + ground[index], 255, 'opaque sky and ground must be exact complements');
+}
+assert.ok(ground[8 * landscapeWidth + 2] > 220, 'lower landscape should be selected as ground');
+
+const transparentLandscape = new Uint8Array(landscape);
+transparentLandscape[(8 * landscapeWidth + 2) * 4 + 3] = 96;
+const transparentSky = createSkyMaskCoverage(
+  transparentLandscape, landscapeWidth, landscapeHeight, skyOptions
+);
+const transparentGround = createGroundMaskCoverage(
+  transparentLandscape, landscapeWidth, landscapeHeight, skyOptions
+);
+assert.equal(
+  transparentSky[8 * landscapeWidth + 2] + transparentGround[8 * landscapeWidth + 2],
+  96,
+  'semantic complements must stay inside source alpha'
+);
+
+const starWidth = 21;
+const starHeight = 15;
+const starsSource = createRgba(starWidth, starHeight, () => [12, 15, 24, 255]);
+function setPixel(x, y, red, green, blue) {
+  const offset = (y * starWidth + x) * 4;
+  starsSource[offset] = red;
+  starsSource[offset + 1] = green;
+  starsSource[offset + 2] = blue;
+}
+setPixel(6, 5, 248, 246, 241); // 白色星点
+setPixel(14, 8, 225, 116, 76); // 有颜色的暖星
+setPixel(3, 11, 255, 0, 0); // 单通道热像素
+for (let y = 2; y <= 6; y += 1) {
+  for (let x = 16; x <= 20; x += 1) {
+    setPixel(x, y, 150, 150, 150); // 大块平坦高光，不应视为紧凑星点
+  }
+}
+const starMask = createStarMaskCoverage(starsSource, starWidth, starHeight, {
+  sensitivity: 0.62,
+  radius: 2,
+  minimumBrightness: 60,
+  colorProtection: 0.16
+});
+assert.ok(starMask[5 * starWidth + 6] > 80, 'white local peak should be detected');
+assert.ok(starMask[8 * starWidth + 14] > 30, 'multi-channel colored star should be retained');
+assert.equal(starMask[11 * starWidth + 3], 0, 'single-channel hot pixel should be rejected');
+assert.equal(starMask[4 * starWidth + 18], 0, 'flat highlight center should be rejected');
+let diffuseHighlightMaximum = 0;
+for (let y = 2; y <= 6; y += 1) {
+  for (let x = 16; x <= 20; x += 1) {
+    diffuseHighlightMaximum = Math.max(diffuseHighlightMaximum, starMask[y * starWidth + x]);
+  }
+}
+assert.equal(diffuseHighlightMaximum, 0, 'flat highlight boundary should not turn into a star chain');
+
+let cancellationChecks = 0;
+assert.throws(() => createSkyMaskCoverage(
+  landscape,
+  landscapeWidth,
+  landscapeHeight,
+  { sensitivity: 0.5, featherRadius: 2, edgeProtection: 0.5 },
+  undefined,
+  () => {
+    cancellationChecks += 1;
+    throw new Error('cancelled by test');
+  }
+), /cancelled by test/);
+assert.ok(cancellationChecks > 0, 'long-running math should expose cancellation checkpoints');
+
+assert.throws(() => createSkyMaskCoverage(
+  new Uint8Array(4), 2, 2, skyOptions
+), /dimensions/);
+assert.throws(() => createStarMaskCoverage(
+  starsSource, starWidth, starHeight,
+  { sensitivity: 2, radius: 2, minimumBrightness: 60, colorProtection: 0.2 }
+), /between 0 and 1/);
+
+console.log('Semantic mask math: PASS');

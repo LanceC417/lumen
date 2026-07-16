@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {
+  applyLongExposureSmoothing,
+  removeMovingObjectsStripe,
+  repairTrailGapsStripe,
+  robustDenoiseStripe
+} from '../entry/src/main/ets/services/workflow/StackModeMath.ts';
+
+const noisySamples = [
+  new Uint8Array([100, 100, 100, 255]),
+  new Uint8Array([102, 99, 101, 255]),
+  new Uint8Array([250, 0, 250, 255])
+];
+const denoised = new Uint8Array(4);
+robustDenoiseStripe(noisySamples, denoised, 1, 100);
+assert.deepEqual(Array.from(denoised), [101, 100, 101, 255]);
+
+const movingSamples = [
+  new Uint8Array([20, 20, 20, 255]),
+  new Uint8Array([220, 220, 220, 255]),
+  new Uint8Array([22, 22, 22, 255])
+];
+const removed = new Uint8Array(4);
+removeMovingObjectsStripe(movingSamples, removed, 1, 80);
+assert.deepEqual(Array.from(removed), [22, 22, 22, 255]);
+
+const average = new Uint8Array([100, 100, 100, 255]);
+applyLongExposureSmoothing(average, new Uint8Array([20, 20, 20, 255]), 50);
+assert.deepEqual(Array.from(average), [60, 60, 60, 255]);
+
+const trail = new Uint8Array(5 * 3 * 4);
+for (let index = 0; index < 5 * 3; index += 1) trail[index * 4 + 3] = 255;
+trail[(1 * 5 + 1) * 4] = 200;
+trail[(1 * 5 + 3) * 4] = 200;
+repairTrailGapsStripe(trail, 5, 3, 1);
+assert.equal(trail[(1 * 5 + 2) * 4], 200);
+
+console.log('Stack mode math: PASS');

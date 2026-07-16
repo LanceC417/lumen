@@ -1,0 +1,142 @@
+export interface StackModeOptions {
+  outlierRejection: number;
+  motionSmoothing: number;
+  objectSensitivity: number;
+  trailGapRepairRadius: number;
+}
+
+function byte(value: number): number {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+function sortedChannel(samples: Uint8Array[], offset: number, channel: number): number[] {
+  const values: number[] = [];
+  for (let index = 0; index < samples.length; index += 1) {
+    values.push(samples[index][offset + channel]);
+  }
+  values.sort((left: number, right: number): number => left - right);
+  return values;
+}
+
+function median(values: number[]): number {
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2 === 0 ? (values[middle - 1] + values[middle]) / 2 : values[middle];
+}
+
+/** 多帧降噪：围绕中位数做强度可调的离群值裁剪，再对保留样本求均值。 */
+export function robustDenoiseStripe(
+  samples: Uint8Array[], output: Uint8Array, pixelCount: number, rejectionStrength: number
+): void {
+  const threshold = 128 - Math.max(0, Math.min(100, rejectionStrength)) * 1.04;
+  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
+    const offset = pixel * 4;
+    for (let channel = 0; channel < 4; channel += 1) {
+      const values = sortedChannel(samples, offset, channel);
+      const center = median(values);
+      let sum = 0;
+      let count = 0;
+      for (let index = 0; index < values.length; index += 1) {
+        if (Math.abs(values[index] - center) <= threshold) {
+          sum += values[index];
+          count += 1;
+        }
+      }
+      output[offset + channel] = byte(count === 0 ? center : sum / count);
+    }
+  }
+}
+
+/**
+ * 去人：仅在跨帧亮度变化超过灵敏度阈值时采用中位背景；静态区域继续均值降噪，
+ * 避免整幅图无条件中值化造成纹理损失。
+ */
+export function removeMovingObjectsStripe(
+  samples: Uint8Array[], output: Uint8Array, pixelCount: number, sensitivity: number
+): void {
+  const threshold = 64 - Math.max(0, Math.min(100, sensitivity)) * 0.5;
+  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
+    const offset = pixel * 4;
+    let minimumLuma = 255;
+    let maximumLuma = 0;
+    for (let frame = 0; frame < samples.length; frame += 1) {
+      const sample = samples[frame];
+      const luma = sample[offset] * 0.2126 + sample[offset + 1] * 0.7152 + sample[offset + 2] * 0.0722;
+      minimumLuma = Math.min(minimumLuma, luma);
+      maximumLuma = Math.max(maximumLuma, luma);
+    }
+    const moving = maximumLuma - minimumLuma >= threshold;
+    for (let channel = 0; channel < 4; channel += 1) {
+      const values = sortedChannel(samples, offset, channel);
+      if (moving) {
+        output[offset + channel] = byte(median(values));
+      } else {
+        let sum = 0;
+        for (let index = 0; index < values.length; index += 1) {
+          sum += values[index];
+        }
+        output[offset + channel] = byte(sum / Math.max(1, values.length));
+      }
+    }
+  }
+}
+
+/** 运动平滑度在参考帧与完整时间平均之间连续插值。 */
+export function applyLongExposureSmoothing(
+  averaged: Uint8Array, reference: Uint8Array, smoothing: number
+): void {
+  const amount = Math.max(0, Math.min(100, smoothing)) / 100;
+  for (let offset = 0; offset < averaged.length; offset += 4) {
+    averaged[offset] = byte(reference[offset] * (1 - amount) + averaged[offset] * amount);
+    averaged[offset + 1] = byte(reference[offset + 1] * (1 - amount) + averaged[offset + 1] * amount);
+    averaged[offset + 2] = byte(reference[offset + 2] * (1 - amount) + averaged[offset + 2] * amount);
+    averaged[offset + 3] = byte(reference[offset + 3] * (1 - amount) + averaged[offset + 3] * amount);
+  }
+}
+
+function luma(source: Uint8Array, offset: number): number {
+  return source[offset] * 0.2126 + source[offset + 1] * 0.7152 + source[offset + 2] * 0.0722;
+}
+
+/**
+ * 对最大值轨迹合成做保守的双端点断点修补：只有同方向两侧均明显更亮时才插值，
+ * 不对单边高光做无条件膨胀，因此不会把孤立星点整体放大。
+ */
+export function repairTrailGapsStripe(
+  pixels: Uint8Array, width: number, height: number, requestedRadius: number
+): void {
+  const radius = Math.max(0, Math.min(3, Math.round(requestedRadius)));
+  if (radius === 0 || width < 3 || height < 3) {
+    return;
+  }
+  const source = new Uint8Array(pixels);
+  const directions: number[][] = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  for (let y = radius; y < height - radius; y += 1) {
+    for (let x = radius; x < width - radius; x += 1) {
+      const targetOffset = (y * width + x) * 4;
+      const targetLuma = luma(source, targetOffset);
+      let bestLeft = -1;
+      let bestRight = -1;
+      let bestScore = 0;
+      for (let directionIndex = 0; directionIndex < directions.length; directionIndex += 1) {
+        const dx = directions[directionIndex][0] * radius;
+        const dy = directions[directionIndex][1] * radius;
+        const left = ((y - dy) * width + x - dx) * 4;
+        const right = ((y + dy) * width + x + dx) * 4;
+        const leftLuma = luma(source, left);
+        const rightLuma = luma(source, right);
+        const score = Math.min(leftLuma, rightLuma) - targetLuma;
+        if (score > bestScore && score >= 18) {
+          bestScore = score;
+          bestLeft = left;
+          bestRight = right;
+        }
+      }
+      if (bestLeft >= 0 && bestRight >= 0) {
+        pixels[targetOffset] = byte((source[bestLeft] + source[bestRight]) / 2);
+        pixels[targetOffset + 1] = byte((source[bestLeft + 1] + source[bestRight + 1]) / 2);
+        pixels[targetOffset + 2] = byte((source[bestLeft + 2] + source[bestRight + 2]) / 2);
+      }
+    }
+  }
+}
+

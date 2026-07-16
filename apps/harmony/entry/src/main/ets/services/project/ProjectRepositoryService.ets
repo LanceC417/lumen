@@ -1,0 +1,987 @@
+import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
+import { EditorDocument, EditorLayer, EditorSession } from '../../models/EditorSession';
+import {
+  LUMEN_PROJECT_FILE_KIND,
+  LUMEN_PROJECT_SCHEMA_VERSION,
+  ProjectManifest,
+  ProjectMetadata,
+  StoredProject
+} from '../../models/ProjectStorage';
+import {
+  buildLayerHierarchy,
+  collectEffectivelyVisibleLayerIndexes,
+  GROUP_LAYER_TYPE
+} from '../editor/LayerStructureMath';
+import { CubeLutRepositoryService } from '../editor/CubeLutRepositoryService';
+import { isValidSelectionDescriptor } from '../editor/SelectionRasterMath';
+import { ProjectHistoryRepositoryService } from './ProjectHistoryRepositoryService';
+import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
+import { isValidWorkflowEditableResultMetadata } from '../workflow/WorkflowEditableResultMath';
+import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
+
+interface LegacySessionFile {
+  lumenVersion: number;
+  savedAt: string;
+  session: EditorSession;
+}
+
+const PROJECT_DIRECTORY_NAME: string = 'lumen-projects';
+const QUARANTINE_DIRECTORY_NAME: string = 'quarantine';
+const PROJECT_FILE_SUFFIX: string = '.lumen.json';
+const LEGACY_SESSION_FILE_NAME: string = 'lumen-session-current.json';
+const MAX_PROJECT_ID_LENGTH: number = 128;
+
+/**
+ * 应用沙箱中的真实多项目仓储。
+ *
+ * - 一个 projectId 对应一个文件，项目列表不依赖内存或演示数据。
+ * - 保存先写同目录临时文件、fsync，再以覆盖模式移动到正式路径。
+ * - 无法解析、结构不完整或版本不支持的文件会移入 quarantine，避免每次启动重复崩溃。
+ */
+export class ProjectRepositoryService {
+  static listProjects(context: common.Context): ProjectMetadata[] {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.migrateLegacySession(context);
+
+    const directory = ProjectRepositoryService.getProjectDirectory(context);
+    const fileNames = fileIo.listFileSync(directory);
+    const projects: ProjectMetadata[] = [];
+
+    for (let index = 0; index < fileNames.length; index++) {
+      const fileName = fileNames[index];
+      if (!fileName.endsWith(PROJECT_FILE_SUFFIX)) {
+        continue;
+      }
+
+      const path = `${directory}/${fileName}`;
+      const expectedProjectId = fileName.substring(0, fileName.length - PROJECT_FILE_SUFFIX.length);
+      const stored = ProjectRepositoryService.readAndValidate(path, expectedProjectId);
+      if (stored === undefined) {
+        ProjectRepositoryService.quarantineFile(context, path, fileName);
+        continue;
+      }
+      projects.push(ProjectRepositoryService.toMetadata(stored.manifest));
+    }
+
+    // 最近打开优先；相同时间再按内容更新时间排序，保证项目库顺序稳定且符合用户预期。
+    projects.sort((left: ProjectMetadata, right: ProjectMetadata): number => {
+      const openedDifference = Date.parse(right.lastOpenedAt) - Date.parse(left.lastOpenedAt);
+      if (openedDifference !== 0) {
+        return openedDifference;
+      }
+      return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
+    });
+    return projects;
+  }
+
+  static saveProject(context: common.Context, session: EditorSession): ProjectMetadata {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.assertValidProjectId(session.document.projectId);
+    ProjectRepositoryService.assertValidSession(session);
+
+    const path = ProjectRepositoryService.getProjectPath(context, session.document.projectId);
+    const targetExists = fileIo.accessSync(path);
+    const existing = ProjectRepositoryService.readAndValidate(path, session.document.projectId);
+    if (targetExists && existing === undefined) {
+      // 用户正在保存的新有效快照时也保留旧损坏文件，便于后续人工恢复，而不是直接覆盖证据。
+      ProjectRepositoryService.quarantineFile(
+        context,
+        path,
+        `${session.document.projectId}${PROJECT_FILE_SUFFIX}`
+      );
+    }
+    const now = new Date().toISOString();
+    const persistedSession = ProjectRepositoryService.copyForPersistence(session);
+    const createdAt = existing === undefined ? now : existing.manifest.createdAt;
+    const lastOpenedAt = existing === undefined ? now : existing.manifest.lastOpenedAt;
+    const manifest = ProjectRepositoryService.createManifest(persistedSession, createdAt, now, lastOpenedAt);
+    const stored: StoredProject = {
+      kind: LUMEN_PROJECT_FILE_KIND,
+      manifest,
+      session: persistedSession
+    };
+
+    ProjectRepositoryService.atomicWrite(path, JSON.stringify(stored, null, 2));
+
+    // 写回后立即校验正式文件。若设备存储返回成功但文件不可读，不把该次保存报告为成功。
+    const verified = ProjectRepositoryService.readAndValidate(path);
+    if (verified === undefined) {
+      throw new Error('项目保存后校验失败');
+    }
+    return ProjectRepositoryService.toMetadata(verified.manifest);
+  }
+
+  static loadProject(context: common.Context, projectId: string): EditorSession | undefined {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.assertValidProjectId(projectId);
+    const path = ProjectRepositoryService.getProjectPath(context, projectId);
+    if (!fileIo.accessSync(path)) {
+      return undefined;
+    }
+
+    const stored = ProjectRepositoryService.readAndValidate(path, projectId);
+    if (stored === undefined) {
+      ProjectRepositoryService.quarantineFile(context, path, `${projectId}${PROJECT_FILE_SUFFIX}`);
+      return undefined;
+    }
+
+    const openedAt = new Date().toISOString();
+    stored.manifest.lastOpenedAt = openedAt;
+    stored.session.dirty = false;
+    ProjectRepositoryService.atomicWrite(path, JSON.stringify(stored, null, 2));
+
+    const verified = ProjectRepositoryService.readAndValidate(path, projectId);
+    if (verified === undefined) {
+      throw new Error('项目最近打开时间更新后校验失败');
+    }
+    return ProjectRepositoryService.copyForPersistence(verified.session);
+  }
+
+  /** 后台对账使用的无副作用快照读取，不把自动恢复误记成用户最近打开。 */
+  static loadProjectSnapshot(context: common.Context, projectId: string): EditorSession | undefined {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.assertValidProjectId(projectId);
+    const path = ProjectRepositoryService.getProjectPath(context, projectId);
+    const stored = ProjectRepositoryService.readAndValidate(path, projectId);
+    return stored === undefined ? undefined : ProjectRepositoryService.copyForPersistence(stored.session);
+  }
+
+  /** 不改变 lastOpenedAt 的只读引用快照，供项目级联和存储回收使用。 */
+  static collectReferencedAssetUris(context: common.Context, excludingProjectId?: string): string[] {
+    ProjectRepositoryService.ensureDirectories(context);
+    const referenced: string[] = [];
+    const directory = ProjectRepositoryService.getProjectDirectory(context);
+    const fileNames = fileIo.listFileSync(directory);
+    for (let fileIndex = 0; fileIndex < fileNames.length; fileIndex++) {
+      const fileName = fileNames[fileIndex];
+      if (!fileName.endsWith(PROJECT_FILE_SUFFIX)) {
+        continue;
+      }
+      const stored = ProjectRepositoryService.readAndValidate(`${directory}/${fileName}`);
+      if (stored === undefined || (excludingProjectId !== undefined &&
+        stored.manifest.projectId === excludingProjectId)) {
+        continue;
+      }
+      const projectUris = ProjectRepositoryService.collectSessionAssetUris(stored.session);
+      for (let uriIndex = 0; uriIndex < projectUris.length; uriIndex++) {
+        if (referenced.indexOf(projectUris[uriIndex]) < 0) {
+          referenced.push(projectUris[uriIndex]);
+        }
+      }
+    }
+    return referenced;
+  }
+
+  static isAssetUriReferenced(context: common.Context, uri: string, excludingProjectId?: string): boolean {
+    if (uri.trim() === '') {
+      return false;
+    }
+    return ProjectRepositoryService.collectReferencedAssetUris(context, excludingProjectId).indexOf(uri) >= 0;
+  }
+
+  static deleteProject(context: common.Context, projectId: string): boolean {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.assertValidProjectId(projectId);
+    const path = ProjectRepositoryService.getProjectPath(context, projectId);
+    if (!fileIo.accessSync(path)) {
+      return false;
+    }
+    const stored = ProjectRepositoryService.readAndValidate(path, projectId);
+    const candidateAssetUris = stored === undefined
+      ? []
+      : ProjectRepositoryService.collectSessionAssetUris(stored.session);
+    fileIo.unlinkSync(path);
+    const deleted = !fileIo.accessSync(path);
+    if (deleted) {
+      ProjectRepositoryService.removeOrphanedOwnedAssets(context, candidateAssetUris);
+    }
+    return deleted;
+  }
+
+  static duplicateProject(context: common.Context, projectId: string, requestedName?: string): ProjectMetadata | undefined {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.assertValidProjectId(projectId);
+    const sourcePath = ProjectRepositoryService.getProjectPath(context, projectId);
+    const source = ProjectRepositoryService.readAndValidate(sourcePath, projectId);
+    if (source === undefined) {
+      if (fileIo.accessSync(sourcePath)) {
+        ProjectRepositoryService.quarantineFile(context, sourcePath, `${projectId}${PROJECT_FILE_SUFFIX}`);
+      }
+      return undefined;
+    }
+
+    const duplicateId = ProjectRepositoryService.createAvailableProjectId(context);
+    const duplicateName = ProjectRepositoryService.resolveDuplicateName(source.manifest.name, requestedName);
+    const duplicateSession = ProjectRepositoryService.copyForPersistence(source.session);
+    duplicateSession.document.projectId = duplicateId;
+    duplicateSession.document.projectName = duplicateName;
+    duplicateSession.dirty = false;
+    return ProjectRepositoryService.saveProject(context, duplicateSession);
+  }
+
+  static updateLastOpenedTime(context: common.Context, projectId: string): ProjectMetadata | undefined {
+    ProjectRepositoryService.ensureDirectories(context);
+    ProjectRepositoryService.assertValidProjectId(projectId);
+    const path = ProjectRepositoryService.getProjectPath(context, projectId);
+    const stored = ProjectRepositoryService.readAndValidate(path, projectId);
+    if (stored === undefined) {
+      if (fileIo.accessSync(path)) {
+        ProjectRepositoryService.quarantineFile(context, path, `${projectId}${PROJECT_FILE_SUFFIX}`);
+      }
+      return undefined;
+    }
+
+    stored.manifest.lastOpenedAt = new Date().toISOString();
+    stored.session.dirty = false;
+    ProjectRepositoryService.atomicWrite(path, JSON.stringify(stored, null, 2));
+    const verified = ProjectRepositoryService.readAndValidate(path, projectId);
+    if (verified === undefined) {
+      throw new Error('项目最近打开时间更新后校验失败');
+    }
+    return ProjectRepositoryService.toMetadata(verified.manifest);
+  }
+
+  /**
+   * 把旧版单会话文件迁移为独立项目文件。迁移只使用磁盘上的真实会话；
+   * 新文件完成写入与校验后才删除旧文件，失败时不会覆盖已有项目。
+   */
+  static migrateLegacySession(context: common.Context): boolean {
+    ProjectRepositoryService.ensureDirectories(context);
+    const legacyPath = `${context.filesDir}/${LEGACY_SESSION_FILE_NAME}`;
+    if (!fileIo.accessSync(legacyPath)) {
+      return false;
+    }
+
+    let legacy: LegacySessionFile;
+    try {
+      legacy = JSON.parse(fileIo.readTextSync(legacyPath)) as LegacySessionFile;
+    } catch (error) {
+      ProjectRepositoryService.quarantineFile(context, legacyPath, LEGACY_SESSION_FILE_NAME);
+      return false;
+    }
+
+    if (!ProjectRepositoryService.isValidLegacyFile(legacy)) {
+      ProjectRepositoryService.quarantineFile(context, legacyPath, LEGACY_SESSION_FILE_NAME);
+      return false;
+    }
+
+    const projectId = legacy.session.document.projectId;
+    const targetPath = ProjectRepositoryService.getProjectPath(context, projectId);
+    let target = ProjectRepositoryService.readAndValidate(targetPath, projectId);
+    if (fileIo.accessSync(targetPath) && target === undefined) {
+      ProjectRepositoryService.quarantineFile(context, targetPath, `${projectId}${PROJECT_FILE_SUFFIX}`);
+    }
+    if (!fileIo.accessSync(targetPath)) {
+      const persistedSession = ProjectRepositoryService.copyForPersistence(legacy.session);
+      const manifest = ProjectRepositoryService.createManifest(
+        persistedSession,
+        legacy.savedAt,
+        legacy.savedAt,
+        legacy.savedAt
+      );
+      const migrated: StoredProject = {
+        kind: LUMEN_PROJECT_FILE_KIND,
+        manifest,
+        session: persistedSession
+      };
+      ProjectRepositoryService.atomicWrite(targetPath, JSON.stringify(migrated, null, 2));
+      target = ProjectRepositoryService.readAndValidate(targetPath, projectId);
+    }
+
+    if (target === undefined) {
+      return false;
+    }
+    fileIo.unlinkSync(legacyPath);
+    return true;
+  }
+
+  static formatError(error: BusinessError | Error): string {
+    const businessError = error as BusinessError;
+    if (businessError.code !== undefined) {
+      return '项目文件读写失败，请检查剩余空间和文件权限后重试';
+    }
+    return toUserFacingErrorMessage(error.message, '项目操作失败，请重新打开应用后重试');
+  }
+
+  private static getProjectDirectory(context: common.Context): string {
+    return `${context.filesDir}/${PROJECT_DIRECTORY_NAME}`;
+  }
+
+  private static getQuarantineDirectory(context: common.Context): string {
+    return `${ProjectRepositoryService.getProjectDirectory(context)}/${QUARANTINE_DIRECTORY_NAME}`;
+  }
+
+  private static getProjectPath(context: common.Context, projectId: string): string {
+    return `${ProjectRepositoryService.getProjectDirectory(context)}/${projectId}${PROJECT_FILE_SUFFIX}`;
+  }
+
+  private static ensureDirectories(context: common.Context): void {
+    const projectDirectory = ProjectRepositoryService.getProjectDirectory(context);
+    if (!fileIo.accessSync(projectDirectory)) {
+      fileIo.mkdirSync(projectDirectory);
+    }
+    const quarantineDirectory = ProjectRepositoryService.getQuarantineDirectory(context);
+    if (!fileIo.accessSync(quarantineDirectory)) {
+      fileIo.mkdirSync(quarantineDirectory);
+    }
+  }
+
+  private static atomicWrite(path: string, content: string): void {
+    const temporaryPath = ProjectRepositoryService.createAvailableTemporaryPath(path);
+    let file: fileIo.File | undefined = undefined;
+    try {
+      const openMode = fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC;
+      file = fileIo.openSync(temporaryPath, openMode);
+      const encoded = new util.TextEncoder('utf-8').encodeInto(content);
+      const writtenBytes = fileIo.writeSync(file.fd, encoded.buffer);
+      if (writtenBytes !== encoded.byteLength) {
+        throw new Error(`项目临时文件未完整写入：${writtenBytes}/${encoded.byteLength} 字节`);
+      }
+      fileIo.fsyncSync(file.fd);
+      fileIo.closeSync(file);
+      file = undefined;
+
+      // 临时文件与目标文件位于同一目录；mode 0 按 CoreFileKit 定义覆盖同名目标。
+      fileIo.moveFileSync(temporaryPath, path, 0);
+    } catch (error) {
+      if (file !== undefined) {
+        try {
+          fileIo.closeSync(file);
+        } catch (closeError) {
+          // 保留最初的写入错误。
+        }
+      }
+      if (fileIo.accessSync(temporaryPath)) {
+        try {
+          fileIo.unlinkSync(temporaryPath);
+        } catch (cleanupError) {
+          // 临时文件名不会被项目列表识别，下次保存仍可安全重试。
+        }
+      }
+      throw new Error(`项目文件写入失败：${ProjectRepositoryService.formatError(error as Error)}`);
+    }
+  }
+
+  private static readAndValidate(path: string, expectedProjectId?: string): StoredProject | undefined {
+    if (!fileIo.accessSync(path)) {
+      return undefined;
+    }
+    try {
+      const parsed = JSON.parse(fileIo.readTextSync(path)) as StoredProject;
+      // maskUri-only 的早期开发快照缺少开关字段；读取时迁移为明确的启用/未反转语义。
+      // 完全没有蒙版字段的 V1 项目保持原样，因而无需破坏性提升 schemaVersion。
+      ProjectRepositoryService.normalizeLayerMaskFields(parsed.session);
+      ProjectRepositoryService.normalizeLayerHierarchyFields(parsed.session);
+      ProjectRepositoryService.normalizeLayerTextFontFields(parsed.session);
+      ProjectRepositoryService.normalizeLayerAdjustmentFields(parsed.session);
+      if (!ProjectRepositoryService.isValidStoredProject(parsed)) {
+        return undefined;
+      }
+      if (expectedProjectId !== undefined && parsed.manifest.projectId !== expectedProjectId) {
+        return undefined;
+      }
+      return parsed;
+    } catch (error) {
+      return undefined;
+    }
+  }
+
+  private static isValidStoredProject(project: StoredProject): boolean {
+    if (project === undefined || project === null || project.kind !== LUMEN_PROJECT_FILE_KIND) {
+      return false;
+    }
+    if (project.manifest === undefined || project.manifest === null || project.session === undefined ||
+      project.session === null) {
+      return false;
+    }
+    const manifest = project.manifest;
+    if (manifest.schemaVersion !== LUMEN_PROJECT_SCHEMA_VERSION ||
+      !ProjectRepositoryService.isValidProjectId(manifest.projectId) ||
+      !ProjectRepositoryService.isNonEmptyString(manifest.name) ||
+      !ProjectRepositoryService.isValidTimestamp(manifest.createdAt) ||
+      !ProjectRepositoryService.isValidTimestamp(manifest.updatedAt) ||
+      !ProjectRepositoryService.isValidTimestamp(manifest.lastOpenedAt) ||
+      !ProjectRepositoryService.isFiniteNumber(manifest.layerCount) ||
+      manifest.layerCount < 0 || typeof manifest.coverAssetUri !== 'string' || typeof manifest.isRaw !== 'boolean') {
+      return false;
+    }
+    if (!ProjectRepositoryService.isValidSession(project.session)) {
+      return false;
+    }
+    const resolvedCover = ProjectRepositoryService.resolveCoverAssetUri(project.session);
+    const legacyRawCover = project.session.document.hasImportedAsset &&
+      project.session.document.importedAsset.isRawCandidate
+      ? project.session.document.importedAsset.uri
+      : '';
+    return manifest.projectId === project.session.document.projectId &&
+      manifest.name === project.session.document.projectName &&
+      manifest.layerCount === project.session.document.layers.length &&
+      (manifest.coverAssetUri === resolvedCover || (legacyRawCover !== '' && manifest.coverAssetUri === legacyRawCover)) &&
+      manifest.isRaw === ProjectRepositoryService.resolveIsRaw(project.session) &&
+      project.session.dirty === false;
+  }
+
+  private static isValidLegacyFile(legacy: LegacySessionFile): boolean {
+    return legacy !== undefined && legacy !== null && legacy.lumenVersion === 1 &&
+      ProjectRepositoryService.isValidTimestamp(legacy.savedAt) &&
+      legacy.session !== undefined && legacy.session !== null &&
+      ProjectRepositoryService.isValidSession(legacy.session) &&
+      ProjectRepositoryService.isValidProjectId(legacy.session.document.projectId);
+  }
+
+  private static assertValidSession(session: EditorSession): void {
+    if (!ProjectRepositoryService.isValidSession(session)) {
+      throw new Error('项目会话结构无效，未写入本地项目库');
+    }
+  }
+
+  private static isValidSession(session: EditorSession): boolean {
+    if (session === undefined || session === null || session.document === undefined || session.document === null ||
+      session.viewport === undefined || session.viewport === null || !Array.isArray(session.document.layers)) {
+      return false;
+    }
+    const document = session.document;
+    if (!ProjectRepositoryService.isValidProjectId(document.projectId) ||
+      !ProjectRepositoryService.isNonEmptyString(document.projectName) ||
+      !ProjectRepositoryService.isFiniteNumber(document.documentVersion) || document.documentVersion < 1 ||
+      !ProjectRepositoryService.isFiniteNumber(document.width) || document.width < 0 ||
+      !ProjectRepositoryService.isFiniteNumber(document.height) || document.height < 0 ||
+      typeof document.colorProfile !== 'string' || typeof document.hasImportedAsset !== 'boolean' ||
+      document.importedAsset === undefined || document.importedAsset === null || document.layers.length === 0) {
+      return false;
+    }
+    if ((document.importedAsset.source !== '图库' && document.importedAsset.source !== '文件') ||
+      typeof document.importedAsset.uri !== 'string' ||
+      typeof document.importedAsset.fileName !== 'string' || typeof document.importedAsset.extension !== 'string' ||
+      typeof document.importedAsset.isRawCandidate !== 'boolean' ||
+      typeof document.importedAsset.sizeText !== 'string' ||
+      !ProjectRepositoryService.isFiniteNumber(document.importedAsset.sizeBytes) || document.importedAsset.sizeBytes < 0 ||
+      typeof document.importedAsset.modifiedTimeText !== 'string' ||
+      typeof document.importedAsset.isOriginalPhoto !== 'boolean' ||
+      (document.hasImportedAsset && document.importedAsset.uri === '')) {
+      return false;
+    }
+    if (!ProjectRepositoryService.isValidParameterSyncSelection(document)) {
+      return false;
+    }
+    let selectedLayerFound = session.selectedLayerId === '';
+    let selectionTargetFound = document.selection === undefined;
+    for (let index = 0; index < document.layers.length; index++) {
+      if (!ProjectRepositoryService.isValidLayer(document.layers[index])) {
+        return false;
+      }
+      if (document.layers[index].id === session.selectedLayerId) {
+        selectedLayerFound = true;
+      }
+      if (document.selection !== undefined && document.layers[index].id === document.selection.targetLayerId) {
+        selectionTargetFound = true;
+      }
+      for (let comparedIndex = index + 1; comparedIndex < document.layers.length; comparedIndex++) {
+        if (document.layers[index].id === document.layers[comparedIndex].id) {
+          return false;
+        }
+      }
+    }
+    if (!buildLayerHierarchy(document.layers).valid ||
+      (document.selection !== undefined && !isValidSelectionDescriptor(document.selection))) {
+      return false;
+    }
+    return selectedLayerFound && selectionTargetFound && ProjectRepositoryService.isFiniteNumber(session.viewport.zoom) &&
+      session.viewport.zoom > 0 &&
+      ProjectRepositoryService.isFiniteNumber(session.viewport.offsetX) &&
+      ProjectRepositoryService.isFiniteNumber(session.viewport.offsetY) &&
+      ProjectRepositoryService.isFiniteNumber(session.viewport.rotation) &&
+      typeof session.selectedLayerId === 'string' && typeof session.activeTool === 'string' &&
+      typeof session.activePanel === 'string' && typeof session.dirty === 'boolean';
+  }
+
+  private static isValidLayer(layer: EditorLayer): boolean {
+    return layer !== undefined && layer !== null &&
+      ProjectRepositoryService.isNonEmptyString(layer.id) && typeof layer.name === 'string' &&
+      typeof layer.type === 'string' && typeof layer.visible === 'boolean' && typeof layer.locked === 'boolean' &&
+      ProjectRepositoryService.isFiniteNumber(layer.opacity) && layer.opacity >= 0 && layer.opacity <= 1 &&
+      typeof layer.assetUri === 'string' &&
+      typeof layer.color === 'string' && ProjectRepositoryService.isFiniteNumber(layer.x) &&
+      ProjectRepositoryService.isFiniteNumber(layer.y) && ProjectRepositoryService.isFiniteNumber(layer.width) &&
+      layer.width > 0 && ProjectRepositoryService.isFiniteNumber(layer.height) && layer.height > 0 &&
+      ProjectRepositoryService.isFiniteNumber(layer.rotation) &&
+      ProjectRepositoryService.isFiniteNumber(layer.scaleX) && layer.scaleX > 0 &&
+      ProjectRepositoryService.isFiniteNumber(layer.scaleY) && layer.scaleY > 0 &&
+      typeof layer.blendMode === 'string' && ProjectRepositoryService.isValidLayerHierarchyFields(layer) &&
+      ProjectRepositoryService.isValidTextFontFields(layer) &&
+      ProjectRepositoryService.isValidLayerMaskFields(layer) &&
+      ProjectRepositoryService.isValidLayerGeometryFields(layer) &&
+      ProjectRepositoryService.isValidLayerLutFields(layer) &&
+      (layer.rawSourceFileName === undefined ||
+        (typeof layer.rawSourceFileName === 'string' && layer.rawSourceFileName.trim() !== '')) &&
+      ProjectRepositoryService.isValidWorkflowProvenanceFields(layer);
+  }
+
+  private static isValidWorkflowProvenanceFields(layer: EditorLayer): boolean {
+    const hasJobId = layer.sourceWorkflowJobId !== undefined;
+    const hasArtifactId = layer.sourceArtifactId !== undefined;
+    if (hasJobId !== hasArtifactId) {
+      return false;
+    }
+    if (!hasJobId) {
+      return layer.workflowResult === undefined;
+    }
+    if (!(typeof layer.sourceWorkflowJobId === 'string' &&
+      ProjectRepositoryService.isValidProjectId(layer.sourceWorkflowJobId) &&
+      typeof layer.sourceArtifactId === 'string' &&
+      ProjectRepositoryService.isValidProjectId(layer.sourceArtifactId))) {
+      return false;
+    }
+    if (layer.workflowResult === undefined) {
+      return true;
+    }
+    if (!isValidWorkflowEditableResultMetadata(layer.workflowResult) ||
+      layer.workflowResult.jobId !== layer.sourceWorkflowJobId) {
+      return false;
+    }
+    for (let index = 0; index < layer.workflowResult.artifacts.length; index += 1) {
+      if (layer.workflowResult.artifacts[index].artifactId === layer.sourceArtifactId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static isValidParameterSyncSelection(document: EditorDocument): boolean {
+    const selection = document.lastParameterSyncSelection;
+    return selection === undefined || (typeof selection.exposure === 'boolean' &&
+      typeof selection.whiteBalance === 'boolean' && typeof selection.tone === 'boolean' &&
+      typeof selection.color === 'boolean' && typeof selection.toneCurve === 'boolean' &&
+      typeof selection.hsl === 'boolean' && typeof selection.landscapeDetail === 'boolean' &&
+      typeof selection.lut === 'boolean' && typeof selection.lens === 'boolean' &&
+      typeof selection.perspective === 'boolean' && typeof selection.crop === 'boolean' &&
+      typeof selection.localAdjustments === 'boolean');
+  }
+
+  private static isValidLayerLutFields(layer: EditorLayer): boolean {
+    return layer.lut === undefined || CubeLutRepositoryService.isValidLayerSettings(layer.lut);
+  }
+
+  private static isValidTextFontFields(layer: EditorLayer): boolean {
+    const hasAnyFontField = layer.textFontFamily !== undefined || layer.textFontUri !== undefined ||
+      layer.textFontSource !== undefined;
+    if (!hasAnyFontField) {
+      return true;
+    }
+    if (layer.type !== '文字' || typeof layer.textFontFamily !== 'string' ||
+      layer.textFontFamily.trim() === '' || typeof layer.textFontUri !== 'string' ||
+      typeof layer.textFontSource !== 'string') {
+      return false;
+    }
+    if (layer.textFontSource !== 'default' && layer.textFontSource !== 'system' &&
+      layer.textFontSource !== 'imported') {
+      return false;
+    }
+    return layer.textFontSource === 'default' || layer.textFontUri.trim() !== '';
+  }
+
+  private static isValidLayerHierarchyFields(layer: EditorLayer): boolean {
+    if (layer.parentGroupId !== undefined &&
+      (typeof layer.parentGroupId !== 'string' || layer.parentGroupId.trim() === '')) {
+      return false;
+    }
+    if (layer.type === GROUP_LAYER_TYPE) {
+      return typeof layer.groupCollapsed === 'boolean';
+    }
+    return layer.groupCollapsed === undefined;
+  }
+
+  private static isValidLayerGeometryFields(layer: EditorLayer): boolean {
+    if (layer.geometry === undefined) {
+      return true;
+    }
+    if (typeof layer.geometry !== 'object' || layer.geometry === null) {
+      return false;
+    }
+    const geometry = layer.geometry;
+    if (!ProjectRepositoryService.isOptionalFiniteNumber(geometry.rotationDegrees) ||
+      !ProjectRepositoryService.isOptionalFiniteNumber(geometry.horizonDegrees) ||
+      !ProjectRepositoryService.isOptionalFiniteNumber(geometry.verticalPerspective) ||
+      !ProjectRepositoryService.isOptionalFiniteNumber(geometry.horizontalPerspective) ||
+      !ProjectRepositoryService.isOptionalFiniteNumber(geometry.scale)) {
+      return false;
+    }
+    if (geometry.lens !== undefined &&
+      (!ProjectRepositoryService.isOptionalFiniteNumber(geometry.lens.k1) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.lens.k2) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.lens.k3) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.lens.p1) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.lens.p2))) {
+      return false;
+    }
+    if (geometry.chromaticAberration !== undefined &&
+      (!ProjectRepositoryService.isOptionalFiniteNumber(geometry.chromaticAberration.redScale) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.chromaticAberration.blueScale))) {
+      return false;
+    }
+    if (geometry.vignette !== undefined &&
+      (!ProjectRepositoryService.isOptionalFiniteNumber(geometry.vignette.amount) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.vignette.falloff))) {
+      return false;
+    }
+    if (geometry.crop !== undefined &&
+      (!ProjectRepositoryService.isOptionalFiniteNumber(geometry.crop.left) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.crop.top) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.crop.right) ||
+        !ProjectRepositoryService.isOptionalFiniteNumber(geometry.crop.bottom))) {
+      return false;
+    }
+    return true;
+  }
+
+  private static isOptionalFiniteNumber(value?: number): boolean {
+    return value === undefined || ProjectRepositoryService.isFiniteNumber(value);
+  }
+
+  private static isValidLayerMaskFields(layer: EditorLayer): boolean {
+    if (layer.maskUri === undefined) {
+      return layer.maskEnabled === undefined && layer.maskInverted === undefined &&
+        layer.maskDensity === undefined &&
+        layer.maskWidth === undefined && layer.maskHeight === undefined && layer.maskKind === undefined;
+    }
+    if (typeof layer.maskUri !== 'string' || layer.maskUri.trim() === '' ||
+      typeof layer.maskEnabled !== 'boolean' || typeof layer.maskInverted !== 'boolean') {
+      return false;
+    }
+    if (layer.maskDensity === undefined || !ProjectRepositoryService.isFiniteNumber(layer.maskDensity) ||
+      layer.maskDensity < 0 || layer.maskDensity > 1) {
+      return false;
+    }
+    if (layer.maskWidth !== undefined &&
+      (!ProjectRepositoryService.isFiniteNumber(layer.maskWidth) || layer.maskWidth <= 0 ||
+        Math.floor(layer.maskWidth) !== layer.maskWidth)) {
+      return false;
+    }
+    if (layer.maskHeight !== undefined &&
+      (!ProjectRepositoryService.isFiniteNumber(layer.maskHeight) || layer.maskHeight <= 0 ||
+        Math.floor(layer.maskHeight) !== layer.maskHeight)) {
+      return false;
+    }
+    if ((layer.maskWidth === undefined) !== (layer.maskHeight === undefined)) {
+      return false;
+    }
+    if (layer.maskKind !== undefined &&
+      layer.maskKind !== 'blank' && layer.maskKind !== 'brush' && layer.maskKind !== 'linear-gradient' &&
+      layer.maskKind !== 'radial-gradient' && layer.maskKind !== 'luminance-range' &&
+      layer.maskKind !== 'color-range' && layer.maskKind !== 'combined' && layer.maskKind !== 'inverted' &&
+      layer.maskKind !== 'selection' && layer.maskKind !== 'sky' && layer.maskKind !== 'ground' &&
+      layer.maskKind !== 'stars' && layer.maskKind !== 'hdr-deghost' && layer.maskKind !== 'focus-source' &&
+      layer.maskKind !== 'panorama-seam' && layer.maskKind !== 'milky-way-boundary') {
+      return false;
+    }
+    return true;
+  }
+
+  private static createManifest(session: EditorSession, createdAt: string, updatedAt: string,
+    lastOpenedAt: string): ProjectManifest {
+    return {
+      schemaVersion: LUMEN_PROJECT_SCHEMA_VERSION,
+      projectId: session.document.projectId,
+      name: session.document.projectName,
+      createdAt,
+      updatedAt,
+      lastOpenedAt,
+      layerCount: session.document.layers.length,
+      coverAssetUri: ProjectRepositoryService.resolveCoverAssetUri(session),
+      isRaw: ProjectRepositoryService.resolveIsRaw(session)
+    };
+  }
+
+  private static toMetadata(manifest: ProjectManifest): ProjectMetadata {
+    return {
+      projectId: manifest.projectId,
+      name: manifest.name,
+      createdAt: manifest.createdAt,
+      updatedAt: manifest.updatedAt,
+      lastOpenedAt: manifest.lastOpenedAt,
+      layerCount: manifest.layerCount,
+      coverAssetUri: manifest.coverAssetUri,
+      isRaw: manifest.isRaw
+    };
+  }
+
+  private static copyForPersistence(session: EditorSession): EditorSession {
+    const copy = JSON.parse(JSON.stringify(session)) as EditorSession;
+    ProjectRepositoryService.normalizeLayerMaskFields(copy);
+    ProjectRepositoryService.normalizeLayerHierarchyFields(copy);
+    ProjectRepositoryService.normalizeLayerTextFontFields(copy);
+    ProjectRepositoryService.normalizeLayerAdjustmentFields(copy);
+    // dirty 表示内存中的未保存修改；落盘成功的快照永远是干净状态。
+    copy.dirty = false;
+    return copy;
+  }
+
+  private static resolveCoverAssetUri(session: EditorSession): string {
+    const visibleIndexes = collectEffectivelyVisibleLayerIndexes(session.document.layers);
+    for (let index = visibleIndexes.length - 1; index >= 0; index--) {
+      const layer = session.document.layers[visibleIndexes[index]];
+      if (layer.assetUri !== '' && layer.type !== 'RAW') {
+        return layer.assetUri;
+      }
+    }
+    if (session.document.hasImportedAsset && !session.document.importedAsset.isRawCandidate &&
+      session.document.importedAsset.uri !== '') {
+      return session.document.importedAsset.uri;
+    }
+    return '';
+  }
+
+  private static resolveIsRaw(session: EditorSession): boolean {
+    if (session.document.hasImportedAsset && session.document.importedAsset.isRawCandidate) {
+      return true;
+    }
+    for (let index = 0; index < session.document.layers.length; index++) {
+      if (session.document.layers[index].type === 'RAW') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static collectSessionAssetUris(session: EditorSession): string[] {
+    const uris: string[] = [];
+    if (session.document.importedAsset.uri !== '') {
+      uris.push(session.document.importedAsset.uri);
+    }
+    for (let index = 0; index < session.document.layers.length; index++) {
+      const layer = session.document.layers[index];
+      const assetUri = layer.assetUri;
+      if (assetUri !== '' && uris.indexOf(assetUri) < 0) {
+        uris.push(assetUri);
+      }
+      const maskUri = layer.maskUri === undefined ? '' : layer.maskUri;
+      if (maskUri !== '' && uris.indexOf(maskUri) < 0) {
+        uris.push(maskUri);
+      }
+      const rawSourceUri = layer.rawSourceUri === undefined ? '' : layer.rawSourceUri;
+      if (rawSourceUri !== '' && uris.indexOf(rawSourceUri) < 0) {
+        uris.push(rawSourceUri);
+      }
+    }
+    return uris;
+  }
+
+  private static removeOrphanedOwnedAssets(context: common.Context, candidates: string[]): void {
+    if (candidates.length === 0) {
+      return;
+    }
+    const referenced = ProjectRepositoryService.collectReferencedAssetUris(context);
+    const historyReferenced = ProjectHistoryRepositoryService.collectReferencedAssetUris(context);
+    for (let historyIndex = 0; historyIndex < historyReferenced.length; historyIndex++) {
+      if (referenced.indexOf(historyReferenced[historyIndex]) < 0) {
+        referenced.push(historyReferenced[historyIndex]);
+      }
+    }
+
+    const assetDirectoryPrefix = `${context.filesDir}/lumen-assets/`;
+    const blankLayerPrefix = `${context.filesDir}/lumen-blank-`;
+    const maskDirectoryPrefix = `${context.filesDir}/lumen-masks/`;
+    for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+      const candidate = candidates[candidateIndex];
+      const isOwned = candidate.startsWith(assetDirectoryPrefix) || candidate.startsWith(blankLayerPrefix) ||
+        candidate.startsWith(maskDirectoryPrefix);
+      if (!isOwned || referenced.indexOf(candidate) >= 0 || !fileIo.accessSync(candidate)) {
+        continue;
+      }
+      try {
+        fileIo.unlinkSync(candidate);
+      } catch (_error) {
+        // 项目本身已安全删除；无法回收的沙箱资产留待后续存储维护重试。
+      }
+    }
+  }
+
+  private static resolveDuplicateName(sourceName: string, requestedName?: string): string {
+    if (requestedName !== undefined && requestedName.trim() !== '') {
+      return requestedName.trim();
+    }
+    return `${sourceName} 副本`;
+  }
+
+  private static normalizeLayerMaskFields(session: EditorSession): void {
+    if (session === undefined || session === null || session.document === undefined ||
+      session.document === null || !Array.isArray(session.document.layers)) {
+      return;
+    }
+    for (let index = 0; index < session.document.layers.length; index += 1) {
+      const layer = session.document.layers[index];
+      if (layer.maskUri === undefined) {
+        // 标准 V1 项目没有任何蒙版字段，不需要写入冗余默认值。
+        continue;
+      }
+      if (typeof layer.maskUri !== 'string' || layer.maskUri.trim() === '') {
+        // 非法引用留给结构校验拒绝，不能用“迁移”静默抹掉损坏数据。
+        continue;
+      }
+      if (layer.maskEnabled === undefined) {
+        layer.maskEnabled = true;
+      }
+      if (layer.maskInverted === undefined) {
+        layer.maskInverted = false;
+      }
+      if (layer.maskDensity === undefined) {
+        layer.maskDensity = 1;
+      }
+      // 宽高是加速诊断元数据，早期 maskUri-only 快照允许缺失；导出仍会实际解码验证 PNG。
+      if ((layer.maskWidth === undefined) !== (layer.maskHeight === undefined)) {
+        layer.maskWidth = undefined;
+        layer.maskHeight = undefined;
+      }
+    }
+  }
+
+  private static normalizeLayerHierarchyFields(session: EditorSession): void {
+    if (session === undefined || session === null || session.document === undefined ||
+      session.document === null || !Array.isArray(session.document.layers)) {
+      return;
+    }
+    for (let index = 0; index < session.document.layers.length; index += 1) {
+      const layer = session.document.layers[index];
+      // 旧工程没有分组字段时保持根层语义；早期组节点缺折叠状态时补默认值。
+      if (layer.type === GROUP_LAYER_TYPE && layer.groupCollapsed === undefined) {
+        layer.groupCollapsed = false;
+      }
+    }
+  }
+
+  private static normalizeLayerTextFontFields(session: EditorSession): void {
+    if (session === undefined || session === null || session.document === undefined ||
+      session.document === null || !Array.isArray(session.document.layers)) {
+      return;
+    }
+    for (let index = 0; index < session.document.layers.length; index += 1) {
+      const layer = session.document.layers[index];
+      if (layer.type !== '文字') {
+        continue;
+      }
+      const hasAnyFontField = layer.textFontFamily !== undefined || layer.textFontUri !== undefined ||
+        layer.textFontSource !== undefined;
+      if (!hasAnyFontField) {
+        // 旧工程的文字 PNG 已经固化了原显示；再次编辑时使用系统默认字体。
+        layer.textFontFamily = 'HarmonyOS Sans';
+        layer.textFontUri = '';
+        layer.textFontSource = 'default';
+      }
+    }
+  }
+
+  /**
+   * V1 项目和预发布快照可能只有扁平调色字段，或缺少后续加入的 RGB 曲线与三向分级。
+   * 读取和落盘都统一补成完整中性配方，旧值通过 fromLayer 迁移，绝不改变源像素资产。
+   */
+  private static normalizeLayerAdjustmentFields(session: EditorSession): void {
+    if (session === undefined || session === null || session.document === undefined ||
+      session.document === null || !Array.isArray(session.document.layers)) {
+      return;
+    }
+    for (let index = 0; index < session.document.layers.length; index += 1) {
+      const layer = session.document.layers[index];
+      const normalized = AdjustmentPipelineService.fromLayer(layer);
+      layer.adjustments = normalized;
+      layer.exposure = normalized.exposure;
+      layer.temperature = normalized.temperature;
+      layer.tint = normalized.tint;
+      layer.contrast = normalized.contrast;
+      layer.saturation = normalized.saturation;
+    }
+  }
+
+  private static createAvailableProjectId(context: common.Context): string {
+    const base = `local-${Date.now()}`;
+    let candidate = base;
+    let suffix = 1;
+    while (fileIo.accessSync(ProjectRepositoryService.getProjectPath(context, candidate))) {
+      candidate = `${base}-${suffix}`;
+      suffix++;
+    }
+    return candidate;
+  }
+
+  private static createAvailableTemporaryPath(path: string): string {
+    const base = `${path}.tmp-${Date.now()}`;
+    let candidate = base;
+    let suffix = 1;
+    while (fileIo.accessSync(candidate)) {
+      candidate = `${base}-${suffix}`;
+      suffix++;
+    }
+    return candidate;
+  }
+
+  private static assertValidProjectId(projectId: string): void {
+    if (!ProjectRepositoryService.isValidProjectId(projectId)) {
+      throw new Error('项目 ID 无效');
+    }
+  }
+
+  private static isValidProjectId(projectId: string): boolean {
+    if (!ProjectRepositoryService.isNonEmptyString(projectId) || projectId.length > MAX_PROJECT_ID_LENGTH ||
+      projectId === '.' || projectId === '..') {
+      return false;
+    }
+    for (let index = 0; index < projectId.length; index++) {
+      const code = projectId.charCodeAt(index);
+      const isDigit = code >= 48 && code <= 57;
+      const isUppercase = code >= 65 && code <= 90;
+      const isLowercase = code >= 97 && code <= 122;
+      const isSafePunctuation = code === 45 || code === 46 || code === 95;
+      if (!isDigit && !isUppercase && !isLowercase && !isSafePunctuation) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static isNonEmptyString(value: string): boolean {
+    return typeof value === 'string' && value.trim() !== '';
+  }
+
+  private static isFiniteNumber(value: number): boolean {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  private static isValidTimestamp(value: string): boolean {
+    return typeof value === 'string' && value !== '' && Number.isFinite(Date.parse(value));
+  }
+
+  private static quarantineFile(context: common.Context, sourcePath: string, sourceName: string): void {
+    if (!fileIo.accessSync(sourcePath)) {
+      return;
+    }
+    const directory = ProjectRepositoryService.getQuarantineDirectory(context);
+    const safeName = ProjectRepositoryService.sanitizeQuarantineName(sourceName);
+    const timestamp = Date.now();
+    let destination = `${directory}/${safeName}.${timestamp}.corrupt`;
+    let suffix = 1;
+    while (fileIo.accessSync(destination)) {
+      destination = `${directory}/${safeName}.${timestamp}-${suffix}.corrupt`;
+      suffix++;
+    }
+    try {
+      fileIo.moveFileSync(sourcePath, destination, 1);
+    } catch (error) {
+      // 隔离失败时仍跳过损坏项目；不删除用户文件，以便后续人工恢复。
+    }
+  }
+
+  private static sanitizeQuarantineName(name: string): string {
+    let sanitized = '';
+    for (let index = 0; index < name.length; index++) {
+      const code = name.charCodeAt(index);
+      const isDigit = code >= 48 && code <= 57;
+      const isUppercase = code >= 65 && code <= 90;
+      const isLowercase = code >= 97 && code <= 122;
+      const isSafePunctuation = code === 45 || code === 46 || code === 95;
+      sanitized += isDigit || isUppercase || isLowercase || isSafePunctuation ? name.charAt(index) : '_';
+    }
+    return sanitized === '' ? 'invalid-project' : sanitized;
+  }
+}

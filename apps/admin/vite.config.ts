@@ -8,7 +8,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/admin": "http://localhost:8787",
-      "/feedback": "http://localhost:8787"
+      "/feedback": "http://localhost:8787",
+      "/config": "http://localhost:8787"
     }
   }
 });

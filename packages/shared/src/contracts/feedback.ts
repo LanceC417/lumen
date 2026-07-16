@@ -19,6 +19,34 @@ export type FeedbackStatus =
   | "closed"
   | "deferred";
 
+export type FeedbackAttachmentKind = "screenshot" | "diagnostic" | "image";
+
+export type FeedbackAttachmentMediaType = "image/jpeg" | "image/png" | "text/plain";
+
+/**
+ * 客户端提交时使用的短生命周期载荷。dataBase64 只用于一次上传或本机离线队列，
+ * 服务端必须在校验并落盘后移除它，不能写入反馈状态文件或返回给管理端。
+ */
+export interface FeedbackAttachmentUpload {
+  clientAttachmentId: string;
+  kind: FeedbackAttachmentKind;
+  fileName: string;
+  mediaType: FeedbackAttachmentMediaType;
+  byteLength: number;
+  dataBase64: string;
+}
+
+/** 服务端确认写入附件文件后生成的只读元数据。 */
+export interface FeedbackAttachmentRef {
+  id: string;
+  kind: FeedbackAttachmentKind;
+  fileName: string;
+  mediaType: FeedbackAttachmentMediaType;
+  byteLength: number;
+  sha256: string;
+  createdAt: string;
+}
+
 export interface FeedbackCreateRequest {
   type: FeedbackType;
   title: string;
@@ -30,14 +58,17 @@ export interface FeedbackCreateRequest {
   userId?: string;
   anonymousDeviceId?: string;
   includeDiagnosticLog?: boolean;
+  /** @deprecated 旧客户端的意愿提示，不代表存在截图；新客户端应提交 attachments。 */
   includeScreenshotHint?: boolean;
+  attachments?: FeedbackAttachmentUpload[];
 }
 
-export interface FeedbackRecord extends FeedbackCreateRequest {
+export interface FeedbackRecord extends Omit<FeedbackCreateRequest, "attachments"> {
   id: string;
   status: FeedbackStatus;
   createdAt: string;
   updatedAt: string;
+  attachmentRefs?: FeedbackAttachmentRef[];
   note?: string;
   handledBy?: string;
 }

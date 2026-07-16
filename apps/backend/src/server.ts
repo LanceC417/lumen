@@ -1,31 +1,58 @@
 import Fastify from "fastify";
-import { readEnv } from "./config/env";
+import { readEnv, type BackendEnv } from "./config/env";
 import { registerEntitlementRoutes } from "./routes/entitlements";
 import { registerFeedbackRoutes } from "./routes/feedback";
 import { registerHealthRoutes } from "./routes/health";
 import { registerMetricsRoutes } from "./routes/metrics";
 import { registerConfigRoutes } from "./routes/config";
+import { BackendStateRepository } from "./storage/backendStateRepository";
+import { FeedbackAttachmentStore } from "./storage/feedbackAttachmentStore";
 
-// 后端选择 Fastify 作为 V1 API 框架：它足够轻、性能好、类型友好，
-// 对 10 万用户量级的单体服务足够，不需要一开始引入微服务复杂度。
-export function createLumenServer() {
+export interface LumenServerOptions {
+  env?: BackendEnv;
+  clock?: () => Date;
+  logger?: boolean;
+}
+
+export function createLumenServer(options: LumenServerOptions = {}) {
+  const env = options.env ?? readEnv();
+  const clock = options.clock ?? (() => new Date());
   const server = Fastify({
-    logger: true
+    logger: options.logger ?? true
   });
-  const env = readEnv();
+  const repository = new BackendStateRepository(env.dataFile, clock);
+  const feedbackAttachmentStore = new FeedbackAttachmentStore(env.feedbackAttachmentDir);
+
+  server.addHook("onReady", async () => {
+    // 密钥配置在建服时校验，状态文件在监听端口前校验并执行备份恢复。
+    await Promise.all([
+      repository.initialize(),
+      feedbackAttachmentStore.initialize()
+    ]);
+  });
 
   void registerHealthRoutes(server);
-  void registerFeedbackRoutes(server, env.adminToken);
-  void registerMetricsRoutes(server, env.adminToken);
-  void registerEntitlementRoutes(server, env.adminToken);
-  void registerConfigRoutes(server, env.adminToken);
+  void registerFeedbackRoutes(
+    server,
+    repository,
+    feedbackAttachmentStore,
+    env.adminToken,
+    env.identitySigningSecret,
+    clock
+  );
+  void registerMetricsRoutes(server, repository, env.adminToken, clock);
+  void registerEntitlementRoutes(server, repository, env.adminToken, {
+    entitlementSigningSecret: env.entitlementSigningSecret,
+    identitySigningSecret: env.identitySigningSecret
+  }, clock);
+  void registerConfigRoutes(server, repository, env.adminToken, clock);
 
   return server;
 }
 
 export async function startServer() {
   const env = readEnv();
-  const server = createLumenServer();
+  const server = createLumenServer({ env });
 
   await server.listen({
     host: "0.0.0.0",

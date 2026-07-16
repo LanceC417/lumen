@@ -6,4 +6,3 @@ export default {
   system: appTasks,
   plugins: []
 };
-

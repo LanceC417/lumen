@@ -3,9 +3,9 @@ export interface FeatureFlags {
   enableAdvancedAdjustments: boolean;
   enableMaskTools: boolean;
   enableLocalExport: boolean;
-  enableCloudSyncPlaceholder: boolean;
-  enableAiEnginePlaceholder: boolean;
-  enableAiAgentPlaceholder: boolean;
+  enableCloudSync: boolean;
+  enableAiEngine: boolean;
+  enableAiAgent: boolean;
 }
 
 export interface PlanLimits {
