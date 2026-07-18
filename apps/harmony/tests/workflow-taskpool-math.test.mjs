@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import {
   decodeWorkflowAlignmentResult,
   encodeWorkflowAlignmentResult,
@@ -17,6 +17,7 @@ const baseOptions = {
   trailGapRepairRadius: 1
 };
 
+describe('workflow taskpool math', () => {
 test('full-resolution stripe average and long exposure smoothing preserve prior pixel semantics', () => {
   const output = fuseWorkflowStackStripe([
     new Uint8Array([20, 40, 60, 255]),
@@ -72,4 +73,5 @@ test('alignment worker payload rejects invalid results and cancellation classifi
   assert.throws(() => decodeWorkflowAlignmentResult('{"dx":null}'), /invalid result/);
   assert.equal(isWorkflowTaskPoolCancellation(false, 'LUMEN_WORKFLOW_TASKPOOL_CANCELLED'), true);
   assert.equal(isWorkflowTaskPoolCancellation(false, 'ordinary worker failure'), false);
+});
 });

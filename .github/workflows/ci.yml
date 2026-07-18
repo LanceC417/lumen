@@ -1,0 +1,45 @@
+name: Lumen CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repository-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Reject committed signing material and secrets
+        run: pnpm security:check
+
+      - name: Check architecture budgets and shared contracts
+        run: pnpm architecture:check
+
+      - name: Typecheck workspace
+        run: pnpm typecheck
+
+      - name: Run Harmony math/policy and backend tests
+        run: pnpm test
+
+      # HarmonyOS HAP compilation remains a release/device lane because the public runner
+      # does not include the licensed DevEco SDK. Local acceptance still runs assembleHap.

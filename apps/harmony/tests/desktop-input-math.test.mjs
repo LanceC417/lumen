@@ -1,13 +1,28 @@
 import assert from 'node:assert/strict';
+import test, { describe } from 'node:test';
 import {
   clampDesktopZoom,
+  fitEditorCanvasScale,
+  resolveEditorDockWidth,
+  resolveEditorInspectorWidth,
+  resolveResponsiveModalDimension,
   resolveDesktopAxisMotion,
   zoomDesktopViewportAroundPointer
 } from '../entry/src/main/ets/services/editor/DesktopInputMath.ts';
 
+describe('desktop input math', () => {
+test('desktop and Pad layout math keeps zoom, pan and responsive bounds stable', () => {
 assert.equal(clampDesktopZoom(0.01), 0.25);
 assert.equal(clampDesktopZoom(2), 2);
 assert.equal(clampDesktopZoom(12), 4);
+assert.equal(fitEditorCanvasScale(1350, 900), 1.5);
+assert.equal(fitEditorCanvasScale(900, 500), 5 / 6);
+assert.equal(resolveEditorInspectorWidth(1350), 330.75);
+assert.equal(resolveEditorInspectorWidth(800), 288);
+assert.equal(resolveEditorDockWidth(900, false), 480);
+assert.equal(resolveEditorDockWidth(900, true), 760);
+assert.equal(resolveResponsiveModalDimension(900, 800, 48, 240), 752);
+assert.equal(resolveResponsiveModalDimension(300, 200, 48, 240), 240);
 
 const original = { zoom: 1, offsetX: 24, offsetY: -18 };
 const pointer = { x: 700, y: 180 };
@@ -49,5 +64,5 @@ assert.deepEqual(resolveDesktopAxisMotion(0, 0, undefined, false, false, 1.5), {
   panY: 0,
   zoomFactor: 1.38
 });
-
-console.log('Desktop input math: PASS');
+});
+});

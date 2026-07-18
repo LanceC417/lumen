@@ -22,6 +22,7 @@ import {
   CanvasExportSettings
 } from '../../models/CanvasExportContracts';
 import { EditorSession } from '../../models/EditorSession';
+import { EditorSessionService } from '../editor/EditorSessionService';
 import { ProjectRepositoryService } from '../project/ProjectRepositoryService';
 import { CanvasExportService } from './CanvasExportService';
 import {
@@ -32,6 +33,7 @@ import {
 import {
   BatchExportStateCounts,
   resolveRecoveredBatchExportStatus,
+  shouldCheckpointBatchProgress,
   summarizeBatchExportStates
 } from './BatchExportStateMath';
 
@@ -475,6 +477,7 @@ export class BatchExportService {
     BatchExportService.emitProgress(onProgress, queue, itemIndex, item.progress, item.progress.message);
 
     let progressPersistenceFailureMessage: string = '';
+    let lastProgressCheckpointAt: number = Date.now();
     try {
       const result = await CanvasExportService.renderCanvas(
         item.sessionSnapshot,
@@ -488,9 +491,18 @@ export class BatchExportService {
             item.progress = BatchExportService.copyRenderProgress(progress);
             item.updatedAt = new Date().toISOString();
             queue.updatedAt = item.updatedAt;
-            BatchExportService.mergeControlRequests(context, queue);
             BatchExportService.updateQueueProgress(queue, itemIndex, item.itemId, progress.message);
-            BatchExportService.writeQueue(context, queue);
+            const now = Date.now();
+            if (shouldCheckpointBatchProgress(
+              lastProgressCheckpointAt,
+              now,
+              progress.completed,
+              progress.total
+            )) {
+              BatchExportService.mergeControlRequests(context, queue);
+              BatchExportService.writeQueue(context, queue);
+              lastProgressCheckpointAt = now;
+            }
             BatchExportService.emitProgress(onProgress, queue, itemIndex, progress, progress.message);
           } catch (error) {
             progressPersistenceFailureMessage = (error as Error).message;
@@ -1266,7 +1278,7 @@ export class BatchExportService {
   }
 
   private static copySession(session: EditorSession): EditorSession {
-    return JSON.parse(JSON.stringify(session)) as EditorSession;
+    return EditorSessionService.cloneSession(session);
   }
 
   private static copyQueue(queue: BatchExportQueue): BatchExportQueue {

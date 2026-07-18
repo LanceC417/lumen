@@ -1,0 +1,172 @@
+import { common } from '@kit.AbilityKit';
+import { EditorSession } from '../models/EditorSession';
+import { ImportedAsset } from '../models/ImportedAsset';
+import { AnalyticsController } from '../services/backend/AnalyticsController';
+import {
+  AnalyticsEventName,
+  AnalyticsEventSource,
+  AnalyticsPropertyValue,
+  resolveAnalyticsMediaFormat
+} from '../services/backend/AnalyticsEventMath';
+import { ClipboardImageImportService } from '../services/import/ClipboardImageImportService';
+import { ImportService } from '../services/import/ImportService';
+import { EMPTY_RAW_RESULT } from './IndexPageContracts';
+import {
+  EditorChromePageState,
+  ProjectPageState
+} from './IndexPageState';
+
+export interface ImportPageBridge {
+  state: ProjectPageState;
+  chrome: EditorChromePageState;
+  getContext: () => common.Context | undefined;
+  getCurrentView: () => string;
+  getSession: () => EditorSession;
+  canImport: () => boolean;
+  prepareRawAsset: (asset: ImportedAsset) => Promise<ImportedAsset>;
+  createProjectFromAsset: (asset: ImportedAsset) => void;
+  appendAsset: (asset: ImportedAsset) => void;
+  saveProject: () => Promise<void>;
+  applyPendingExternalImport: () => void;
+  openRawFailure: (title: string, description: string) => void;
+  track: (name: AnalyticsEventName, properties: Record<string, AnalyticsPropertyValue>) => void;
+}
+
+/** 图库、文件、RAW 与剪贴板导入的统一页面控制器。 */
+export class ImportPageController {
+  private canStart(bridge: ImportPageBridge): boolean {
+    if (bridge.state.activeImportAction !== '') {
+      bridge.state.importMessage = '当前已有导入任务，请先完成或取消';
+      return false;
+    }
+    return bridge.canImport();
+  }
+
+  async photo(bridge: ImportPageBridge): Promise<void> {
+    if (!this.canStart(bridge)) return;
+    const context = bridge.getContext();
+    if (context === undefined) {
+      bridge.state.importMessage = '暂时无法打开图库，请重新进入项目后再试';
+      return;
+    }
+    bridge.state.activeImportAction = 'photo';
+    bridge.state.importMessage = '正在打开系统图库...';
+    try {
+      const asset = await ImportService.pickFromPhotoLibrary(context);
+      await this.publishResult(bridge, asset, '图库导入已取消', 'gallery');
+    } catch (error) {
+      bridge.state.importMessage = ImportService.formatImportError(error as Error);
+    } finally {
+      bridge.state.activeImportAction = '';
+      bridge.applyPendingExternalImport();
+    }
+  }
+
+  async file(bridge: ImportPageBridge): Promise<void> {
+    if (!this.canStart(bridge)) return;
+    const context = bridge.getContext();
+    if (context === undefined) {
+      bridge.state.importMessage = '暂时无法打开文件，请重新进入项目后再试';
+      return;
+    }
+    bridge.state.activeImportAction = 'file';
+    bridge.state.importMessage = '正在打开文件选择器...';
+    try {
+      const asset = await ImportService.pickFromFile(context);
+      await this.publishResult(bridge, asset, '文件导入已取消', 'file_picker');
+    } catch (error) {
+      bridge.state.importMessage = ImportService.formatImportError(error as Error);
+    } finally {
+      bridge.state.activeImportAction = '';
+      bridge.applyPendingExternalImport();
+    }
+  }
+
+  async raw(bridge: ImportPageBridge): Promise<void> {
+    if (!this.canStart(bridge)) return;
+    const context = bridge.getContext();
+    if (context === undefined) {
+      bridge.state.importMessage = '暂时无法打开 RAW 文件选择器';
+      bridge.openRawFailure('RAW 导入失败', `${bridge.state.importMessage}\n文件：尚未选择`);
+      return;
+    }
+    bridge.state.activeImportAction = 'raw';
+    bridge.state.importMessage = '请选择一张相机 RAW 原片';
+    try {
+      const asset = await ImportService.pickRawFromFile(context);
+      await this.publishResult(bridge, asset, 'RAW 导入已取消', 'file_picker');
+    } catch (error) {
+      bridge.state.importMessage = ImportService.formatImportError(error as Error);
+      bridge.chrome.editorStatusMessage = bridge.state.importMessage;
+      bridge.openRawFailure(
+        'RAW 导入失败',
+        `文件选择或导入阶段未完成。\n问题：${bridge.state.importMessage}`
+      );
+      const properties: Record<string, AnalyticsPropertyValue> = {};
+      properties['stage'] = 'import';
+      properties['failureCategory'] = AnalyticsController.failureCategory(error as Error);
+      properties['format'] = 'raw';
+      bridge.track('raw_import_failed', properties);
+    } finally {
+      bridge.state.activeImportAction = '';
+      bridge.applyPendingExternalImport();
+    }
+  }
+
+  async clipboard(bridge: ImportPageBridge): Promise<void> {
+    if (!this.canStart(bridge)) return;
+    const context = bridge.getContext();
+    if (context === undefined) {
+      bridge.state.importMessage = '无法访问系统剪贴板，请重新打开应用后再试';
+      return;
+    }
+    bridge.state.activeImportAction = 'clipboard';
+    bridge.state.importMessage = '正在读取剪贴板图片…';
+    try {
+      const asset = await ClipboardImageImportService.importFirstImage(context as common.UIAbilityContext);
+      await this.publishResult(bridge, asset, '剪贴板导入已取消', 'clipboard');
+    } catch (error) {
+      bridge.state.importMessage = (error as Error).message;
+      bridge.chrome.editorStatusMessage = bridge.state.importMessage;
+    } finally {
+      bridge.state.activeImportAction = '';
+      bridge.applyPendingExternalImport();
+    }
+  }
+
+  async publishResult(bridge: ImportPageBridge, asset: ImportedAsset | undefined,
+    cancelMessage: string, source: AnalyticsEventSource): Promise<void> {
+    if (asset === undefined) {
+      bridge.state.importMessage = cancelMessage;
+      return;
+    }
+    // RAW 必须先准备方向归一的中性代理，代理成功后才允许创建图层。
+    const ready = asset.isRawCandidate &&
+      (asset.displayUri === undefined || asset.displayUri.trim() === '')
+      ? await bridge.prepareRawAsset(asset)
+      : asset;
+    bridge.state.importedAsset = ready;
+    bridge.state.hasImportedAsset = true;
+    bridge.state.importMessage = `${ready.source}导入成功：${ready.fileName}`;
+    bridge.state.rawProbeMessage = ready.isRawCandidate ? 'RAW 已导入，可立即读取照片信息' : '图片已导入';
+    bridge.state.rawProbeResult = EMPTY_RAW_RESULT;
+    bridge.state.rawProbeRevision += 1;
+    const createdProject = bridge.getCurrentView() === 'home';
+    if (createdProject) bridge.createProjectFromAsset(ready);
+    else if (bridge.getCurrentView() === 'editor') bridge.appendAsset(ready);
+    else void bridge.saveProject();
+    const importProperties: Record<string, AnalyticsPropertyValue> = {};
+    importProperties['source'] = source;
+    importProperties['format'] = resolveAnalyticsMediaFormat(ready.extension);
+    importProperties['createdProject'] = createdProject;
+    bridge.track(ready.isRawCandidate ? 'raw_import' : 'image_import', importProperties);
+    if (createdProject) {
+      const session = bridge.getSession();
+      const projectProperties: Record<string, AnalyticsPropertyValue> = {};
+      projectProperties['source'] = source;
+      projectProperties['width'] = Math.max(1, session.document.width);
+      projectProperties['height'] = Math.max(1, session.document.height);
+      bridge.track('project_create', projectProperties);
+    }
+  }
+}

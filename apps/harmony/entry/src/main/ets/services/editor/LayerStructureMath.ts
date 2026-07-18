@@ -1,11 +1,14 @@
-export const GROUP_LAYER_TYPE: string = '图层组';
-export const ADJUSTMENT_LAYER_TYPE: string = '调整图层';
+import { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE } from '../../models/EditorLayerTypes.ts';
+
+// 兼容既有调用方；新组件应从 models 读取类型，避免展示层依赖 Service/Math 目录。
+export { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE } from '../../models/EditorLayerTypes.ts';
 
 export interface LayerStructureItem {
   id: string;
   type: string;
   visible: boolean;
   parentGroupId?: string;
+  groupCollapsed?: boolean;
 }
 
 export interface LayerTreeNode {
@@ -23,6 +26,12 @@ export interface LayerHierarchy {
 export interface LayerSiblingSwap {
   sourceIndex: number;
   targetIndex: number;
+}
+
+/** 图层面板使用的稳定顺序；只记录索引和缩进，不复制完整图层对象。 */
+export interface LayerDisplayEntry {
+  layerIndex: number;
+  depth: number;
 }
 
 /**
@@ -105,6 +114,61 @@ export function collectEffectivelyVisibleLayerIndexes(
   }
   const result: number[] = [];
   appendVisibleNodes(layers, resolved.roots, result);
+  return result;
+}
+
+/**
+ * 图层面板按“最上层优先”展示，并在展开的组后递归插入子图层。
+ * 工程层级损坏时仍以扁平逆序回退，保证用户至少能看见并导出原图层。
+ */
+export function buildLayerDisplayEntries(layers: LayerStructureItem[]): LayerDisplayEntry[] {
+  const hierarchy = buildLayerHierarchy(layers);
+  const result: LayerDisplayEntry[] = [];
+  if (!hierarchy.valid) {
+    for (let index = layers.length - 1; index >= 0; index -= 1) {
+      result.push({ layerIndex: index, depth: 0 });
+    }
+    return result;
+  }
+  appendLayerDisplayEntries(layers, hierarchy.roots, 0, result);
+  return result;
+}
+
+export function layerDisplayDepth(layers: LayerStructureItem[], layerId: string): number {
+  const entries = buildLayerDisplayEntries(layers);
+  for (let index = 0; index < entries.length; index += 1) {
+    if (layers[entries[index].layerIndex].id === layerId) return entries[index].depth;
+  }
+  return 0;
+}
+
+export function countDirectLayerChildren(layers: LayerStructureItem[], layerId: string): number {
+  let count = 0;
+  for (let index = 0; index < layers.length; index += 1) {
+    if (layers[index].parentGroupId === layerId) count += 1;
+  }
+  return count;
+}
+
+/** 返回画布真正需要绘制的普通图层索引，组和调整图层只参与结构/效果计算。 */
+export function collectVisibleRenderableLayerIndexes(layers: LayerStructureItem[]): number[] {
+  const hierarchy = buildLayerHierarchy(layers);
+  if (!hierarchy.valid) {
+    const fallback: number[] = [];
+    for (let index = 0; index < layers.length; index += 1) {
+      if (layers[index].visible && layers[index].type !== GROUP_LAYER_TYPE &&
+        layers[index].type !== ADJUSTMENT_LAYER_TYPE) fallback.push(index);
+    }
+    return fallback;
+  }
+  const visible = collectEffectivelyVisibleLayerIndexes(layers, hierarchy);
+  const result: number[] = [];
+  for (let index = 0; index < visible.length; index += 1) {
+    const layerIndex = visible[index];
+    if (layers[layerIndex].type !== GROUP_LAYER_TYPE && layers[layerIndex].type !== ADJUSTMENT_LAYER_TYPE) {
+      result.push(layerIndex);
+    }
+  }
   return result;
 }
 
@@ -199,6 +263,22 @@ function appendVisibleNodes(
     result.push(node.layerIndex);
     if (layer.type === GROUP_LAYER_TYPE) {
       appendVisibleNodes(layers, node.children, result);
+    }
+  }
+}
+
+function appendLayerDisplayEntries(
+  layers: LayerStructureItem[],
+  nodes: LayerTreeNode[],
+  depth: number,
+  result: LayerDisplayEntry[]
+): void {
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const node = nodes[index];
+    const layer = layers[node.layerIndex];
+    result.push({ layerIndex: node.layerIndex, depth });
+    if (layer.type === GROUP_LAYER_TYPE && layer.groupCollapsed !== true) {
+      appendLayerDisplayEntries(layers, node.children, depth + 1, result);
     }
   }
 }

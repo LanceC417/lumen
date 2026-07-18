@@ -16,8 +16,13 @@ import {
   GROUP_LAYER_TYPE
 } from '../editor/LayerStructureMath';
 import { CubeLutRepositoryService } from '../editor/CubeLutRepositoryService';
+import { EditorSessionService } from '../editor/EditorSessionService';
 import { isValidSelectionDescriptor } from '../editor/SelectionRasterMath';
 import { ProjectHistoryRepositoryService } from './ProjectHistoryRepositoryService';
+import {
+  ProjectRecencyEntry,
+  ProjectRecencyRepositoryService
+} from './ProjectRecencyRepositoryService';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
 import { isValidWorkflowEditableResultMetadata } from '../workflow/WorkflowEditableResultMath';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
@@ -48,6 +53,7 @@ export class ProjectRepositoryService {
 
     const directory = ProjectRepositoryService.getProjectDirectory(context);
     const fileNames = fileIo.listFileSync(directory);
+    const recencyEntries: ProjectRecencyEntry[] = ProjectRecencyRepositoryService.load(directory);
     const projects: ProjectMetadata[] = [];
 
     for (let index = 0; index < fileNames.length; index++) {
@@ -63,7 +69,19 @@ export class ProjectRepositoryService {
         ProjectRepositoryService.quarantineFile(context, path, fileName);
         continue;
       }
-      projects.push(ProjectRepositoryService.toMetadata(stored.manifest));
+      // 0.1.3 以前把 RAW 图层从封面候选中排除，导致项目首页只剩空白占位。
+      // 这里在读取项目列表时用持久化显示代理自愈旧 manifest；不会尝试让 ArkUI
+      // 直接解码 RAW 原片，也不会修改用户的非破坏性原始素材引用。
+      const resolvedCover = ProjectRepositoryService.resolveCoverAssetUri(stored.session);
+      if (stored.manifest.coverAssetUri !== resolvedCover) {
+        stored.manifest.coverAssetUri = resolvedCover;
+        ProjectRepositoryService.atomicWrite(path, JSON.stringify(stored, null, 2));
+      }
+      const metadata = ProjectRepositoryService.toMetadata(stored.manifest);
+      metadata.lastOpenedAt = ProjectRecencyRepositoryService.resolve(
+        recencyEntries, stored.manifest.projectId, stored.manifest.lastOpenedAt
+      );
+      projects.push(metadata);
     }
 
     // 最近打开优先；相同时间再按内容更新时间排序，保证项目库顺序稳定且符合用户预期。
@@ -96,7 +114,14 @@ export class ProjectRepositoryService {
     const now = new Date().toISOString();
     const persistedSession = ProjectRepositoryService.copyForPersistence(session);
     const createdAt = existing === undefined ? now : existing.manifest.createdAt;
-    const lastOpenedAt = existing === undefined ? now : existing.manifest.lastOpenedAt;
+    const directory = ProjectRepositoryService.getProjectDirectory(context);
+    const lastOpenedAt = existing === undefined
+      ? now
+      : ProjectRecencyRepositoryService.resolve(
+        ProjectRecencyRepositoryService.load(directory),
+        session.document.projectId,
+        existing.manifest.lastOpenedAt
+      );
     const manifest = ProjectRepositoryService.createManifest(persistedSession, createdAt, now, lastOpenedAt);
     const stored: StoredProject = {
       kind: LUMEN_PROJECT_FILE_KIND,
@@ -111,6 +136,7 @@ export class ProjectRepositoryService {
     if (verified === undefined) {
       throw new Error('项目保存后校验失败');
     }
+    ProjectRecencyRepositoryService.set(directory, session.document.projectId, lastOpenedAt);
     return ProjectRepositoryService.toMetadata(verified.manifest);
   }
 
@@ -128,16 +154,10 @@ export class ProjectRepositoryService {
       return undefined;
     }
 
-    const openedAt = new Date().toISOString();
-    stored.manifest.lastOpenedAt = openedAt;
     stored.session.dirty = false;
-    ProjectRepositoryService.atomicWrite(path, JSON.stringify(stored, null, 2));
-
-    const verified = ProjectRepositoryService.readAndValidate(path, projectId);
-    if (verified === undefined) {
-      throw new Error('项目最近打开时间更新后校验失败');
-    }
-    return ProjectRepositoryService.copyForPersistence(verified.session);
+    // 只更新轻量索引，不再为一个时间戳重写可能很大的项目正文。
+    ProjectRecencyRepositoryService.touch(ProjectRepositoryService.getProjectDirectory(context), projectId);
+    return ProjectRepositoryService.copyForPersistence(stored.session);
   }
 
   /** 后台对账使用的无副作用快照读取，不把自动恢复误记成用户最近打开。 */
@@ -196,6 +216,7 @@ export class ProjectRepositoryService {
     fileIo.unlinkSync(path);
     const deleted = !fileIo.accessSync(path);
     if (deleted) {
+      ProjectRecencyRepositoryService.remove(ProjectRepositoryService.getProjectDirectory(context), projectId);
       ProjectRepositoryService.removeOrphanedOwnedAssets(context, candidateAssetUris);
     }
     return deleted;
@@ -234,14 +255,12 @@ export class ProjectRepositoryService {
       return undefined;
     }
 
-    stored.manifest.lastOpenedAt = new Date().toISOString();
-    stored.session.dirty = false;
-    ProjectRepositoryService.atomicWrite(path, JSON.stringify(stored, null, 2));
-    const verified = ProjectRepositoryService.readAndValidate(path, projectId);
-    if (verified === undefined) {
-      throw new Error('项目最近打开时间更新后校验失败');
-    }
-    return ProjectRepositoryService.toMetadata(verified.manifest);
+    const openedAt = ProjectRecencyRepositoryService.touch(
+      ProjectRepositoryService.getProjectDirectory(context), projectId
+    );
+    const metadata = ProjectRepositoryService.toMetadata(stored.manifest);
+    metadata.lastOpenedAt = openedAt;
+    return metadata;
   }
 
   /**
@@ -461,6 +480,7 @@ export class ProjectRepositoryService {
       !ProjectRepositoryService.isFiniteNumber(document.importedAsset.sizeBytes) || document.importedAsset.sizeBytes < 0 ||
       typeof document.importedAsset.modifiedTimeText !== 'string' ||
       typeof document.importedAsset.isOriginalPhoto !== 'boolean' ||
+      (document.importedAsset.displayUri !== undefined && typeof document.importedAsset.displayUri !== 'string') ||
       (document.hasImportedAsset && document.importedAsset.uri === '')) {
       return false;
     }
@@ -504,6 +524,7 @@ export class ProjectRepositoryService {
       typeof layer.type === 'string' && typeof layer.visible === 'boolean' && typeof layer.locked === 'boolean' &&
       ProjectRepositoryService.isFiniteNumber(layer.opacity) && layer.opacity >= 0 && layer.opacity <= 1 &&
       typeof layer.assetUri === 'string' &&
+      (layer.displayAssetUri === undefined || typeof layer.displayAssetUri === 'string') &&
       typeof layer.color === 'string' && ProjectRepositoryService.isFiniteNumber(layer.x) &&
       ProjectRepositoryService.isFiniteNumber(layer.y) && ProjectRepositoryService.isFiniteNumber(layer.width) &&
       layer.width > 0 && ProjectRepositoryService.isFiniteNumber(layer.height) && layer.height > 0 &&
@@ -709,7 +730,7 @@ export class ProjectRepositoryService {
   }
 
   private static copyForPersistence(session: EditorSession): EditorSession {
-    const copy = JSON.parse(JSON.stringify(session)) as EditorSession;
+    const copy = EditorSessionService.cloneSession(session);
     ProjectRepositoryService.normalizeLayerMaskFields(copy);
     ProjectRepositoryService.normalizeLayerHierarchyFields(copy);
     ProjectRepositoryService.normalizeLayerTextFontFields(copy);
@@ -723,9 +744,18 @@ export class ProjectRepositoryService {
     const visibleIndexes = collectEffectivelyVisibleLayerIndexes(session.document.layers);
     for (let index = visibleIndexes.length - 1; index >= 0; index--) {
       const layer = session.document.layers[visibleIndexes[index]];
+      const displayAssetUri = layer.displayAssetUri === undefined ? '' : layer.displayAssetUri.trim();
+      if (displayAssetUri !== '') {
+        return displayAssetUri;
+      }
       if (layer.assetUri !== '' && layer.type !== 'RAW') {
         return layer.assetUri;
       }
+    }
+    const importedDisplayUri = session.document.importedAsset.displayUri === undefined
+      ? '' : session.document.importedAsset.displayUri.trim();
+    if (session.document.hasImportedAsset && importedDisplayUri !== '') {
+      return importedDisplayUri;
     }
     if (session.document.hasImportedAsset && !session.document.importedAsset.isRawCandidate &&
       session.document.importedAsset.uri !== '') {
@@ -751,11 +781,20 @@ export class ProjectRepositoryService {
     if (session.document.importedAsset.uri !== '') {
       uris.push(session.document.importedAsset.uri);
     }
+    const importedDisplayUri = session.document.importedAsset.displayUri === undefined
+      ? '' : session.document.importedAsset.displayUri;
+    if (importedDisplayUri !== '' && uris.indexOf(importedDisplayUri) < 0) {
+      uris.push(importedDisplayUri);
+    }
     for (let index = 0; index < session.document.layers.length; index++) {
       const layer = session.document.layers[index];
       const assetUri = layer.assetUri;
       if (assetUri !== '' && uris.indexOf(assetUri) < 0) {
         uris.push(assetUri);
+      }
+      const displayAssetUri = layer.displayAssetUri === undefined ? '' : layer.displayAssetUri;
+      if (displayAssetUri !== '' && uris.indexOf(displayAssetUri) < 0) {
+        uris.push(displayAssetUri);
       }
       const maskUri = layer.maskUri === undefined ? '' : layer.maskUri;
       if (maskUri !== '' && uris.indexOf(maskUri) < 0) {

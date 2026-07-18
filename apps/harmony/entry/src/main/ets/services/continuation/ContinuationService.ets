@@ -276,6 +276,12 @@ export class ContinuationService {
         session.document.importedAsset.fileName,
         'project-import'
       );
+      ContinuationService.addReference(
+        references,
+        session.document.importedAsset.displayUri,
+        `${session.document.importedAsset.fileName} 显示预览`,
+        'project-import'
+      );
     }
     for (let index = 0; index < session.document.layers.length; index += 1) {
       const layer = session.document.layers[index];
@@ -285,6 +291,7 @@ export class ContinuationService {
 
   private static addLayerReferences(references: ContinuationAssetReference[], layer: EditorLayer): void {
     ContinuationService.addReference(references, layer.assetUri, `图层“${layer.name}”`, 'layer');
+    ContinuationService.addReference(references, layer.displayAssetUri, `图层预览“${layer.name}”`, 'layer');
     ContinuationService.addReference(references, layer.rawSourceUri, `原始 RAW“${layer.name}”`, 'raw');
     ContinuationService.addReference(references, layer.maskUri, `蒙版“${layer.name}”`, 'mask');
     if (layer.lut !== undefined) {

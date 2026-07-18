@@ -94,6 +94,98 @@ export function isAnalyticsDeviceType(value: string): value is AnalyticsDeviceTy
 }
 
 /**
+ * UI、导出和工作流共用的受控事件映射。把这些纯规则放在页面之外，避免
+ * Index.ets、后台投影和测试分别维护一套容易漂移的字符串判断。
+ */
+export function resolveAnalyticsMediaFormat(extension: string): AnalyticsMediaFormat {
+  const normalized = extension.trim().toLowerCase().replace('.', '');
+  if (normalized === 'jpg' || normalized === 'jpeg') {
+    return 'jpeg';
+  }
+  if (normalized === 'png') {
+    return 'png';
+  }
+  if (normalized === 'tif' || normalized === 'tiff') {
+    return 'tiff';
+  }
+  if (normalized === 'heif' || normalized === 'heic') {
+    return 'heif';
+  }
+  if (normalized === 'mp4') {
+    return 'mp4';
+  }
+  if (['dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'].indexOf(normalized) >= 0) {
+    return 'raw';
+  }
+  return 'other';
+}
+
+export function resolveAnalyticsFailureCategory(value: string | undefined): AnalyticsFailureCategory {
+  const code = value === undefined ? '' : value.toUpperCase();
+  if (code.includes('CANCEL')) {
+    return 'cancelled';
+  }
+  if (code.includes('PERMISSION') || code.includes('ACCESS')) {
+    return 'permission_denied';
+  }
+  if (code.includes('UNSUPPORTED') || code.includes('FORMAT')) {
+    return 'unsupported_format';
+  }
+  if (code.includes('MEMORY') || code.includes('OOM') || code.includes('TOO_LARGE') || code.includes('PIXEL_LIMIT')) {
+    return 'memory_limit';
+  }
+  if (code.includes('STORAGE') || code.includes('SPACE') || code.includes('DISK')) {
+    return 'insufficient_storage';
+  }
+  if (code.includes('CORRUPT')) {
+    return 'corrupted_file';
+  }
+  if (code.includes('DECODE') || code.includes('READ')) {
+    return 'decode_failed';
+  }
+  if (code.includes('ENCODE') || code.includes('WRITE')) {
+    return 'encode_failed';
+  }
+  if (code.includes('ALIGN') || code.includes('MATCH') || code.includes('FEATURE') ||
+    code.includes('OVERLAP') || code.includes('CONTROL_POINT')) {
+    return 'alignment_failed';
+  }
+  if (code.includes('INVALID') || code.includes('PREFLIGHT') || code.includes('DIMENSION') ||
+    code.includes('COUNT')) {
+    return 'invalid_input';
+  }
+  return 'unknown';
+}
+
+export function resolveAnalyticsWorkflowStage(phase: string): AnalyticsEventStage {
+  const normalized = phase.trim().toLowerCase();
+  if (normalized.includes('align') || normalized.includes('feature') || normalized.includes('solve') ||
+    normalized.includes('warp')) {
+    return 'align';
+  }
+  if (normalized.includes('write') || normalized.includes('encode')) {
+    return 'encode';
+  }
+  if (normalized.includes('decode') || normalized.includes('analy') || normalized.includes('valid')) {
+    return 'preflight';
+  }
+  if (normalized.includes('render') || normalized.includes('tone') || normalized.includes('reconstruct')) {
+    return 'render';
+  }
+  return 'merge';
+}
+
+export function resolveAnalyticsOutputKind(
+  kind: AnalyticsWorkflowKind,
+  timelapseOutputFormat?: string
+): AnalyticsOutputKind {
+  if (kind !== 'timelapse') {
+    return 'image';
+  }
+  return timelapseOutputFormat === 'image-sequence' ? 'image_sequence' : 'video';
+}
+
+/**
  * Returns a detached, bounded properties object. Unsupported values are rejected instead of
  * stringified, so file objects, URIs, project documents and arbitrary diagnostics cannot leak.
  */

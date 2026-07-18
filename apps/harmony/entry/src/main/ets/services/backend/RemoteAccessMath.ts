@@ -389,3 +389,64 @@ export function planLabel(plan: SubscriptionPlan | undefined): string {
   }
   return plan === 'free' ? '基础版' : '尚未同步';
 }
+
+export interface RemoteAccessPresentation {
+  planLabel: string;
+  statusLabel: string;
+  sourceLabel: string;
+  expiryLabel: string;
+  configLabel: string;
+  timestampLabel: string;
+  detailMessage: string;
+}
+
+/** 服务状态弹窗的中文展示投影；页面不再分散维护来源、过期和离线文案。 */
+export function remoteAccessSourceLabel(source: RemoteAccessSource): string {
+  if (source === 'network') return '本次在线同步';
+  if (source === 'cache') return '上次同步缓存';
+  return '尚未同步';
+}
+
+export function remoteAccessTimestampLabel(value: string): string {
+  if (value === '' || !Number.isFinite(Date.parse(value))) return '尚无记录';
+  const date = new Date(value);
+  const pad = (part: number): string => part < 10 ? `0${part}` : `${part}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${
+    pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function projectRemoteAccessPresentation(
+  snapshot: RemoteAccessSnapshot,
+  gateMessage: string,
+  systemNowMs: number = Date.now()
+): RemoteAccessPresentation {
+  let statusLabel = '本机模式';
+  if (snapshot.status === 'online') statusLabel = '已在线同步';
+  else if (snapshot.status === 'partial') statusLabel = '部分状态已同步';
+  else if (snapshot.status === 'offline') {
+    statusLabel = snapshot.configSource === 'cache' || snapshot.entitlementSource === 'cache'
+      ? '离线 · 使用上次同步结果' : '暂时离线';
+  }
+
+  const token = snapshot.entitlement;
+  let currentPlanLabel = '尚未同步';
+  let expiryLabel = '联网同步后显示';
+  if (token !== undefined) {
+    currentPlanLabel = isEntitlementCurrent(token, effectiveNow(snapshot, systemNowMs))
+      ? planLabel(token.plan) : `${planLabel(token.plan)} · 需要刷新`;
+    expiryLabel = remoteAccessTimestampLabel(token.expiresAt);
+  }
+  const configLabel = snapshot.config === undefined
+    ? '尚未同步'
+    : `版本 ${snapshot.config.version} · ${remoteAccessSourceLabel(snapshot.configSource)}`;
+
+  return {
+    planLabel: currentPlanLabel,
+    statusLabel,
+    sourceLabel: remoteAccessSourceLabel(snapshot.entitlementSource),
+    expiryLabel,
+    configLabel,
+    timestampLabel: remoteAccessTimestampLabel(snapshot.lastRefreshAt),
+    detailMessage: gateMessage === '' ? snapshot.message : gateMessage
+  };
+}

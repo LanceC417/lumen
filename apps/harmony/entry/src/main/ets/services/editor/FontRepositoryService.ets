@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { drawing } from '@kit.ArkGraphics2D';
+import { FontChoice } from '../../models/FontContracts';
 import {
   fontFileExtension,
   isSupportedFontExtension,
@@ -11,16 +12,6 @@ import {
 
 const FONT_DIRECTORY_NAME: string = 'lumen-fonts';
 const MAX_FONT_BYTES: number = 64 * 1024 * 1024;
-
-export type FontChoiceSource = 'default' | 'system' | 'imported';
-
-export interface FontChoice {
-  id: string;
-  label: string;
-  family: string;
-  uri: string;
-  source: FontChoiceSource;
-}
 
 export class FontRepositoryService {
   static defaultChoice(): FontChoice {

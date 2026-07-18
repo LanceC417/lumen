@@ -85,6 +85,8 @@ export interface EditorLayer {
   locked: boolean;
   opacity: number;
   assetUri: string;
+  /** 仅供编辑器显示/交互预览使用，不替换非破坏性的原始 assetUri。 */
+  displayAssetUri?: string;
   color: string;
   x: number;
   y: number;

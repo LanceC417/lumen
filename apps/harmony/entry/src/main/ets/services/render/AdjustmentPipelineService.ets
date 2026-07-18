@@ -10,12 +10,19 @@ import {
 } from '../../models/EditorSession';
 import { CubeLutRenderService } from './CubeLutRenderService';
 import {
+  applyAdjustmentGlobalTone,
   applyThreeWayColorGrading,
+  createAdjustmentGlobalToneKernel,
   createAdjustmentCurveLut,
   isAdjustmentCurveIdentity,
   isAdjustmentRgbCurvesNeutral,
   isThreeWayColorGradingNeutral
 } from './AdjustmentColorMath';
+import {
+  AdjustmentSpatialKernel,
+  createAdjustmentSpatialKernel,
+  resolveAdjustmentSpatialChannel
+} from './AdjustmentSpatialMath';
 
 const ROWS_PER_YIELD: number = 8;
 const EPSILON: number = 0.0001;
@@ -104,27 +111,13 @@ export class AdjustmentPipelineService {
   }
 
   /**
-   * ArkUI 可以无阻塞地近似显示曝光、亮度、对比度、白平衡和饱和度。
-   * 其余调整需要统一像素管线，避免简单滑块改变后继续显示一张过期的
-   * 栅格预览。此判断只影响屏幕预览，导出始终执行完整管线。
+   * API 23 Pad 上 Image 的 contrast/saturate/colorFilter 在连续更新时会重建
+   * GPU 资源并短暂输出白帧。所有会改变像素颜色的参数因此统一走后台像素
+   * 管线；画布保留最后一张有效帧，直到下一张预览完成后再替换。
    */
   static requiresRasterPreview(layer: EditorLayer): boolean {
-    const adjustments = AdjustmentPipelineService.fromLayer(layer);
-    if (Math.abs(adjustments.highlights) >= EPSILON || Math.abs(adjustments.shadows) >= EPSILON ||
-      Math.abs(adjustments.whites) >= EPSILON || Math.abs(adjustments.blacks) >= EPSILON ||
-      Math.abs(adjustments.vibrance) >= EPSILON || Math.abs(adjustments.texture) >= EPSILON ||
-      Math.abs(adjustments.clarity) >= EPSILON || Math.abs(adjustments.dehaze) >= EPSILON ||
-      Math.abs(adjustments.sharpening) >= EPSILON || Math.abs(adjustments.noiseReduction) >= EPSILON ||
-      Math.abs(adjustments.vignette) >= EPSILON) {
-      return true;
-    }
-    if (!AdjustmentPipelineService.isLinearCurve(adjustments.toneCurve) ||
-      !isAdjustmentRgbCurvesNeutral(adjustments.rgbCurves) ||
-      !isThreeWayColorGradingNeutral(adjustments.colorGrading) ||
-      !AdjustmentPipelineService.isNeutralHsl(adjustments.hsl)) {
-      return true;
-    }
-    return CubeLutRenderService.isEnabled(layer.lut);
+    return !AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer) ||
+      CubeLutRenderService.isEnabled(layer.lut);
   }
 
   private static isBaseAdjustmentsNeutral(layer: EditorLayer): boolean {
@@ -153,7 +146,8 @@ export class AdjustmentPipelineService {
     width: number,
     height: number,
     layer: EditorLayer,
-    checkpoint?: AdjustmentPipelineCheckpoint
+    checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true
   ): Promise<void> {
     if (width < 1 || height < 1 || pixels.length !== width * height * 4) {
       throw new Error('精调像素缓冲区尺寸无效');
@@ -180,11 +174,19 @@ export class AdjustmentPipelineService {
         height,
         adjustments,
         legacyBrightness,
-        checkpoint
+        checkpoint,
+        yieldBetweenRows
       );
       if (Math.abs(adjustments.texture) >= EPSILON || Math.abs(adjustments.clarity) >= EPSILON ||
         adjustments.sharpening >= EPSILON || adjustments.noiseReduction >= EPSILON) {
-        await AdjustmentPipelineService.applySpatialAdjustments(pixels, width, height, adjustments, checkpoint);
+        await AdjustmentPipelineService.applySpatialAdjustments(
+          pixels,
+          width,
+          height,
+          adjustments,
+          checkpoint,
+          yieldBetweenRows
+        );
       }
     }
     if (lutEnabled) {
@@ -369,15 +371,23 @@ export class AdjustmentPipelineService {
     height: number,
     adjustments: LayerAdjustments,
     legacyBrightness: number,
-    checkpoint?: AdjustmentPipelineCheckpoint
+    checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true
   ): Promise<void> {
-    const exposureGain = Math.pow(2, adjustments.exposure);
-    const contrastGain = Math.pow(2, adjustments.contrast / 100);
-    const dehazeGain = Math.pow(2, adjustments.dehaze / 130);
-    const saturationGain = Math.max(0, 1 + adjustments.saturation / 100);
-    const brightnessGain = Math.max(0, 1 + legacyBrightness / 100);
-    const temperature = adjustments.temperature / 100;
-    const tint = adjustments.tint / 100;
+    const globalToneKernel = createAdjustmentGlobalToneKernel({
+      exposure: adjustments.exposure,
+      contrast: adjustments.contrast,
+      highlights: adjustments.highlights,
+      shadows: adjustments.shadows,
+      whites: adjustments.whites,
+      blacks: adjustments.blacks,
+      temperature: adjustments.temperature,
+      tint: adjustments.tint,
+      vibrance: adjustments.vibrance,
+      saturation: adjustments.saturation,
+      dehaze: adjustments.dehaze,
+      brightness: legacyBrightness
+    });
     const curve = createAdjustmentCurveLut(adjustments.toneCurve);
     const redCurve = createAdjustmentCurveLut(adjustments.rgbCurves.red);
     const greenCurve = createAdjustmentCurveLut(adjustments.rgbCurves.green);
@@ -389,6 +399,7 @@ export class AdjustmentPipelineService {
     const gradingResult: number[] = [0, 0, 0];
     const gradingWeights: number[] = [0, 0, 0];
     const gradingHueVector: number[] = [0, 0, 0];
+    const globalToneResult: number[] = [0, 0, 0];
 
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
@@ -397,43 +408,10 @@ export class AdjustmentPipelineService {
         let green = pixels[offset + 1] / 255;
         let blue = pixels[offset + 2] / 255;
 
-        red *= Math.max(0.55, 1 + temperature * 0.22 + tint * 0.07);
-        green *= Math.max(0.55, 1 - tint * 0.14);
-        blue *= Math.max(0.55, 1 - temperature * 0.22 + tint * 0.07);
-        red *= exposureGain * brightnessGain;
-        green *= exposureGain * brightnessGain;
-        blue *= exposureGain * brightnessGain;
-
-        let luminance = AdjustmentPipelineService.luminance(red, green, blue);
-        const shadowMask = Math.pow(Math.max(0, 1 - luminance), 2);
-        const highlightMask = Math.pow(Math.max(0, luminance), 2);
-        const shadowShift = adjustments.shadows / 100 * 0.34 * shadowMask;
-        const highlightShift = adjustments.highlights / 100 * 0.28 * highlightMask;
-        const blackShift = adjustments.blacks / 100 * 0.22 * Math.pow(Math.max(0, 1 - luminance), 3);
-        const whiteShift = adjustments.whites / 100 * 0.22 * Math.pow(Math.max(0, luminance), 3);
-        const toneShift = shadowShift + highlightShift + blackShift + whiteShift;
-        red += toneShift;
-        green += toneShift;
-        blue += toneShift;
-
-        red = (red - 0.5) * contrastGain + 0.5;
-        green = (green - 0.5) * contrastGain + 0.5;
-        blue = (blue - 0.5) * contrastGain + 0.5;
-        // 去朦胧提高黑位分离与局部色彩密度；负值则得到可逆的雾化方向。
-        const hazeOffset = adjustments.dehaze / 100 * 0.08;
-        red = (red - hazeOffset) * dehazeGain;
-        green = (green - hazeOffset) * dehazeGain;
-        blue = (blue - hazeOffset) * dehazeGain;
-
-        luminance = AdjustmentPipelineService.luminance(red, green, blue);
-        const maximum = Math.max(red, green, blue);
-        const minimum = Math.min(red, green, blue);
-        const currentSaturation = maximum <= EPSILON ? 0 : (maximum - minimum) / maximum;
-        const vibranceGain = 1 + adjustments.vibrance / 100 * (1 - currentSaturation) * 0.85;
-        const colorGain = Math.max(0, saturationGain * vibranceGain);
-        red = luminance + (red - luminance) * colorGain;
-        green = luminance + (green - luminance) * colorGain;
-        blue = luminance + (blue - luminance) * colorGain;
+        applyAdjustmentGlobalTone(red, green, blue, globalToneKernel, globalToneResult);
+        red = globalToneResult[0];
+        green = globalToneResult[1];
+        blue = globalToneResult[2];
 
         if (hasHsl) {
           AdjustmentPipelineService.applyHsl(red, green, blue, adjustments.hsl, hslResult, hslMix);
@@ -475,7 +453,9 @@ export class AdjustmentPipelineService {
       }
       if ((y + 1) % ROWS_PER_YIELD === 0) {
         AdjustmentPipelineService.runCheckpoint(checkpoint);
-        await AdjustmentPipelineService.yieldToUi();
+        if (yieldBetweenRows) {
+          await AdjustmentPipelineService.yieldToUi();
+        }
       }
     }
   }
@@ -583,77 +563,87 @@ export class AdjustmentPipelineService {
     width: number,
     height: number,
     adjustments: LayerAdjustments,
-    checkpoint?: AdjustmentPipelineCheckpoint
+    checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true
   ): Promise<void> {
     const radius = adjustments.noiseReduction > 55 || Math.abs(adjustments.clarity) > 55 ? 2 : 1;
     const ringSize = radius * 2 + 1;
     const rowBytes = width * 4;
-    const ring: Uint8Array[] = [];
+    const sourceRing: Uint8Array[] = [];
+    const horizontalBlurRing: Float32Array[] = [];
     for (let index = 0; index < ringSize; index += 1) {
-      ring.push(new Uint8Array(rowBytes));
+      sourceRing.push(new Uint8Array(rowBytes));
+      horizontalBlurRing.push(new Float32Array(width * 3));
     }
-    const noiseMix = adjustments.noiseReduction / 100 * 0.72;
-    const textureGain = adjustments.texture / 100 * 0.42;
-    const clarityGain = adjustments.clarity / 100 * 0.62;
-    const sharpeningGain = adjustments.sharpening / 100 * 0.82;
+    const kernel: AdjustmentSpatialKernel = createAdjustmentSpatialKernel({
+      texture: adjustments.texture,
+      clarity: adjustments.clarity,
+      sharpening: adjustments.sharpening,
+      noiseReduction: adjustments.noiseReduction
+    });
 
     for (let loadedY = 0; loadedY < height + radius; loadedY += 1) {
       if (loadedY < height) {
-        const targetRow = ring[loadedY % ringSize];
+        const targetRow = sourceRing[loadedY % ringSize];
+        const targetBlur = horizontalBlurRing[loadedY % ringSize];
         const sourceOffset = loadedY * rowBytes;
         for (let byteIndex = 0; byteIndex < rowBytes; byteIndex += 1) {
           targetRow[byteIndex] = pixels[sourceOffset + byteIndex];
+        }
+        // 先做水平盒式模糊。竖直阶段只访问最多五行临时结果，把原来的
+        // (2r+1)^2 邻域循环降为两个 (2r+1) 循环，且内存与图像高度无关。
+        for (let x = 0; x < width; x += 1) {
+          let redSum = 0;
+          let greenSum = 0;
+          let blueSum = 0;
+          for (let offsetX: number = 0 - radius; offsetX <= radius; offsetX += 1) {
+            const sourceX = Math.max(0, Math.min(width - 1, x + offsetX));
+            const pixelOffset = sourceX * 4;
+            redSum += targetRow[pixelOffset];
+            greenSum += targetRow[pixelOffset + 1];
+            blueSum += targetRow[pixelOffset + 2];
+          }
+          const blurOffset = x * 3;
+          targetBlur[blurOffset] = redSum / ringSize;
+          targetBlur[blurOffset + 1] = greenSum / ringSize;
+          targetBlur[blurOffset + 2] = blueSum / ringSize;
         }
       }
       const outputY = loadedY - radius;
       if (outputY < 0 || outputY >= height) {
         continue;
       }
-      const centerRow = ring[outputY % ringSize];
+      const centerRow = sourceRing[outputY % ringSize];
       for (let x = 0; x < width; x += 1) {
         const centerOffset = x * 4;
         let redSum = 0;
         let greenSum = 0;
         let blueSum = 0;
-        let sampleCount = 0;
         for (let offsetY: number = 0 - radius; offsetY <= radius; offsetY += 1) {
           const sourceY = Math.max(0, Math.min(height - 1, outputY + offsetY));
-          const sourceRow = ring[sourceY % ringSize];
-          for (let offsetX: number = 0 - radius; offsetX <= radius; offsetX += 1) {
-            const sourceX = Math.max(0, Math.min(width - 1, x + offsetX));
-            const sourceOffset = sourceX * 4;
-            redSum += sourceRow[sourceOffset];
-            greenSum += sourceRow[sourceOffset + 1];
-            blueSum += sourceRow[sourceOffset + 2];
-            sampleCount += 1;
-          }
+          const sourceBlur = horizontalBlurRing[sourceY % ringSize];
+          const blurOffset = x * 3;
+          redSum += sourceBlur[blurOffset];
+          greenSum += sourceBlur[blurOffset + 1];
+          blueSum += sourceBlur[blurOffset + 2];
         }
-        const averageRed = redSum / sampleCount;
-        const averageGreen = greenSum / sampleCount;
-        const averageBlue = blueSum / sampleCount;
+        const averageRed = redSum / ringSize;
+        const averageGreen = greenSum / ringSize;
+        const averageBlue = blueSum / ringSize;
         const baseRed = centerRow[centerOffset];
         const baseGreen = centerRow[centerOffset + 1];
         const baseBlue = centerRow[centerOffset + 2];
         const luminance = AdjustmentPipelineService.luminance(baseRed, baseGreen, baseBlue) / 255;
-        const midtoneWeight = Math.max(0, 1 - Math.abs(luminance - 0.5) * 2);
-        const detailGain = sharpeningGain + textureGain + clarityGain * midtoneWeight;
-        const smoothedRed = baseRed + (averageRed - baseRed) * noiseMix;
-        const smoothedGreen = baseGreen + (averageGreen - baseGreen) * noiseMix;
-        const smoothedBlue = baseBlue + (averageBlue - baseBlue) * noiseMix;
         const outputOffset = (outputY * width + x) * 4;
-        pixels[outputOffset] = AdjustmentPipelineService.clampChannel(
-          smoothedRed + (baseRed - averageRed) * detailGain
-        );
-        pixels[outputOffset + 1] = AdjustmentPipelineService.clampChannel(
-          smoothedGreen + (baseGreen - averageGreen) * detailGain
-        );
-        pixels[outputOffset + 2] = AdjustmentPipelineService.clampChannel(
-          smoothedBlue + (baseBlue - averageBlue) * detailGain
-        );
+        pixels[outputOffset] = resolveAdjustmentSpatialChannel(baseRed, averageRed, kernel, luminance);
+        pixels[outputOffset + 1] = resolveAdjustmentSpatialChannel(baseGreen, averageGreen, kernel, luminance);
+        pixels[outputOffset + 2] = resolveAdjustmentSpatialChannel(baseBlue, averageBlue, kernel, luminance);
       }
       if ((outputY + 1) % ROWS_PER_YIELD === 0) {
         AdjustmentPipelineService.runCheckpoint(checkpoint);
-        await AdjustmentPipelineService.yieldToUi();
+        if (yieldBetweenRows) {
+          await AdjustmentPipelineService.yieldToUi();
+        }
       }
     }
   }

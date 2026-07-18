@@ -1,6 +1,5 @@
 import { common } from '@kit.AbilityKit';
-
-export type RawOutputFormat = 'PNG' | 'TIFF';
+import { RawOutputFormat } from '../../models/RawOutputContracts';
 
 export type RawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
 

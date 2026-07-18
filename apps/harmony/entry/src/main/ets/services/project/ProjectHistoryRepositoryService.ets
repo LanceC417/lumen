@@ -8,6 +8,7 @@ import {
   ProjectHistoryState,
   StoredProjectHistory
 } from '../../models/ProjectHistory';
+import { EditorSessionService } from '../editor/EditorSessionService';
 
 const PROJECT_DIRECTORY_NAME: string = 'lumen-projects';
 const HISTORY_FILE_SUFFIX: string = '.history.json';
@@ -25,7 +26,9 @@ export class ProjectHistoryRepositoryService {
     const firstIndex = Math.max(0, snapshots.length - MAX_HISTORY_SNAPSHOTS);
     const persistedSnapshots: EditorSession[] = [];
     for (let index = firstIndex; index < snapshots.length; index++) {
-      const snapshot = JSON.parse(JSON.stringify(snapshots[index])) as EditorSession;
+      // 历史快照沿用编辑器的显式复制策略，避免 JSON 克隆把 undefined、NaN
+      // 或未来新增的非 JSON 字段静默改写，恢复时却无法定位数据损坏来源。
+      const snapshot = EditorSessionService.cloneSession(snapshots[index]);
       if (snapshot.document.projectId !== projectId) {
         throw new Error('撤销历史包含其他项目的快照');
       }
@@ -58,10 +61,11 @@ export class ProjectHistoryRepositoryService {
         ProjectHistoryRepositoryService.quarantine(path);
         return undefined;
       }
-      return {
-        cursor: parsed.cursor,
-        snapshots: JSON.parse(JSON.stringify(parsed.snapshots)) as EditorSession[]
-      };
+      const snapshots: EditorSession[] = [];
+      for (let index = 0; index < parsed.snapshots.length; index += 1) {
+        snapshots.push(EditorSessionService.cloneSession(parsed.snapshots[index]));
+      }
+      return { cursor: parsed.cursor, snapshots };
     } catch (_error) {
       ProjectHistoryRepositoryService.quarantine(path);
       return undefined;
@@ -97,9 +101,11 @@ export class ProjectHistoryRepositoryService {
         for (let snapshotIndex = 0; snapshotIndex < parsed.snapshots.length; snapshotIndex++) {
           const snapshot = parsed.snapshots[snapshotIndex];
           ProjectHistoryRepositoryService.appendUri(result, snapshot.document.importedAsset.uri);
+          ProjectHistoryRepositoryService.appendUri(result, snapshot.document.importedAsset.displayUri);
           for (let layerIndex = 0; layerIndex < snapshot.document.layers.length; layerIndex++) {
             const layer = snapshot.document.layers[layerIndex];
             ProjectHistoryRepositoryService.appendUri(result, layer.assetUri);
+            ProjectHistoryRepositoryService.appendUri(result, layer.displayAssetUri);
             ProjectHistoryRepositoryService.appendUri(result, layer.maskUri);
             ProjectHistoryRepositoryService.appendUri(result, layer.rawSourceUri);
           }

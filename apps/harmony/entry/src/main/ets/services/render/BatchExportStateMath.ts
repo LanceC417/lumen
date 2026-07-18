@@ -64,3 +64,24 @@ export function resolveRecoveredBatchExportStatus(
   }
   return status;
 }
+
+/**
+ * 进度继续逐帧发给 UI，但队列文件只按固定间隔或阶段完成点落盘。
+ * 这把取消/暂停的最坏响应时间限制在 intervalMs 内，同时避免每个像素阶段都
+ * 读取并重写包含全部 sessionSnapshot 的大 JSON。
+ */
+export function shouldCheckpointBatchProgress(
+  lastCheckpointAt: number,
+  now: number,
+  completed: number,
+  total: number,
+  intervalMs: number = 250
+): boolean {
+  if (!Number.isFinite(lastCheckpointAt) || !Number.isFinite(now) || !Number.isFinite(intervalMs)) {
+    return true;
+  }
+  if (total > 0 && completed >= total) {
+    return true;
+  }
+  return now - lastCheckpointAt >= Math.max(50, intervalMs);
+}

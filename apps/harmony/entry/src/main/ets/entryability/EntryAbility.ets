@@ -22,7 +22,7 @@ const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
 // AppStorage 中存储系统深浅色模式的键名，页面层用 @StorageProp 同名绑定。
 const STORAGE_KEY_DARK_MODE = 'lumenIsDarkMode';
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.4';
 
 // EntryAbility 负责应用启动和窗口生命周期。编辑引擎初始化不要放在这里，
 // 这样启动更快，也方便后续单独测试 RAW 和渲染模块。

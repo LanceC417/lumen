@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { taskpool } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { EditorLayer } from '../../models/EditorSession';
@@ -12,10 +13,12 @@ const PREVIEW_DIRECTORY_NAME: string = 'lumen-previews';
 const MINIMUM_LONG_EDGE: number = 64;
 const MAXIMUM_LONG_EDGE: number = 4096;
 const MAXIMUM_PREVIEW_PIXELS: number = 16_777_216;
+const ADJUSTMENT_PREVIEW_CANCELLED_MARKER: string = 'LUMEN_ADJUSTMENT_PREVIEW_CANCELLED';
 
 export interface AdjustmentPreviewToken {
   version: number;
   cancelled: boolean;
+  activeTask?: taskpool.Task;
 }
 
 export interface AdjustmentPreviewResult {
@@ -55,6 +58,69 @@ interface PreviewRequestState {
   requestId: string;
 }
 
+interface PreviewWorkerResult {
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+}
+
+interface DecodedPreviewCacheEntry {
+  key: string;
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  lastUsedAt: number;
+}
+
+@Concurrent
+async function adjustmentPreviewWorker(
+  sourceBuffer: ArrayBuffer,
+  width: number,
+  height: number,
+  layerJson: string,
+  applyGeometry: boolean
+): Promise<ArrayBuffer> {
+  const layer = JSON.parse(layerJson) as EditorLayer;
+  let pixels = new Uint8Array(sourceBuffer);
+  let outputWidth = width;
+  let outputHeight = height;
+  if (applyGeometry) {
+    const geometry = GeometryPipelineService.transformRgba({
+      pixels,
+      width,
+      height,
+      parameters: layer.geometry
+    });
+    pixels = geometry.pixels;
+    outputWidth = geometry.width;
+    outputHeight = geometry.height;
+  }
+  if (taskpool.Task.isCanceled()) {
+    throw new Error('LUMEN_ADJUSTMENT_PREVIEW_CANCELLED');
+  }
+  await AdjustmentPipelineService.applyToPixels(
+    pixels,
+    outputWidth,
+    outputHeight,
+    layer,
+    (): void => {
+      if (taskpool.Task.isCanceled()) {
+        throw new Error('LUMEN_ADJUSTMENT_PREVIEW_CANCELLED');
+      }
+    },
+    false
+  );
+  if (taskpool.Task.isCanceled()) {
+    throw new Error('LUMEN_ADJUSTMENT_PREVIEW_CANCELLED');
+  }
+  const payload = new ArrayBuffer(8 + pixels.byteLength);
+  const header = new DataView(payload, 0, 8);
+  header.setUint32(0, outputWidth, true);
+  header.setUint32(4, outputHeight, true);
+  new Uint8Array(payload, 8).set(pixels);
+  return payload;
+}
+
 export class AdjustmentPreviewError extends Error {
   code: string;
   recoverable: boolean;
@@ -76,6 +142,11 @@ export class AdjustmentPreviewError extends Error {
 export class AdjustmentPreviewService {
   private static latestRequests: Map<string, PreviewRequestState> = new Map<string, PreviewRequestState>();
   private static requestCounter: number = 0;
+  // 同一图层连续调节不应每次重新打开、缩放、旋转并读取同一张底图。
+  // 最多保留四份 2048px 以内的只读 RGBA 基础帧；工作线程仍接收独立副本。
+  private static decodedPreviewCache: Map<string, DecodedPreviewCacheEntry> =
+    new Map<string, DecodedPreviewCacheEntry>();
+  private static readonly MAXIMUM_DECODED_CACHE_ENTRIES: number = 4;
 
   static createToken(version: number): AdjustmentPreviewToken {
     AdjustmentPreviewService.assertVersion(version);
@@ -84,6 +155,12 @@ export class AdjustmentPreviewService {
 
   static cancel(token: AdjustmentPreviewToken): void {
     token.cancelled = true;
+    if (token.activeTask !== undefined) {
+      try {
+        taskpool.cancel(token.activeTask);
+      } catch (_error) {
+      }
+    }
   }
 
   static async render(
@@ -98,13 +175,14 @@ export class AdjustmentPreviewService {
     let finalPath = '';
     try {
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
-      const descriptor = await AdjustmentPreviewService.inspectSource(layer.assetUri);
+      const previewSourceUri = AdjustmentPreviewService.previewSourceUri(layer);
+      const descriptor = await AdjustmentPreviewService.inspectSource(previewSourceUri);
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
 
       if (AdjustmentPipelineService.isNeutral(layer) && !AdjustmentPreviewService.hasEnabledMask(layer) &&
         AdjustmentPreviewService.isGeometryNeutral(layer)) {
         return {
-          uri: layer.assetUri,
+          uri: previewSourceUri,
           width: descriptor.orientedWidth,
           height: descriptor.orientedHeight,
           sourceUri: layer.assetUri,
@@ -115,29 +193,19 @@ export class AdjustmentPreviewService {
       }
 
       const target = AdjustmentPreviewService.resolveTargetSize(descriptor, targetLongestEdge);
-      let previewWidth = target.width;
-      let previewHeight = target.height;
-      let pixels = await AdjustmentPreviewService.decodeOrientedRgba(layer.assetUri, descriptor, target);
+      let pixels = await AdjustmentPreviewService.decodeCachedOrientedRgba(previewSourceUri, descriptor, target);
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
-      if (!AdjustmentPreviewService.isGeometryNeutral(layer)) {
-        const geometryResult = GeometryPipelineService.transformRgba({
-          pixels,
-          width: previewWidth,
-          height: previewHeight,
-          parameters: layer.geometry
-        });
-        pixels = geometryResult.pixels;
-        previewWidth = geometryResult.width;
-        previewHeight = geometryResult.height;
-        AdjustmentPreviewService.assertCurrent(layer.id, request, token);
-      }
-      await AdjustmentPipelineService.applyToPixels(
+      const workerResult = await AdjustmentPreviewService.applyAdjustmentsInTaskPool(
         pixels,
-        previewWidth,
-        previewHeight,
+        target.width,
+        target.height,
         layer,
-        (): void => AdjustmentPreviewService.assertCurrent(layer.id, request, token)
+        token
       );
+      pixels = workerResult.pixels;
+      const previewWidth = workerResult.width;
+      const previewHeight = workerResult.height;
+      AdjustmentPreviewService.assertCurrent(layer.id, request, token);
       await AdjustmentPreviewService.applyLayerMask(
         pixels,
         previewWidth,
@@ -159,7 +227,6 @@ export class AdjustmentPreviewService {
 
       await AdjustmentPreviewService.verifyPng(finalPath, previewWidth, previewHeight);
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
-      AdjustmentPreviewService.removeLayerPreviewsExcept(directory, safeLayerId, finalPath);
       return {
         uri: finalPath,
         width: previewWidth,
@@ -201,9 +268,31 @@ export class AdjustmentPreviewService {
     );
   }
 
+  /**
+   * 只有 UI 接受并发布了结果后才能清理上一帧。渲染服务完成一个已过期任务时
+   * 不能提前删除画布仍在显示的文件，否则最新帧尚未开始就会退回底图。
+   */
+  static retainPublishedPreview(context: common.Context, layerId: string, previewPath: string): void {
+    const normalizedLayerId = layerId.trim();
+    const normalizedPath = previewPath.trim();
+    if (normalizedLayerId === '' || normalizedPath === '') {
+      return;
+    }
+    const directory = AdjustmentPreviewService.directory(context);
+    if (!fileIo.accessSync(directory) || !normalizedPath.startsWith(`${directory}/`)) {
+      return;
+    }
+    AdjustmentPreviewService.removeLayerPreviewsExcept(
+      directory,
+      AdjustmentPreviewService.safeSegment(normalizedLayerId),
+      normalizedPath
+    );
+  }
+
   // 清理全部预览也会让所有正在执行的任务立即变为 stale。
   static clearCache(context: common.Context): number {
     AdjustmentPreviewService.latestRequests.clear();
+    AdjustmentPreviewService.decodedPreviewCache.clear();
     const directory = AdjustmentPreviewService.directory(context);
     if (!fileIo.accessSync(directory)) {
       return 0;
@@ -225,25 +314,84 @@ export class AdjustmentPreviewService {
     return request;
   }
 
+  private static async applyAdjustmentsInTaskPool(
+    pixels: Uint8Array,
+    width: number,
+    height: number,
+    layer: EditorLayer,
+    token: AdjustmentPreviewToken
+  ): Promise<PreviewWorkerResult> {
+    if (token.cancelled) {
+      throw new AdjustmentPreviewError('CANCELLED', '精调预览已取消');
+    }
+    const transferable = new ArrayBuffer(pixels.byteLength);
+    new Uint8Array(transferable).set(pixels);
+    const task = new taskpool.Task(
+      'lumen-adjustment-preview',
+      adjustmentPreviewWorker,
+      transferable,
+      width,
+      height,
+      JSON.stringify(layer),
+      !GeometryPipelineService.isNeutral(layer.geometry)
+    );
+    try {
+      task.setTransferList([transferable]);
+    } catch (error) {
+      throw new AdjustmentPreviewError(
+        'TASKPOOL_TRANSFER_FAILED',
+        `无法把精调预览像素转移到工作线程：${(error as Error).message}`
+      );
+    }
+    token.activeTask = task;
+    try {
+      const result = await taskpool.execute(task, taskpool.Priority.HIGH) as ArrayBuffer;
+      if (token.cancelled) {
+        throw new AdjustmentPreviewError('CANCELLED', '精调预览已取消');
+      }
+      if (result.byteLength < 12) {
+        throw new AdjustmentPreviewError('TASKPOOL_RESULT_INVALID', '精调工作线程返回了错误长度的像素');
+      }
+      const header = new DataView(result, 0, 8);
+      const outputWidth = header.getUint32(0, true);
+      const outputHeight = header.getUint32(4, true);
+      if (outputWidth < 1 || outputHeight < 1 || result.byteLength !== 8 + outputWidth * outputHeight * 4) {
+        throw new AdjustmentPreviewError('TASKPOOL_RESULT_INVALID', '精调工作线程返回了错误尺寸的像素');
+      }
+      const outputPixels = new Uint8Array(outputWidth * outputHeight * 4);
+      outputPixels.set(new Uint8Array(result, 8));
+      return { pixels: outputPixels, width: outputWidth, height: outputHeight };
+    } catch (error) {
+      if ((error as AdjustmentPreviewError).code !== undefined) {
+        throw error as AdjustmentPreviewError;
+      }
+      const message = (error as Error).message;
+      if (token.cancelled || message.indexOf(ADJUSTMENT_PREVIEW_CANCELLED_MARKER) >= 0) {
+        throw new AdjustmentPreviewError('CANCELLED', '精调预览已取消');
+      }
+      throw new AdjustmentPreviewError(
+        'TASKPOOL_FAILED',
+        message === '' ? '精调预览工作线程执行失败' : `精调预览工作线程执行失败：${message}`
+      );
+    } finally {
+      if (token.activeTask === task) {
+        token.activeTask = undefined;
+      }
+    }
+  }
+
   private static hasEnabledMask(layer: EditorLayer): boolean {
     const maskUri = layer.maskUri === undefined ? '' : layer.maskUri.trim();
     return maskUri !== '' && layer.maskEnabled !== false;
   }
 
   private static isGeometryNeutral(layer: EditorLayer): boolean {
-    if (layer.geometry === undefined) {
-      return true;
-    }
-    const value = GeometryPipelineService.normalizeParameters(layer.geometry);
-    return Math.abs(value.k1) < 0.0000001 && Math.abs(value.k2) < 0.0000001 &&
-      Math.abs(value.k3) < 0.0000001 && Math.abs(value.p1) < 0.0000001 &&
-      Math.abs(value.p2) < 0.0000001 && Math.abs(value.redScale - 1) < 0.0000001 &&
-      Math.abs(value.blueScale - 1) < 0.0000001 && Math.abs(value.vignetteAmount) < 0.0000001 &&
-      Math.abs(value.rotationDegrees) < 0.0000001 && Math.abs(value.horizonDegrees) < 0.0000001 &&
-      Math.abs(value.verticalPerspective) < 0.0000001 && Math.abs(value.horizontalPerspective) < 0.0000001 &&
-      Math.abs(value.scale - 1) < 0.0000001 && Math.abs(value.cropLeft) < 0.0000001 &&
-      Math.abs(value.cropTop) < 0.0000001 && Math.abs(value.cropRight) < 0.0000001 &&
-      Math.abs(value.cropBottom) < 0.0000001;
+    return GeometryPipelineService.isNeutral(layer.geometry);
+  }
+
+  private static previewSourceUri(layer: EditorLayer): string {
+    const displayUri = layer.displayAssetUri === undefined ? '' : layer.displayAssetUri.trim();
+    return displayUri === '' ? layer.assetUri : displayUri;
   }
 
   private static async applyLayerMask(
@@ -411,6 +559,56 @@ export class AdjustmentPreviewService {
         }
       }
       await AdjustmentPreviewService.closeSource(handle);
+    }
+  }
+
+  private static async decodeCachedOrientedRgba(
+    uri: string,
+    descriptor: PreviewDescriptor,
+    target: PreviewSize
+  ): Promise<Uint8Array> {
+    const key = `${AdjustmentPreviewService.sourceRevision(uri)}|${descriptor.orientation}|${target.width}x${target.height}`;
+    const cached = AdjustmentPreviewService.decodedPreviewCache.get(key);
+    if (cached !== undefined && cached.width === target.width && cached.height === target.height) {
+      cached.lastUsedAt = Date.now();
+      return cached.pixels;
+    }
+    const pixels = await AdjustmentPreviewService.decodeOrientedRgba(uri, descriptor, target);
+    AdjustmentPreviewService.decodedPreviewCache.set(key, {
+      key,
+      pixels,
+      width: target.width,
+      height: target.height,
+      lastUsedAt: Date.now()
+    });
+    AdjustmentPreviewService.trimDecodedPreviewCache();
+    return pixels;
+  }
+
+  private static sourceRevision(uri: string): string {
+    try {
+      const stat = fileIo.statSync(uri);
+      return `${uri}|${stat.size}|${stat.mtime}`;
+    } catch (_error) {
+      return uri;
+    }
+  }
+
+  private static trimDecodedPreviewCache(): void {
+    while (AdjustmentPreviewService.decodedPreviewCache.size >
+      AdjustmentPreviewService.MAXIMUM_DECODED_CACHE_ENTRIES) {
+      let oldestKey = '';
+      let oldestTime = Number.MAX_SAFE_INTEGER;
+      AdjustmentPreviewService.decodedPreviewCache.forEach((entry: DecodedPreviewCacheEntry, key: string) => {
+        if (entry.lastUsedAt < oldestTime) {
+          oldestTime = entry.lastUsedAt;
+          oldestKey = key;
+        }
+      });
+      if (oldestKey === '') {
+        break;
+      }
+      AdjustmentPreviewService.decodedPreviewCache.delete(oldestKey);
     }
   }
 

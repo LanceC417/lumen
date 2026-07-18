@@ -1,4 +1,4 @@
-import { OutputColorProfile } from '../services/render/ColorProfileMath';
+import { OutputColorProfile } from './ColorProfile';
 
 export type CanvasExportFormat = 'JPEG' | 'PNG' | 'TIFF';
 

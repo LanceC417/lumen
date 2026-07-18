@@ -229,6 +229,7 @@ export class EditorSessionService {
       const nextLayer = EditorSessionService.copyLayer(existing);
       if (!replaced && existing.rawSourceUri === source.rawSourceUri) {
         nextLayer.assetUri = source.asset.uri;
+        nextLayer.displayAssetUri = source.asset.displayUri;
         const rawSourceFileName = EditorSessionService.resolveRawSourceFileName(source, existing.rawSourceFileName);
         nextLayer.name = `${rawSourceFileName} RAW 显影`;
         nextLayer.type = 'RAW 显影';
@@ -254,10 +255,16 @@ export class EditorSessionService {
 
     const nextDocument = EditorSessionService.copyDocument(session.document);
     nextDocument.layers = nextLayers;
-    if (nextDocument.width <= 0 && source.asset.pixelWidth !== undefined) {
+    if (nextDocument.width <= 0) {
+      if (source.asset.pixelWidth === undefined || source.asset.pixelWidth <= 0) {
+        throw new Error('RAW 显影结果缺少有效宽度，不能创建零尺寸项目');
+      }
       nextDocument.width = source.asset.pixelWidth;
     }
-    if (nextDocument.height <= 0 && source.asset.pixelHeight !== undefined) {
+    if (nextDocument.height <= 0) {
+      if (source.asset.pixelHeight === undefined || source.asset.pixelHeight <= 0) {
+        throw new Error('RAW 显影结果缺少有效高度，不能创建零尺寸项目');
+      }
       nextDocument.height = source.asset.pixelHeight;
     }
     return {
@@ -452,9 +459,30 @@ export class EditorSessionService {
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
       nextLayer.assetUri = normalizedAssetUri;
+      nextLayer.displayAssetUri = undefined;
       return nextLayer;
     });
     return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  /**
+   * 绑定一个派生显示资源，不改写原片引用，也不把后台预览生成记录为用户编辑历史。
+   */
+  static setLayerDisplayAssetUri(session: EditorSession, layerId: string, displayAssetUri?: string): EditorSession {
+    const normalized = displayAssetUri === undefined ? '' : displayAssetUri.trim();
+    let found = false;
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      found = true;
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      nextLayer.displayAssetUri = normalized === '' ? undefined : normalized;
+      return nextLayer;
+    });
+    if (!found) {
+      throw new Error('找不到要更新显示预览的图层');
+    }
+    const next = EditorSessionService.updateLayers(session, nextLayers);
+    next.dirty = session.dirty;
+    return next;
   }
 
   /**
@@ -648,7 +676,9 @@ export class EditorSessionService {
 
   static updateViewport(session: EditorSession, viewport: CanvasViewport): EditorSession {
     return {
-      document: EditorSessionService.copyDocument(session.document),
+      // 视口是纯查看状态。双指缩放每秒会产生几十次更新，复制完整图层树既没有
+      // 数据安全收益，也会迫使 ArkUI 重新协调所有 Image 节点并触发白帧。
+      document: session.document,
       viewport: EditorSessionService.copyViewport(viewport),
       selectedLayerId: session.selectedLayerId,
       selectedLayerIds: EditorSessionService.copySelectedLayerIds(session),
@@ -1457,7 +1487,18 @@ export class EditorSessionService {
   }
 
   static cloneSession(session: EditorSession): EditorSession {
-    return JSON.parse(JSON.stringify(session)) as EditorSession;
+    const document = EditorSessionService.copyDocument(session.document);
+    document.importedAsset = EditorSessionService.copyImportedAsset(session.document.importedAsset);
+    document.layers = session.document.layers.map((layer: EditorLayer): EditorLayer => EditorSessionService.copyLayer(layer));
+    return {
+      document,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: session.selectedLayerId,
+      selectedLayerIds: EditorSessionService.copySelectedLayerIds(session),
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: session.dirty
+    };
   }
 
   // 将早期预览坐标迁移到当前画布，避免旧项目恢复后缩在左上角。
@@ -1586,6 +1627,7 @@ export class EditorSessionService {
       locked: false,
       opacity: 1,
       assetUri: asset.uri,
+      displayAssetUri: asset.displayUri,
       color: layerColor,
       x: assetMeta.x,
       y: assetMeta.y,
@@ -1889,15 +1931,31 @@ export class EditorSessionService {
   }
 
   private static copyViewport(viewport: CanvasViewport): CanvasViewport {
-    const copied: CanvasViewport = {
+    return {
       zoom: viewport.zoom,
       offsetX: viewport.offsetX,
       offsetY: viewport.offsetY,
       rotation: viewport.rotation
     };
-    return copied;
   }
 
+  private static copyImportedAsset(asset: ImportedAsset): ImportedAsset {
+    return {
+      source: asset.source,
+      originalUri: asset.originalUri,
+      uri: asset.uri,
+      displayUri: asset.displayUri,
+      fileName: asset.fileName,
+      extension: asset.extension,
+      isRawCandidate: asset.isRawCandidate,
+      sizeText: asset.sizeText,
+      sizeBytes: asset.sizeBytes,
+      modifiedTimeText: asset.modifiedTimeText,
+      isOriginalPhoto: asset.isOriginalPhoto,
+      pixelWidth: asset.pixelWidth,
+      pixelHeight: asset.pixelHeight
+    };
+  }
   private static applyRawRecipe(layer: EditorLayer, source: RawDevelopmentLayerSource): void {
     layer.rawExposureEv = source.exposureEv;
     layer.rawTemperatureKelvin = source.temperatureKelvin;
@@ -1941,6 +1999,7 @@ export class EditorSessionService {
       locked: layer.locked,
       opacity: layer.opacity,
       assetUri: layer.assetUri,
+      displayAssetUri: layer.displayAssetUri,
       color: layer.color,
       x: layer.x,
       y: layer.y,

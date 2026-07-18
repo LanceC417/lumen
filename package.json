@@ -8,7 +8,10 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
+    "architecture:check": "node tools/check-architecture.mjs",
     "test:harmony": "node --test apps/harmony/tests/*.test.mjs",
+    "test": "pnpm test:harmony && pnpm --filter @lumen/backend test",
+    "check": "pnpm architecture:check && pnpm typecheck && pnpm test",
     "security:check": "bash tools/check-no-secrets.sh",
     "dev:backend": "pnpm --filter @lumen/backend dev",
     "dev:admin": "pnpm --filter @lumen/admin dev"

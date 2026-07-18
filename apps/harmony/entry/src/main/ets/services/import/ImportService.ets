@@ -29,6 +29,7 @@ interface ImportImageInfo {
 interface ImportImageDimensions {
   width: number;
   height: number;
+  orientation: number;
 }
 
 export class ImportService {
@@ -211,14 +212,19 @@ export class ImportService {
     const statInfo = await ImportService.readStat(uri);
     const dimensions = await ImportService.readDimensions(uri);
     const localUri = await ImportService.copyIntoLibrary(context, uri, extension);
+    const isRawCandidate = ImportService.isRawExtension(extension);
+    const displayUri = isRawCandidate
+      ? undefined
+      : await ImportService.createOrientedDisplayProxy(context, localUri, dimensions);
 
     return {
       source,
       originalUri: uri,
       uri: localUri,
+      displayUri,
       fileName,
       extension: extension === '' ? '未知' : extension,
-      isRawCandidate: ImportService.isRawExtension(extension),
+      isRawCandidate,
       sizeText: ImportService.formatSize(statInfo.sizeBytes),
       sizeBytes: statInfo.sizeBytes,
       modifiedTimeText: ImportService.formatModifiedTime(statInfo.modifiedTimeSeconds),
@@ -226,6 +232,111 @@ export class ImportService {
       pixelWidth: dimensions.width,
       pixelHeight: dimensions.height
     };
+  }
+
+  /**
+   * 所有普通图片先生成最长边 2048px 的持久化 PNG 再交给 ArkUI Image。这样首帧
+   * 不会先异步解码原片/显示传感器方向，随后才切成 EXIF 方向；原片仍完整保留在
+   * asset.uri 中用于导出。需要旋转的图片若代理生成失败，导入应明确失败，不能再
+   * 静默回退到方向错误的原文件。
+   */
+  static async createOrientedDisplayProxy(
+    context: common.Context,
+    uri: string,
+    knownDimensions?: ImportImageDimensions
+  ): Promise<string | undefined> {
+    const descriptor = knownDimensions === undefined ? await ImportService.readDimensions(uri) : knownDimensions;
+    if (descriptor.width <= 0 || descriptor.height <= 0) {
+      return undefined;
+    }
+    const longest = Math.max(descriptor.width, descriptor.height);
+    const scale = Math.min(1, 2048 / longest);
+    const targetWidth = Math.max(1, Math.round(descriptor.width * scale));
+    const targetHeight = Math.max(1, Math.round(descriptor.height * scale));
+    const swapsAxes = descriptor.orientation >= 5 && descriptor.orientation <= 8;
+    const rawTargetWidth = swapsAxes ? targetHeight : targetWidth;
+    const rawTargetHeight = swapsAxes ? targetWidth : targetHeight;
+    const directory = `${context.filesDir}/lumen-assets`;
+    if (!fileIo.accessSync(directory)) {
+      fileIo.mkdirSync(directory);
+    }
+    const path = `${directory}/display-${Date.now()}-${Math.floor(Math.random() * 100000)}.png`;
+    let openedFile: fileIo.File | undefined = undefined;
+    let source: image.ImageSource | undefined = undefined;
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    let target: fileIo.File | undefined = undefined;
+    try {
+      openedFile = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      source = image.createImageSource(openedFile.fd);
+      pixelMap = await source.createPixelMap({
+        desiredSize: { width: rawTargetWidth, height: rawTargetHeight },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: true
+      });
+      await ImportService.applyImageOrientation(pixelMap, descriptor.orientation);
+      const info = await pixelMap.getImageInfo();
+      if (info.size.width !== targetWidth || info.size.height !== targetHeight) {
+        throw new Error('方向复位后的预览尺寸不一致');
+      }
+      target = fileIo.openSync(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      packer = image.createImagePacker();
+      await packer.packToFile(pixelMap, target.fd, { format: 'image/png', quality: 100 });
+      fileIo.fsyncSync(target.fd);
+      if (fileIo.statSync(path).size <= 0) {
+        throw new Error('方向预览文件为空');
+      }
+      return path;
+    } catch (error) {
+      if (fileIo.accessSync(path)) {
+        try {
+          fileIo.unlinkSync(path);
+        } catch (_cleanupError) {
+        }
+      }
+      throw new Error(`无法生成方向正确的 Pad 预览：${(error as Error).message}`);
+    } finally {
+      if (target !== undefined) {
+        try {
+          fileIo.closeSync(target);
+        } catch (_error) {
+        }
+      }
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (_error) {
+        }
+      }
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (_error) {
+        }
+      }
+      if (source !== undefined) {
+        try {
+          await source.release();
+        } catch (_error) {
+        }
+      }
+      if (openedFile !== undefined) {
+        try {
+          fileIo.closeSync(openedFile);
+        } catch (_error) {
+        }
+      }
+    }
+  }
+
+  /** 把缓存中的 RAW 中性预览复制进项目素材目录，避免缓存清理后项目封面/编辑画面失效。 */
+  static async persistDisplayPreview(context: common.Context, sourceUri: string): Promise<string> {
+    const path = await ImportService.copyIntoLibrary(context, sourceUri, 'png');
+    const stat = await ImportService.readStat(path);
+    if (stat.sizeBytes <= 0) {
+      throw new Error('RAW 显示预览保存失败');
+    }
+    return path;
   }
 
   private static async copyIntoLibrary(context: common.Context, sourceUri: string, extension: string): Promise<string> {
@@ -280,17 +391,18 @@ export class ImportService {
         source = image.createImageSource(uri);
       }
       if (source === undefined) {
-        return { width: 0, height: 0 };
+        return { width: 0, height: 0, orientation: 1 };
       }
       const info = await source.getImageInfo(0) as ImportImageInfo;
       const orientation = await ImportService.readImageOrientation(source);
       const swapsAxes = orientation >= 5 && orientation <= 8;
       return {
         width: Math.max(0, swapsAxes ? info.size.height : info.size.width),
-        height: Math.max(0, swapsAxes ? info.size.width : info.size.height)
+        height: Math.max(0, swapsAxes ? info.size.width : info.size.height),
+        orientation
       };
     } catch (_error) {
-      return { width: 0, height: 0 };
+      return { width: 0, height: 0, orientation: 1 };
     } finally {
       if (source !== undefined) {
         try {
@@ -310,6 +422,15 @@ export class ImportService {
   private static async readImageOrientation(source: image.ImageSource): Promise<number> {
     try {
       const value = (await source.getImageProperty(image.PropertyKey.ORIENTATION)).trim().toLowerCase();
+      if (value === '2' || value.indexOf('top-right') >= 0) {
+        return 2;
+      }
+      if (value === '3' || value.indexOf('bottom-right') >= 0) {
+        return 3;
+      }
+      if (value === '4' || value.indexOf('bottom-left') >= 0) {
+        return 4;
+      }
       if (value === '5' || value.indexOf('left-top') >= 0) {
         return 5;
       }
@@ -325,6 +446,26 @@ export class ImportService {
       return 1;
     } catch (_error) {
       return 1;
+    }
+  }
+
+  private static async applyImageOrientation(pixelMap: image.PixelMap, orientation: number): Promise<void> {
+    if (orientation === 2) {
+      await pixelMap.flip(true, false);
+    } else if (orientation === 3) {
+      await pixelMap.rotate(180);
+    } else if (orientation === 4) {
+      await pixelMap.flip(false, true);
+    } else if (orientation === 5) {
+      await pixelMap.flip(true, false);
+      await pixelMap.rotate(270);
+    } else if (orientation === 6) {
+      await pixelMap.rotate(90);
+    } else if (orientation === 7) {
+      await pixelMap.flip(true, false);
+      await pixelMap.rotate(90);
+    } else if (orientation === 8) {
+      await pixelMap.rotate(270);
     }
   }
 

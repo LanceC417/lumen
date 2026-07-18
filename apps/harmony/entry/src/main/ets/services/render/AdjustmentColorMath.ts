@@ -23,6 +23,37 @@ export interface AdjustmentColorGradingValue {
   blending: number;
 }
 
+export interface AdjustmentGlobalToneInput {
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  temperature: number;
+  tint: number;
+  vibrance: number;
+  saturation: number;
+  dehaze: number;
+  brightness: number;
+}
+
+export interface AdjustmentGlobalToneKernel {
+  exposureGain: number;
+  contrastGain: number;
+  dehazeGain: number;
+  saturationGain: number;
+  brightnessGain: number;
+  temperature: number;
+  tint: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  vibrance: number;
+  dehaze: number;
+}
+
 const COLOR_EPSILON = 0.0001;
 
 function clamp(value: number, minimum: number, maximum: number): number {
@@ -35,6 +66,75 @@ function clampByte(value: number): number {
 
 function luminance(red: number, green: number, blue: number): number {
   return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+}
+
+export function createAdjustmentGlobalToneKernel(input: AdjustmentGlobalToneInput): AdjustmentGlobalToneKernel {
+  return {
+    exposureGain: Math.pow(2, input.exposure),
+    contrastGain: Math.pow(2, input.contrast / 100),
+    dehazeGain: Math.pow(2, input.dehaze / 130),
+    saturationGain: Math.max(0, 1 + input.saturation / 100),
+    brightnessGain: Math.max(0, 1 + input.brightness / 100),
+    temperature: input.temperature / 100,
+    tint: input.tint / 100,
+    highlights: input.highlights / 100,
+    shadows: input.shadows / 100,
+    whites: input.whites / 100,
+    blacks: input.blacks / 100,
+    vibrance: input.vibrance / 100,
+    dehaze: input.dehaze / 100
+  };
+}
+
+/**
+ * 单像素的全局色调核心。预览、导出和 Node 数学回归测试共用同一实现，保证
+ * 高光/阴影/白色/黑色与自然饱和度不是“滑块有值、渲染无映射”的空操作。
+ */
+export function applyAdjustmentGlobalTone(
+  red: number,
+  green: number,
+  blue: number,
+  kernel: AdjustmentGlobalToneKernel,
+  result: number[]
+): void {
+  red *= Math.max(0.55, 1 + kernel.temperature * 0.22 + kernel.tint * 0.07);
+  green *= Math.max(0.55, 1 - kernel.tint * 0.14);
+  blue *= Math.max(0.55, 1 - kernel.temperature * 0.22 + kernel.tint * 0.07);
+  red *= kernel.exposureGain * kernel.brightnessGain;
+  green *= kernel.exposureGain * kernel.brightnessGain;
+  blue *= kernel.exposureGain * kernel.brightnessGain;
+
+  let pixelLuminance = clamp(luminance(red, green, blue), 0, 1);
+  const shadowMask = Math.pow(1 - pixelLuminance, 2);
+  const highlightMask = Math.pow(pixelLuminance, 2);
+  const toneShift = kernel.shadows * 0.38 * shadowMask +
+    kernel.highlights * 0.34 * highlightMask +
+    kernel.blacks * 0.28 * Math.pow(1 - pixelLuminance, 3) +
+    kernel.whites * 0.28 * Math.pow(pixelLuminance, 3);
+  red += toneShift;
+  green += toneShift;
+  blue += toneShift;
+
+  red = (red - 0.5) * kernel.contrastGain + 0.5;
+  green = (green - 0.5) * kernel.contrastGain + 0.5;
+  blue = (blue - 0.5) * kernel.contrastGain + 0.5;
+  const hazeOffset = kernel.dehaze * 0.08;
+  red = (red - hazeOffset) * kernel.dehazeGain;
+  green = (green - hazeOffset) * kernel.dehazeGain;
+  blue = (blue - hazeOffset) * kernel.dehazeGain;
+
+  pixelLuminance = luminance(red, green, blue);
+  const maximum = Math.max(red, green, blue);
+  const minimum = Math.min(red, green, blue);
+  const currentSaturation = maximum <= COLOR_EPSILON ? 0 : clamp((maximum - minimum) / maximum, 0, 1);
+  // 自然饱和度优先作用于低饱和区域，但高饱和区域仍保留 25% 响应，避免风光图
+  // 本身色彩较丰富时滑块看起来完全无效。
+  const vibranceWeight = 0.25 + (1 - currentSaturation) * 0.75;
+  const vibranceGain = Math.max(0, 1 + kernel.vibrance * vibranceWeight * 0.9);
+  const colorGain = Math.max(0, kernel.saturationGain * vibranceGain);
+  result[0] = pixelLuminance + (red - pixelLuminance) * colorGain;
+  result[1] = pixelLuminance + (green - pixelLuminance) * colorGain;
+  result[2] = pixelLuminance + (blue - pixelLuminance) * colorGain;
 }
 
 /**

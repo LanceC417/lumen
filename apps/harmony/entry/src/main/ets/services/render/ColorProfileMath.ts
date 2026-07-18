@@ -1,8 +1,15 @@
-export type OutputColorProfile = 'sRGB' | 'Display P3' | 'Adobe RGB (1998)';
+import type {
+  ColorManagedOutputKind,
+  OutputColorProfile,
+  SystemColorSpaceKey
+} from '../../models/ColorProfile';
 
-export type SystemColorSpaceKey = 'SRGB' | 'DISPLAY_P3' | 'ADOBE_RGB_1998';
-
-export type ColorManagedOutputKind = 'JPEG' | 'PNG' | 'TIFF' | 'MP4';
+// 保留原导入路径的类型转发，避免现有调用方在同一轮重构中发生无意义的大面积改动。
+export type {
+  ColorManagedOutputKind,
+  OutputColorProfile,
+  SystemColorSpaceKey
+} from '../../models/ColorProfile';
 
 export const DEFAULT_OUTPUT_COLOR_PROFILE: OutputColorProfile = 'sRGB';
 

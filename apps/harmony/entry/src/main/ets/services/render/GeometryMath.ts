@@ -111,6 +111,27 @@ export const GEOMETRY_MAXIMUM_OUTPUT_PIXELS = 32_000_000;
 export const GEOMETRY_MAXIMUM_WORKING_BYTES = 512 * 1024 * 1024;
 export const GEOMETRY_MAXIMUM_EDGE_LENGTH = 32_768;
 
+export type GeometryMathErrorCode =
+  'INVALID_DIMENSIONS' |
+  'EDGE_LIMIT_EXCEEDED' |
+  'PIXEL_LIMIT_EXCEEDED' |
+  'COORDINATE_OUT_OF_RANGE' |
+  'BUFFER_SIZE_MISMATCH' |
+  'WORKING_MEMORY_LIMIT_EXCEEDED';
+
+/**
+ * 平台无关几何算法的稳定错误契约。上层只能判断 code，不能再依赖英文错误文案。
+ */
+export class GeometryMathError extends RangeError {
+  readonly code: GeometryMathErrorCode;
+
+  constructor(code: GeometryMathErrorCode, message: string) {
+    super(message);
+    this.name = 'GeometryMathError';
+    this.code = code;
+  }
+}
+
 function finiteOr(value: number | undefined, fallback: number): number {
   return value === undefined || !Number.isFinite(value) ? fallback : value;
 }
@@ -189,14 +210,16 @@ export function isGeometryMathIdentity(parameters: GeometryMathParameters): bool
 
 function assertSize(width: number, height: number, label: string, maximumPixels: number): void {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-    throw new RangeError(`${label} dimensions must be positive integers`);
+    throw new GeometryMathError('INVALID_DIMENSIONS', `${label} dimensions must be positive integers`);
   }
   if (width > GEOMETRY_MAXIMUM_EDGE_LENGTH || height > GEOMETRY_MAXIMUM_EDGE_LENGTH) {
-    throw new RangeError(`${label} edge length exceeds the bounded dimension limit`);
+    throw new GeometryMathError(
+      'EDGE_LIMIT_EXCEEDED', `${label} edge length exceeds the bounded dimension limit`
+    );
   }
   const pixelCount = width * height;
   if (!Number.isSafeInteger(pixelCount) || pixelCount > maximumPixels) {
-    throw new RangeError(`${label} exceeds the bounded pixel limit`);
+    throw new GeometryMathError('PIXEL_LIMIT_EXCEEDED', `${label} exceeds the bounded pixel limit`);
   }
 }
 
@@ -343,7 +366,9 @@ export function mapOutputPixelToSource(
   assertSize(outputWidth, outputHeight, 'Output', GEOMETRY_MAXIMUM_OUTPUT_PIXELS);
   if (!Number.isFinite(outputX) || !Number.isFinite(outputY) || outputX < 0 || outputY < 0 ||
     outputX > outputWidth - 1 || outputY > outputHeight - 1) {
-    throw new RangeError('Output pixel coordinate is outside the output dimensions');
+    throw new GeometryMathError(
+      'COORDINATE_OUT_OF_RANGE', 'Output pixel coordinate is outside the output dimensions'
+    );
   }
   const coordinate = createCoordinate();
   const state = createMappingState(inputWidth, inputHeight, outputWidth, outputHeight, parameters);
@@ -409,13 +434,17 @@ export function transformRgba8888(
   assertSize(width, height, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
   const expectedBytes = width * height * 4;
   if (pixels.byteLength !== expectedBytes) {
-    throw new RangeError('RGBA buffer byte length does not match input dimensions');
+    throw new GeometryMathError(
+      'BUFFER_SIZE_MISMATCH', 'RGBA buffer byte length does not match input dimensions'
+    );
   }
   const parameters = normalizeGeometryMathParameters(input);
   const outputSize = resolveGeometryOutputSize(width, height, parameters, requestedOutputSize);
   const workingBytes = expectedBytes + outputSize.width * outputSize.height * 4;
   if (!Number.isSafeInteger(workingBytes) || workingBytes > GEOMETRY_MAXIMUM_WORKING_BYTES) {
-    throw new RangeError('Geometry transform exceeds the bounded working-memory limit');
+    throw new GeometryMathError(
+      'WORKING_MEMORY_LIMIT_EXCEEDED', 'Geometry transform exceeds the bounded working-memory limit'
+    );
   }
 
   if (isGeometryMathIdentity(parameters) && outputSize.width === width && outputSize.height === height) {

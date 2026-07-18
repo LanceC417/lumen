@@ -21,6 +21,30 @@ export function clampDesktopZoom(value: number): number {
   return clamp(value, MIN_DESKTOP_ZOOM, MAX_DESKTOP_ZOOM);
 }
 
+export function fitEditorCanvasScale(viewportWidth: number, viewportHeight: number): number {
+  const horizontal = Math.max(0.2, viewportWidth / 900);
+  const vertical = Math.max(0.2, viewportHeight / 600);
+  return Math.min(horizontal, vertical);
+}
+
+export function resolveEditorInspectorWidth(viewportWidth: number): number {
+  return Math.min(340, Math.max(288, viewportWidth * 0.245));
+}
+
+export function resolveEditorDockWidth(viewportWidth: number, expanded: boolean): number {
+  const availableWidth = Math.max(360, viewportWidth - 32);
+  return expanded ? Math.min(760, availableWidth) : Math.min(480, availableWidth);
+}
+
+export function resolveResponsiveModalDimension(
+  preferred: number,
+  viewportDimension: number,
+  margin: number,
+  minimum: number
+): number {
+  return Math.max(minimum, Math.min(preferred, viewportDimension - margin));
+}
+
 /**
  * Keeps the document point below the pointer stable while zooming. Offsets are
  * expressed in viewport coordinates, matching EditorSession.viewport.

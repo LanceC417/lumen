@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import test, { describe } from 'node:test';
 import {
   resolveRecoveredBatchExportStatus,
+  shouldCheckpointBatchProgress,
   summarizeBatchExportStates
 } from '../entry/src/main/ets/services/render/BatchExportStateMath.ts';
 
+describe('batch export state', () => {
+test('batch export recovery and progress checkpoint policy preserve queue state', () => {
 assert.deepEqual(
   summarizeBatchExportStates(['succeeded', 'failed', 'cancelled', 'pending', 'running']),
   {
@@ -26,5 +30,9 @@ assert.equal(resolveRecoveredBatchExportStatus('running', false, true), 'cancell
 assert.equal(resolveRecoveredBatchExportStatus('succeeded', true, true), 'succeeded');
 assert.equal(resolveRecoveredBatchExportStatus('cancelled', true, true), 'cancelled');
 assert.equal(resolveRecoveredBatchExportStatus('failed', true, false), 'failed');
-
-console.log('Batch export state: PASS');
+assert.equal(shouldCheckpointBatchProgress(1000, 1100, 2, 10), false);
+assert.equal(shouldCheckpointBatchProgress(1000, 1250, 2, 10), true);
+assert.equal(shouldCheckpointBatchProgress(1000, 1010, 10, 10), true);
+assert.equal(shouldCheckpointBatchProgress(Number.NaN, 1010, 2, 10), true);
+});
+});

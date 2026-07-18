@@ -15,6 +15,7 @@ import {
 } from '../../models/LayerParameterSyncContracts';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
 import { CubeLutRepositoryService } from './CubeLutRepositoryService';
+import { EditorSessionService } from './EditorSessionService';
 import { GROUP_LAYER_TYPE } from './LayerStructureMath';
 
 export interface LayerParameterSyncSkippedTarget {
@@ -101,7 +102,9 @@ export class LayerParameterSyncService {
     const requestedTargets = targetLayerIds === undefined
       ? LayerParameterSyncService.collectSiblingTargetIds(session.document.layers, source)
       : targetLayerIds.slice();
-    const nextSession = JSON.parse(JSON.stringify(session)) as EditorSession;
+    // 会话可能逐步加入 undefined、日期或其他非 JSON 值；这里统一使用编辑器的显式复制入口，
+    // 避免 JSON 往返在没有报错的情况下丢字段，也让参数同步与撤销、保存共用同一份复制语义。
+    const nextSession = EditorSessionService.cloneSession(session);
     const selectionChanged = !LayerParameterSyncService.isSameSelection(
       session.document.lastParameterSyncSelection,
       selection

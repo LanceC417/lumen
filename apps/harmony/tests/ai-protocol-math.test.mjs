@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import {
   validateAiProtocolRequest,
   validateAiToolInvocation
@@ -31,6 +31,7 @@ function validRequest() {
   };
 }
 
+describe('ai protocol math', () => {
 test('AI protocol accepts bounded local requests and non-destructive placement', () => {
   assert.deepEqual(validateAiProtocolRequest(localProvider, validRequest()), []);
 });
@@ -68,4 +69,5 @@ test('class MCP tool protocol requires confirmation for destructive adapters', (
   assert.ok(errors.some((message) => message.includes('单独确认')));
   invocation.userConfirmed = true;
   assert.deepEqual(validateAiToolInvocation(descriptor, invocation), []);
+});
 });

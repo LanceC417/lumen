@@ -15,6 +15,7 @@ import {
   GEOMETRY_MAXIMUM_OUTPUT_PIXELS,
   GEOMETRY_MAXIMUM_WORKING_BYTES,
   GEOMETRY_MAXIMUM_EDGE_LENGTH,
+  GeometryMathError,
   GeometryMathParameters,
   GeometryMathParametersInput,
   GeometryMathResult,
@@ -62,6 +63,20 @@ export class GeometryPipelineService {
     return GeometryPipelineService.toContractParameters(
       normalizeGeometryMathParameters(GeometryPipelineService.toMathInput(parameters))
     );
+  }
+
+  /** 屏幕预览与导出共用同一套中性判断。 */
+  static isNeutral(parameters?: GeometryTransformParameters): boolean {
+    const value = GeometryPipelineService.normalizeParameters(parameters);
+    return Math.abs(value.k1) < 0.0000001 && Math.abs(value.k2) < 0.0000001 &&
+      Math.abs(value.k3) < 0.0000001 && Math.abs(value.p1) < 0.0000001 &&
+      Math.abs(value.p2) < 0.0000001 && Math.abs(value.redScale - 1) < 0.0000001 &&
+      Math.abs(value.blueScale - 1) < 0.0000001 && Math.abs(value.vignetteAmount) < 0.0000001 &&
+      Math.abs(value.rotationDegrees) < 0.0000001 && Math.abs(value.horizonDegrees) < 0.0000001 &&
+      Math.abs(value.verticalPerspective) < 0.0000001 && Math.abs(value.horizontalPerspective) < 0.0000001 &&
+      Math.abs(value.scale - 1) < 0.0000001 && Math.abs(value.cropLeft) < 0.0000001 &&
+      Math.abs(value.cropTop) < 0.0000001 && Math.abs(value.cropRight) < 0.0000001 &&
+      Math.abs(value.cropBottom) < 0.0000001;
   }
 
   /** 对调用方提供的 RGBA_8888 直通 Alpha 像素执行变换。输入缓冲区不会被修改。 */
@@ -286,25 +301,34 @@ export class GeometryPipelineService {
   }
 
   private static normalizeMathError(error: Error): GeometryPipelineError {
-    const message = GeometryPipelineService.messageOf(error);
-    if (message.indexOf('byte length') >= 0) {
-      return new GeometryPipelineError('BUFFER_SIZE_MISMATCH', 'RGBA 像素缓冲区长度与输入尺寸不一致', false);
+    if (error instanceof GeometryMathError) {
+      if (error.code === 'BUFFER_SIZE_MISMATCH') {
+        return new GeometryPipelineError(
+          'BUFFER_SIZE_MISMATCH', 'RGBA 像素缓冲区长度与输入尺寸不一致', false
+        );
+      }
+      if (error.code === 'PIXEL_LIMIT_EXCEEDED') {
+        return new GeometryPipelineError(
+          'PIXEL_LIMIT_EXCEEDED', '图像像素数超过本地几何管线安全上限', false
+        );
+      }
+      if (error.code === 'WORKING_MEMORY_LIMIT_EXCEEDED') {
+        return new GeometryPipelineError(
+          'WORKING_MEMORY_LIMIT_EXCEEDED', '本次几何变换超过本地工作内存上限', false
+        );
+      }
+      if (error.code === 'EDGE_LIMIT_EXCEEDED') {
+        return new GeometryPipelineError(
+          'INVALID_DIMENSIONS', '图像单边尺寸超过本地几何管线安全上限', false
+        );
+      }
+      if (error.code === 'INVALID_DIMENSIONS' || error.code === 'COORDINATE_OUT_OF_RANGE') {
+        return new GeometryPipelineError('INVALID_DIMENSIONS', '图像宽高或采样坐标无效', false);
+      }
     }
-    if (message.indexOf('pixel limit') >= 0) {
-      return new GeometryPipelineError('PIXEL_LIMIT_EXCEEDED', '图像像素数超过本地几何管线安全上限', false);
-    }
-    if (message.indexOf('working-memory') >= 0) {
-      return new GeometryPipelineError(
-        'WORKING_MEMORY_LIMIT_EXCEEDED', '本次几何变换超过本地工作内存上限', false
-      );
-    }
-    if (message.indexOf('dimensions') >= 0) {
-      return new GeometryPipelineError('INVALID_DIMENSIONS', '图像宽高必须是正整数', false);
-    }
-    if (message.indexOf('dimension limit') >= 0) {
-      return new GeometryPipelineError('INVALID_DIMENSIONS', '图像单边尺寸超过本地几何管线安全上限', false);
-    }
-    return new GeometryPipelineError('TRANSFORM_FAILED', `几何变换失败：${message}`, true);
+    return new GeometryPipelineError(
+      'TRANSFORM_FAILED', `几何变换失败：${GeometryPipelineService.messageOf(error)}`, true
+    );
   }
 
   private static messageOf(error: Error): string {

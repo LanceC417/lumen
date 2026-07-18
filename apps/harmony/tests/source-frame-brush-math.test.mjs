@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import {
   compositeSourceFrameBrush,
   firstSourceFrameBrushRoundTripMismatch,
@@ -9,6 +9,7 @@ import {
 
 const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
+describe('source frame brush math', () => {
 test('source frame mapping includes the immutable common crop origin', () => {
   assert.deepEqual(
     mapSourceFrameBrushPoint(2, 3, { x: 10, y: 20, width: 40, height: 30 }, identity),
@@ -87,4 +88,5 @@ test('wide-gamut round-trip verification allows only bounded RGB quantization an
   assert.equal(firstSourceFrameBrushRoundTripMismatch(
     expected, new Uint8Array([10, 20, 30, 254, 40, 50, 60, 128]), false, 2
   ), 4);
+});
 });

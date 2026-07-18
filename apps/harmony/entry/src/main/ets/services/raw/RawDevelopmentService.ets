@@ -16,11 +16,11 @@ import {
   RawDevelopmentRequest,
   RawDevelopmentResult,
   RawExifField,
-  RawOutputFormat,
   RawProbeRequest,
   RawProbeResult,
   RawWorkingPrecision
 } from './RawDevelopmentContracts';
+import { RawOutputFormat } from '../../models/RawOutputContracts';
 import {
   inspectDngSensorEvidence,
   nonDngSensorEvidence,

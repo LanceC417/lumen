@@ -1,0 +1,360 @@
+import {
+  LumenAdjustmentControlId,
+  LumenEditorAdjustmentValues
+} from '../components/LumenEditorAdjustmentPanel';
+import { LayerLutSettings } from '../models/CubeLut';
+import { EditorSession } from '../models/EditorSession';
+import {
+  BrownConradyCorrection,
+  GeometryTransformParameters,
+  LateralChromaticAberrationCorrection,
+  VignetteCorrection
+} from '../models/GeometryContracts';
+import { EditorAdjustmentController } from '../services/editor/EditorAdjustmentController';
+import { EditorSessionService } from '../services/editor/EditorSessionService';
+import { EditorPageQuery } from './EditorPageQuery';
+import { EditorChromePageState } from './IndexPageState';
+
+export interface EditorAdjustmentPageBridge {
+  chrome: EditorChromePageState;
+  getSession: () => EditorSession;
+  updateSession: (session: EditorSession, recordHistory?: boolean) => void;
+  pushHistory: () => void;
+  gateAdvancedAdjustment: () => boolean;
+  setLutStrength: (value: number) => void;
+  requestFinalPreview: (delay?: number) => void;
+  requestInteractivePreview: () => void;
+  requestInteractiveGeometryPreview: () => void;
+  selectedNeedsRasterPreview: () => boolean;
+}
+
+/**
+ * 调整检查器的命令控制器。
+ * 页面只提交稳定控件 ID；锁定检查、权益判断、不可变会话写入和预览调度统一在这里完成。
+ */
+export class EditorAdjustmentPageController {
+  values(bridge: EditorAdjustmentPageBridge, lut?: LayerLutSettings): LumenEditorAdjustmentValues {
+    const session = bridge.getSession();
+    const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
+    const hsl = EditorAdjustmentController.hslChannel(adjustments, bridge.chrome.editorHslChannel);
+    const grading = EditorAdjustmentController.gradingZone(
+      adjustments, bridge.chrome.editorColorGradingZone
+    );
+    const geometry = EditorPageQuery.selectedGeometry(session);
+    return {
+      exposure: EditorPageQuery.selectedNumber(session, 'exposure'),
+      brightness: EditorPageQuery.selectedNumber(session, 'brightness'),
+      contrast: EditorPageQuery.selectedNumber(session, 'contrast'),
+      highlights: adjustments.highlights,
+      shadows: adjustments.shadows,
+      whites: adjustments.whites,
+      blacks: adjustments.blacks,
+      curveShadow: this.curveOutput(bridge, 0.25) * 100,
+      curveMidpoint: this.curveOutput(bridge, 0.5) * 100,
+      curveHighlight: this.curveOutput(bridge, 0.75) * 100,
+      temperature: EditorPageQuery.selectedNumber(session, 'temperature'),
+      tint: EditorPageQuery.selectedNumber(session, 'tint'),
+      vibrance: adjustments.vibrance,
+      saturation: EditorPageQuery.selectedNumber(session, 'saturation'),
+      lutApplied: lut !== undefined,
+      lutName: lut === undefined ? '' : lut.name,
+      lutStrength: lut === undefined ? 100 : lut.strength * 100,
+      hslHue: hsl.hue,
+      hslSaturation: hsl.saturation,
+      hslLuminance: hsl.luminance,
+      gradingHue: grading.hue,
+      gradingSaturation: grading.saturation,
+      gradingLuminance: grading.luminance,
+      gradingBalance: adjustments.colorGrading.balance,
+      gradingBlending: adjustments.colorGrading.blending,
+      texture: adjustments.texture,
+      clarity: adjustments.clarity,
+      dehaze: adjustments.dehaze,
+      sharpening: adjustments.sharpening,
+      noiseReduction: adjustments.noiseReduction,
+      vignette: adjustments.vignette,
+      glow: EditorPageQuery.selectedNumber(session, 'glow'),
+      highlightBloom: EditorPageQuery.selectedNumber(session, 'highlightBloom'),
+      gradientSmoothing: EditorPageQuery.selectedNumber(session, 'gradientSmoothing'),
+      layerOpacity: EditorPageQuery.selectedOpacityPercent(session),
+      geometryK1: geometry.k1,
+      geometryK2: geometry.k2,
+      geometryK3: geometry.k3,
+      geometryP1: geometry.p1,
+      geometryP2: geometry.p2,
+      geometryRedScale: geometry.redScale,
+      geometryBlueScale: geometry.blueScale,
+      geometryVignetteAmount: geometry.vignetteAmount,
+      geometryVignetteFalloff: geometry.vignetteFalloff,
+      geometryHorizon: geometry.horizonDegrees,
+      geometryVerticalPerspective: geometry.verticalPerspective * 100,
+      geometryHorizontalPerspective: geometry.horizontalPerspective * 100,
+      geometryScale: geometry.scale * 100,
+      geometryCrop: geometry.cropLeft * 100,
+      layerCrop: EditorPageQuery.selectedNumber(session, 'cropPercent'),
+      layerX: EditorPageQuery.selectedNumber(session, 'x'),
+      layerY: EditorPageQuery.selectedNumber(session, 'y'),
+      layerScale: EditorPageQuery.selectedNumber(session, 'scalePercent'),
+      layerRotation: EditorPageQuery.selectedNumber(session, 'rotation')
+    };
+  }
+
+  curveOutput(bridge: EditorAdjustmentPageBridge, input: number): number {
+    const session = bridge.getSession();
+    const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
+    return EditorAdjustmentController.curveOutput(
+      EditorAdjustmentController.curvePoints(adjustments, bridge.chrome.editorCurveChannel),
+      input
+    );
+  }
+
+  apply(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId, value: number): void {
+    const layerId = bridge.getSession().selectedLayerId;
+    if (id === 'exposure') this.setBasic(bridge, layerId, 'exposure', value);
+    else if (id === 'brightness') this.setBasic(bridge, layerId, 'brightness', value);
+    else if (id === 'contrast') this.setBasic(bridge, layerId, 'contrast', value);
+    else if (id === 'highlights') this.setAdvanced(bridge, 'highlights', value, '高光');
+    else if (id === 'shadows') this.setAdvanced(bridge, 'shadows', value, '阴影');
+    else if (id === 'whites') this.setAdvanced(bridge, 'whites', value, '白色色阶');
+    else if (id === 'blacks') this.setAdvanced(bridge, 'blacks', value, '黑色色阶');
+    else if (id === 'curve-shadow') this.setToneCurve(bridge, 0.25, value);
+    else if (id === 'curve-midpoint') this.setToneCurve(bridge, 0.5, value);
+    else if (id === 'curve-highlight') this.setToneCurve(bridge, 0.75, value);
+    else if (id === 'temperature') this.setBasic(bridge, layerId, 'temperature', value);
+    else if (id === 'tint') this.setBasic(bridge, layerId, 'tint', value);
+    else if (id === 'vibrance') this.setAdvanced(bridge, 'vibrance', value, '自然饱和度');
+    else if (id === 'saturation') this.setBasic(bridge, layerId, 'saturation', value);
+    else if (id === 'lut-strength') bridge.setLutStrength(value);
+    else if (id === 'hsl-hue') this.setHsl(bridge, 'hue', value);
+    else if (id === 'hsl-saturation') this.setHsl(bridge, 'saturation', value);
+    else if (id === 'hsl-luminance') this.setHsl(bridge, 'luminance', value);
+    else if (id === 'grading-hue') this.setColorGrading(bridge, 'hue', value);
+    else if (id === 'grading-saturation') this.setColorGrading(bridge, 'saturation', value);
+    else if (id === 'grading-luminance') this.setColorGrading(bridge, 'luminance', value);
+    else if (id === 'grading-balance') this.setColorGrading(bridge, 'balance', value);
+    else if (id === 'grading-blending') this.setColorGrading(bridge, 'blending', value);
+    else if (id === 'texture') this.setAdvanced(bridge, 'texture', value, '纹理');
+    else if (id === 'clarity') this.setAdvanced(bridge, 'clarity', value, '清晰度');
+    else if (id === 'dehaze') this.setAdvanced(bridge, 'dehaze', value, '去朦胧');
+    else if (id === 'sharpening') this.setAdvanced(bridge, 'sharpening', value, '锐化');
+    else if (id === 'noise-reduction') this.setAdvanced(bridge, 'noiseReduction', value, '降噪');
+    else if (id === 'vignette') this.setAdvanced(bridge, 'vignette', value, '暗角');
+    else if (id === 'glow') this.setLayerEffect(bridge, layerId, 'glow', value);
+    else if (id === 'highlight-bloom') this.setLayerEffect(bridge, layerId, 'highlightBloom', value);
+    else if (id === 'gradient-smoothing') this.setLayerEffect(bridge, layerId, 'gradientSmoothing', value);
+    else if (id === 'layer-opacity') this.setBasic(bridge, layerId, 'opacity', value);
+    else if (id === 'geometry-k1') this.setGeometry(bridge, 'k1', value, '主畸变');
+    else if (id === 'geometry-k2') this.setGeometry(bridge, 'k2', value, '高阶畸变');
+    else if (id === 'geometry-k3') this.setGeometry(bridge, 'k3', value, '高阶畸变');
+    else if (id === 'geometry-p1') this.setGeometry(bridge, 'p1', value, '切向畸变');
+    else if (id === 'geometry-p2') this.setGeometry(bridge, 'p2', value, '切向畸变');
+    else if (id === 'geometry-red-scale') this.setGeometry(bridge, 'redScale', value, '红色差');
+    else if (id === 'geometry-blue-scale') this.setGeometry(bridge, 'blueScale', value, '蓝色差');
+    else if (id === 'geometry-vignette-amount') this.setGeometry(bridge, 'vignetteAmount', value, '暗角补偿');
+    else if (id === 'geometry-vignette-falloff') this.setGeometry(bridge, 'vignetteFalloff', value, '暗角衰减');
+    else if (id === 'geometry-horizon') this.setGeometry(bridge, 'horizonDegrees', value, '地平线');
+    else if (id === 'geometry-vertical-perspective')
+      this.setGeometry(bridge, 'verticalPerspective', value / 100, '垂直透视');
+    else if (id === 'geometry-horizontal-perspective')
+      this.setGeometry(bridge, 'horizontalPerspective', value / 100, '水平透视');
+    else if (id === 'geometry-scale') this.setGeometry(bridge, 'scale', value / 100, '校正缩放');
+    else if (id === 'geometry-crop') this.setGeometry(bridge, 'crop', value / 100, '对称裁切');
+    else if (id === 'layer-crop') this.setLayerEffect(bridge, layerId, 'cropPercent', value);
+    else if (id === 'layer-x') this.setPosition(bridge, layerId, value,
+      EditorPageQuery.selectedNumber(bridge.getSession(), 'y'));
+    else if (id === 'layer-y') this.setPosition(bridge, layerId,
+      EditorPageQuery.selectedNumber(bridge.getSession(), 'x'), value);
+    else if (id === 'layer-scale') this.setBasic(bridge, layerId, 'scale', value);
+    else if (id === 'layer-rotation') this.setBasic(bridge, layerId, 'rotation', value);
+  }
+
+  commit(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
+    rasterPreviewOnCommit: boolean): void {
+    bridge.pushHistory();
+    if (id !== 'layer-opacity' && (rasterPreviewOnCommit || bridge.selectedNeedsRasterPreview())) {
+      bridge.requestFinalPreview();
+    }
+  }
+
+  requestInteractive(bridge: EditorAdjustmentPageBridge): void {
+    if (bridge.selectedNeedsRasterPreview()) bridge.requestInteractivePreview();
+  }
+
+  toggleClipToBelow(bridge: EditorAdjustmentPageBridge): void {
+    const session = bridge.getSession();
+    const layer = EditorPageQuery.layer(session, session.selectedLayerId);
+    if (layer === undefined || (!EditorPageQuery.canClipSelectedToBelow(session) && layer.clipToBelow !== true)) {
+      bridge.chrome.editorStatusMessage = '剪贴需要同一组内紧邻的可见下方图层';
+      return;
+    }
+    const enabled = layer.clipToBelow !== true;
+    bridge.updateSession(EditorSessionService.setLayerClipToBelow(session, layer.id, enabled), false);
+    bridge.pushHistory();
+    bridge.chrome.editorStatusMessage = enabled
+      ? `已剪贴到“${EditorPageQuery.clippingBaseName(bridge.getSession())}”的透明范围`
+      : '已取消剪贴关系';
+  }
+
+  resetSection(bridge: EditorAdjustmentPageBridge): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (layerId === '' || EditorPageQuery.layerLocked(session, layerId)) return;
+    bridge.updateSession(EditorAdjustmentController.resetSection(
+      session, layerId, bridge.chrome.editorAdjustSection
+    ));
+    bridge.requestFinalPreview(0);
+    bridge.chrome.editorStatusMessage = '当前分组已重置';
+  }
+
+  private canEdit(bridge: EditorAdjustmentPageBridge, layerId: string): boolean {
+    return layerId !== '' && !EditorPageQuery.layerLocked(bridge.getSession(), layerId);
+  }
+
+  private setBasic(bridge: EditorAdjustmentPageBridge, layerId: string,
+    name: string, value: number): void {
+    const session = bridge.getSession();
+    if (!this.canEdit(bridge, layerId)) return;
+    if (name === 'exposure') {
+      bridge.updateSession(EditorSessionService.setLayerExposure(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `曝光：${value.toFixed(1)} EV`;
+    } else if (name === 'brightness') {
+      bridge.updateSession(EditorSessionService.setLayerBrightness(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `亮度：${Math.round(value)}`;
+    } else if (name === 'contrast') {
+      bridge.updateSession(EditorSessionService.setLayerContrast(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `对比度：${Math.round(value)}`;
+    } else if (name === 'temperature') {
+      bridge.updateSession(EditorSessionService.setLayerTemperature(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `色温：${Math.round(value)}`;
+    } else if (name === 'tint') {
+      bridge.updateSession(EditorSessionService.setLayerTint(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `色调：${Math.round(value)}`;
+    } else if (name === 'saturation') {
+      bridge.updateSession(EditorSessionService.setLayerSaturation(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `饱和度：${Math.round(value)}`;
+    } else if (name === 'opacity') {
+      bridge.updateSession(EditorSessionService.setLayerOpacity(session, layerId, value / 100), false);
+      bridge.chrome.editorStatusMessage = `图层透明度：${Math.round(value)}%`;
+    } else if (name === 'scale') {
+      bridge.updateSession(EditorSessionService.setLayerScale(session, layerId, value / 100), false);
+      bridge.chrome.editorStatusMessage = `缩放：${Math.round(value)}%`;
+    } else if (name === 'rotation') {
+      bridge.updateSession(EditorSessionService.setLayerRotation(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `旋转：${Math.round(value)}°`;
+    }
+  }
+
+  private setPosition(bridge: EditorAdjustmentPageBridge, layerId: string, x: number, y: number): void {
+    if (!this.canEdit(bridge, layerId)) return;
+    bridge.updateSession(EditorSessionService.setLayerPosition(bridge.getSession(), layerId, x, y), false);
+    bridge.chrome.editorStatusMessage = `位置：${Math.round(x)}, ${Math.round(y)}`;
+  }
+
+  private setAdvanced(bridge: EditorAdjustmentPageBridge, name: string,
+    value: number, label: string): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId)) return;
+    if ((name === 'texture' || name === 'clarity' || name === 'dehaze' || name === 'sharpening' ||
+      name === 'noiseReduction' || name === 'vignette') && !bridge.gateAdvancedAdjustment()) return;
+    let next = session;
+    if (name === 'highlights') next = EditorSessionService.setLayerHighlights(session, layerId, value);
+    else if (name === 'shadows') next = EditorSessionService.setLayerShadows(session, layerId, value);
+    else if (name === 'whites') next = EditorSessionService.setLayerWhites(session, layerId, value);
+    else if (name === 'blacks') next = EditorSessionService.setLayerBlacks(session, layerId, value);
+    else if (name === 'vibrance') next = EditorSessionService.setLayerVibrance(session, layerId, value);
+    else if (name === 'texture') next = EditorSessionService.setLayerTexture(session, layerId, value);
+    else if (name === 'clarity') next = EditorSessionService.setLayerClarity(session, layerId, value);
+    else if (name === 'dehaze') next = EditorSessionService.setLayerDehaze(session, layerId, value);
+    else if (name === 'sharpening') next = EditorSessionService.setLayerSharpening(session, layerId, value);
+    else if (name === 'noiseReduction') next = EditorSessionService.setLayerNoiseReduction(session, layerId, value);
+    else if (name === 'vignette') next = EditorSessionService.setLayerVignette(session, layerId, value);
+    bridge.updateSession(next, false);
+    bridge.chrome.editorStatusMessage = `${label}：${Math.round(value)}`;
+  }
+
+  private setToneCurve(bridge: EditorAdjustmentPageBridge, input: number, value: number): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId) || !bridge.gateAdvancedAdjustment()) return;
+    bridge.updateSession(EditorAdjustmentController.setCurveControl(
+      session, layerId, bridge.chrome.editorCurveChannel, input, value
+    ), false);
+    bridge.chrome.editorStatusMessage = bridge.chrome.editorCurveChannel === 'master'
+      ? '主曲线已更新' : 'RGB 通道曲线已更新';
+  }
+
+  private setHsl(bridge: EditorAdjustmentPageBridge, name: string, value: number): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId) || !bridge.gateAdvancedAdjustment()) return;
+    bridge.updateSession(EditorAdjustmentController.setHsl(
+      session, layerId, bridge.chrome.editorHslChannel, name, value
+    ), false);
+    bridge.chrome.editorStatusMessage = 'HSL 已更新';
+  }
+
+  private setColorGrading(bridge: EditorAdjustmentPageBridge, name: string, value: number): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId) || !bridge.gateAdvancedAdjustment()) return;
+    bridge.updateSession(EditorAdjustmentController.setColorGrading(
+      session, layerId, bridge.chrome.editorColorGradingZone, name, value
+    ), false);
+    bridge.chrome.editorStatusMessage = '三向色彩分级已更新';
+  }
+
+  private setLayerEffect(bridge: EditorAdjustmentPageBridge, layerId: string,
+    name: string, value: number): void {
+    const session = bridge.getSession();
+    if (!this.canEdit(bridge, layerId)) return;
+    if (name === 'glow') {
+      bridge.updateSession(EditorSessionService.setLayerGlow(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `Orton 柔光：${Math.round(value)}%`;
+    } else if (name === 'highlightBloom') {
+      bridge.updateSession(EditorSessionService.setLayerHighlightBloom(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `高光扩散：${Math.round(value)}%`;
+    } else if (name === 'gradientSmoothing') {
+      bridge.updateSession(EditorSessionService.setLayerGradientSmoothing(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `渐变平滑：${Math.round(value)}%`;
+    } else if (name === 'cropPercent') {
+      bridge.updateSession(EditorSessionService.setLayerCropPercent(session, layerId, value), false);
+      bridge.chrome.editorStatusMessage = `边缘裁剪：${Math.round(value)}%`;
+    }
+  }
+
+  private setGeometry(bridge: EditorAdjustmentPageBridge, name: string,
+    value: number, label: string): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId)) return;
+    const geometry: GeometryTransformParameters = EditorSessionService.getLayerGeometry(session, layerId);
+    if (name === 'k1' || name === 'k2' || name === 'k3' || name === 'p1' || name === 'p2') {
+      const lens: BrownConradyCorrection = geometry.lens === undefined ? {} : geometry.lens;
+      if (name === 'k1') lens.k1 = value;
+      else if (name === 'k2') lens.k2 = value;
+      else if (name === 'k3') lens.k3 = value;
+      else if (name === 'p1') lens.p1 = value;
+      else lens.p2 = value;
+      geometry.lens = lens;
+    } else if (name === 'redScale' || name === 'blueScale') {
+      const chromatic: LateralChromaticAberrationCorrection = geometry.chromaticAberration === undefined
+        ? {} : geometry.chromaticAberration;
+      if (name === 'redScale') chromatic.redScale = value;
+      else chromatic.blueScale = value;
+      geometry.chromaticAberration = chromatic;
+    } else if (name === 'vignetteAmount' || name === 'vignetteFalloff') {
+      const vignette: VignetteCorrection = geometry.vignette === undefined ? {} : geometry.vignette;
+      if (name === 'vignetteAmount') vignette.amount = value;
+      else vignette.falloff = value;
+      geometry.vignette = vignette;
+    } else if (name === 'horizonDegrees') geometry.horizonDegrees = value;
+    else if (name === 'verticalPerspective') geometry.verticalPerspective = value;
+    else if (name === 'horizontalPerspective') geometry.horizontalPerspective = value;
+    else if (name === 'scale') geometry.scale = value;
+    else if (name === 'crop') geometry.crop = { left: value, top: value, right: value, bottom: value };
+    bridge.updateSession(EditorSessionService.setLayerGeometry(session, layerId, geometry), false);
+    bridge.requestInteractiveGeometryPreview();
+    bridge.chrome.editorStatusMessage = `${label}：${value.toFixed(2)}`;
+  }
+}

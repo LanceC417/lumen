@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
+import test, { describe } from 'node:test';
 import {
   createAnalyticsEvent,
   normalizeAnalyticsProperties,
+  resolveAnalyticsFailureCategory,
+  resolveAnalyticsMediaFormat,
+  resolveAnalyticsOutputKind,
+  resolveAnalyticsWorkflowStage,
   trimAnalyticsOutbox
 } from '../entry/src/main/ets/services/backend/AnalyticsEventMath.ts';
 
+describe('analytics event math', () => {
+test('analytics events normalize controlled metadata without leaking paths', () => {
 const event = createAnalyticsEvent(
   'export_success',
   'lumen-installation-1',
@@ -49,5 +56,13 @@ assert.equal(normalizeAnalyticsProperties(Object.fromEntries(
 )), undefined);
 assert.deepEqual(trimAnalyticsOutbox([1, 2, 3, 4], 2), [3, 4]);
 assert.deepEqual(trimAnalyticsOutbox([1, 2], 5), [1, 2]);
-
-console.log('Analytics event math: PASS');
+assert.equal(resolveAnalyticsMediaFormat('.CR3'), 'raw');
+assert.equal(resolveAnalyticsMediaFormat('heic'), 'heif');
+assert.equal(resolveAnalyticsFailureCategory('PANORAMA_OVERLAP_GRAPH_DISCONNECTED'), 'alignment_failed');
+assert.equal(resolveAnalyticsFailureCategory('PIXEL_LIMIT_EXCEEDED'), 'memory_limit');
+assert.equal(resolveAnalyticsWorkflowStage('feature-solve'), 'align');
+assert.equal(resolveAnalyticsWorkflowStage('write-png'), 'encode');
+assert.equal(resolveAnalyticsOutputKind('timelapse', 'image-sequence'), 'image_sequence');
+assert.equal(resolveAnalyticsOutputKind('panorama'), 'image');
+});
+});

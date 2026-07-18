@@ -8,6 +8,7 @@ import {
   ClipboardImageImportErrorCode
 } from '../../models/ClipboardImageImportContracts';
 import { ImportedAsset } from '../../models/ImportedAsset';
+import { ImportService } from './ImportService';
 
 const READ_PASTEBOARD_PERMISSION: Permissions = 'ohos.permission.READ_PASTEBOARD';
 const ASSET_DIRECTORY_NAME: string = 'lumen-assets';
@@ -302,7 +303,11 @@ export class ClipboardImageImportService {
       const displayName = originalName === '' || originalName === '未命名图片'
         ? ClipboardImageImportService.createDisplayName(extension)
         : originalName;
-      return ClipboardImageImportService.toImportedAsset(path, displayName, extension, verified, uri);
+      const asset = ClipboardImageImportService.toImportedAsset(path, displayName, extension, verified, uri);
+      if (!asset.isRawCandidate) {
+        asset.displayUri = await ImportService.createOrientedDisplayProxy(context, path);
+      }
+      return asset;
     } catch (error) {
       ClipboardImageImportService.removeIfExists(path);
       if (error instanceof ClipboardImageImportError) {
