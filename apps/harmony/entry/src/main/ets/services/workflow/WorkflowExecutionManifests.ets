@@ -8,6 +8,7 @@ import {
   PanoramaSimilarityTransform,
   PanoramaTransformBounds
 } from './PanoramaAlignmentMath';
+import { ProjectiveTransform } from './ProjectiveAlignmentMath';
 import {
   TimelapseBadFrameAnalysis,
   TimelapseBrightnessTrendPoint,
@@ -31,6 +32,7 @@ export interface PanoramaManifestSource {
   sourceWidth: number;
   sourceHeight: number;
   transform: PanoramaSimilarityTransform;
+  projectiveTransform: ProjectiveTransform;
   exposureWhiteBalanceGain: PanoramaChannelStatistics;
 }
 
@@ -40,6 +42,8 @@ export interface PanoramaManifestPair {
   matchCount: number;
   inlierCount: number;
   confidence: number;
+  projectiveConfidence: number;
+  projectiveModelUsed: boolean;
   overlapRatio: number;
   medianReprojectionResidualPixels: number | null;
   p95ReprojectionResidualPixels: number | null;

@@ -14,11 +14,19 @@ export interface PlanLimits {
   freeMaxExportLongEdge: number;
 }
 
+export interface CommerceConfig {
+  /** AppGallery Connect 商品未创建时保持空串，客户端隐藏购买入口并明确显示未配置。 */
+  monthlyProductId: string;
+  yearlyProductId: string;
+}
+
 export interface RemoteConfig {
   version: number;
   updatedAt: string;
   featureFlags: FeatureFlags;
   planLimits: PlanLimits;
+  /** 兼容 V1 早期状态文件；服务升级后下一次配置写入会补全该字段。 */
+  commerce?: CommerceConfig;
   watermarkText: string;
 }
 
@@ -26,6 +34,7 @@ export interface RemoteConfigUpdateRequest {
   version?: number;
   featureFlags?: Partial<FeatureFlags>;
   planLimits?: Partial<PlanLimits>;
+  commerce?: Partial<CommerceConfig>;
   watermarkText?: string;
 }
 

@@ -24,6 +24,22 @@ export interface SourceFrameAlignmentTransform {
   score: number;
   confidence: number;
   overlapRatio: number;
+  mappingModel: 'AFFINE' | 'PROJECTIVE_DENSE';
+  /** 参考帧坐标到来源帧坐标的 3×3 单应矩阵。 */
+  projectiveH?: number[];
+  denseColumns?: number;
+  denseRows?: number;
+  denseSpacingX?: number;
+  denseSpacingY?: number;
+  denseNodes?: SourceFrameAlignmentFlowNode[];
+}
+
+export interface SourceFrameAlignmentFlowNode {
+  referenceX: number;
+  referenceY: number;
+  residualX: number;
+  residualY: number;
+  confidence: number;
 }
 
 export interface SourceFrameAlignmentManifest {

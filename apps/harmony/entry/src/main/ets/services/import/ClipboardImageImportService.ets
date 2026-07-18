@@ -67,6 +67,21 @@ export class ClipboardImageImportService {
    * 调用方应传 UIAbilityContext，以便系统在确有图片时展示剪贴板读取授权。
    */
   static async importFirstImage(context: common.UIAbilityContext): Promise<ImportedAsset> {
+    return ClipboardImageImportService.importAuthorizedImage(context, false);
+  }
+
+  /**
+   * 由 ArkUI PasteButton 点击成功后调用。安全组件已经为本次剪贴板内容授予临时访问，
+   * 此路径不得再次弹出长期 READ_PASTEBOARD 授权，避免一次粘贴出现两次权限交互。
+   */
+  static async importFirstImageWithTemporaryAuthorization(
+    context: common.UIAbilityContext
+  ): Promise<ImportedAsset> {
+    return ClipboardImageImportService.importAuthorizedImage(context, true);
+  }
+
+  private static async importAuthorizedImage(context: common.UIAbilityContext,
+    temporarilyAuthorized: boolean): Promise<ImportedAsset> {
     const availability = await ClipboardImageImportService.inspect();
     if (availability.state === 'EMPTY') {
       throw new ClipboardImageImportError('EMPTY_CLIPBOARD', '剪贴板为空');
@@ -78,7 +93,9 @@ export class ClipboardImageImportService {
       throw new ClipboardImageImportError('NO_IMAGE', '剪贴板中没有可导入的图片');
     }
 
-    await ClipboardImageImportService.ensureReadPermission(context);
+    if (!temporarilyAuthorized) {
+      await ClipboardImageImportService.ensureReadPermission(context);
+    }
     const systemPasteboard = pasteboard.getSystemPasteboard();
     try {
       if (systemPasteboard.hasRemoteData()) {

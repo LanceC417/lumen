@@ -824,6 +824,9 @@ struct Index {
       importFile: (): void => { void this.importPageController.file(this.importPageBridge()); },
       importGallery: (): void => { void this.importPageController.photo(this.importPageBridge()); },
       importClipboard: (): void => { void this.importPageController.clipboard(this.importPageBridge()); },
+      importClipboardAuthorized: (): void => {
+        void this.importPageController.clipboard(this.importPageBridge(), true);
+      },
       openNewCanvas: (): void =>
         this.editorProjectLifecycleController.openNewCanvas(this.editorProjectLifecycleBridge()),
       openBatchExport: (): void => this.batchExportPageController.open(this.batchExportPageBridge()),
@@ -1102,6 +1105,18 @@ struct Index {
     await this.appShellPageController.refreshRemoteAccess(
       this.getUIContext().getHostContext(), this.shellState
     );
+  }
+
+  private async loginHuaweiAccount(): Promise<void> {
+    await this.appShellPageController.login(this.getUIContext().getHostContext(), this.shellState);
+  }
+
+  private async subscribePro(period: 'monthly' | 'yearly'): Promise<void> {
+    await this.appShellPageController.purchase(this.getUIContext().getHostContext(), this.shellState, period);
+  }
+
+  private async restoreProPurchases(): Promise<void> {
+    await this.appShellPageController.restorePurchases(this.getUIContext().getHostContext(), this.shellState);
   }
 
   private presentGateDecision(decision: FeatureGateDecision): boolean {
@@ -1840,6 +1855,13 @@ struct Index {
       analyticsEnabled: this.shellState.analyticsCollectionEnabled,
       detailMessage: this.remoteAccessPresentation().detailMessage,
       gated: this.shellState.remoteAccessGateMessage.length > 0,
+      commerceBusy: this.shellState.commerceBusy,
+      signedIn: this.shellState.signedInUserId !== '',
+      accountLabel: this.shellState.signedInUserId === ''
+        ? '' : `已登录 · ${this.shellState.signedInUserId}`,
+      commerceConfigured: this.shellState.remoteAccessState.config !== undefined &&
+        this.shellState.remoteAccessState.config.commerce.monthlyProductId !== '' &&
+        this.shellState.remoteAccessState.config.commerce.yearlyProductId !== '',
       onClose: () => {
         this.shellState.showServiceStatusDialog = false;
         this.shellState.remoteAccessGateMessage = "";
@@ -1847,6 +1869,18 @@ struct Index {
       onAnalyticsChange: (enabled: boolean) => this.setAnalyticsCollectionEnabled(enabled),
       onRefresh: () => {
         void this.refreshRemoteAccess();
+      },
+      onLogin: () => {
+        void this.loginHuaweiAccount();
+      },
+      onSubscribeMonthly: () => {
+        void this.subscribePro('monthly');
+      },
+      onSubscribeYearly: () => {
+        void this.subscribePro('yearly');
+      },
+      onRestore: () => {
+        void this.restoreProPurchases();
       }
     })
   }

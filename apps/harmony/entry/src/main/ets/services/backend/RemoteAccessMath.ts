@@ -18,11 +18,17 @@ export interface RemotePlanLimits {
   freeMaxExportLongEdge: number;
 }
 
+export interface RemoteCommerceConfig {
+  monthlyProductId: string;
+  yearlyProductId: string;
+}
+
 export interface RemoteConfig {
   version: number;
   updatedAt: string;
   featureFlags: RemoteFeatureFlags;
   planLimits: RemotePlanLimits;
+  commerce: RemoteCommerceConfig;
   watermarkText: string;
 }
 
@@ -66,6 +72,11 @@ export interface ExportGateInput {
   width: number;
   height: number;
 }
+
+// 未连接服务时仍必须遵守产品定义的免费版边界，不能把“无配置”解释成“全部解锁”。
+const DEFAULT_FREE_MAX_PROJECTS = 3;
+const DEFAULT_FREE_MAX_LAYERS = 5;
+const DEFAULT_FREE_MAX_EXPORT_LONG_EDGE = 3000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -137,11 +148,13 @@ function normalizeLimits(value: unknown): Record<string, number> | undefined {
 export function normalizeRemoteConfig(value: unknown): RemoteConfig | undefined {
   if (!isRecord(value) || !isBoundedInteger(value.version, 1, 2_147_483_647) ||
     !isIsoTimestamp(value.updatedAt) || !isRecord(value.featureFlags) || !isRecord(value.planLimits) ||
+    (value.commerce !== undefined && !isRecord(value.commerce)) ||
     typeof value.watermarkText !== 'string' || value.watermarkText.length > 100) {
     return undefined;
   }
   const flags = value.featureFlags;
   const limits = value.planLimits;
+  const commerce = isRecord(value.commerce) ? value.commerce : {};
   const flagNames = [
     'enableAdvancedAdjustments',
     'enableMaskTools',
@@ -157,7 +170,11 @@ export function normalizeRemoteConfig(value: unknown): RemoteConfig | undefined 
   }
   if (!isBoundedInteger(limits.freeMaxProjects, 0, 100_000) ||
     !isBoundedInteger(limits.freeMaxLayers, 0, 100_000) ||
-    !isBoundedInteger(limits.freeMaxExportLongEdge, 0, 100_000)) {
+    !isBoundedInteger(limits.freeMaxExportLongEdge, 0, 100_000) ||
+    (commerce.monthlyProductId !== undefined &&
+      (typeof commerce.monthlyProductId !== 'string' || commerce.monthlyProductId.length > 160)) ||
+    (commerce.yearlyProductId !== undefined &&
+      (typeof commerce.yearlyProductId !== 'string' || commerce.yearlyProductId.length > 160))) {
     return undefined;
   }
   return {
@@ -175,6 +192,10 @@ export function normalizeRemoteConfig(value: unknown): RemoteConfig | undefined 
       freeMaxProjects: limits.freeMaxProjects,
       freeMaxLayers: limits.freeMaxLayers,
       freeMaxExportLongEdge: limits.freeMaxExportLongEdge
+    },
+    commerce: {
+      monthlyProductId: commerce.monthlyProductId as string ?? '',
+      yearlyProductId: commerce.yearlyProductId as string ?? ''
     },
     watermarkText: value.watermarkText
   };
@@ -262,7 +283,7 @@ function paidFeatureDecision(snapshot: RemoteAccessSnapshot, feature: string, sy
   unavailableReason: string): FeatureGateDecision {
   const token = snapshot.entitlement;
   if (token === undefined) {
-    return unmanagedAllowed();
+    return denied('登录并同步有效的 Pro 权益后才能使用此功能');
   }
   if (!isEntitlementCurrent(token, effectiveNow(snapshot, systemNowMs))) {
     return denied('权益需要联网刷新后才能继续使用此功能');
@@ -329,7 +350,11 @@ export function canExport(snapshot: RemoteAccessSnapshot, input: ExportGateInput
   }
   const token = snapshot.entitlement;
   if (token === undefined) {
-    return flag.managed ? allowedManaged() : unmanagedAllowed();
+    const maximum = snapshot.config?.planLimits.freeMaxExportLongEdge ?? DEFAULT_FREE_MAX_EXPORT_LONG_EDGE;
+    if (input.format === 'JPEG' && maximum > 0 && Math.max(input.width, input.height) <= maximum) {
+      return snapshot.config === undefined ? unmanagedAllowed() : allowedManaged();
+    }
+    return denied(`免费版支持最长边不超过 ${maximum} 像素的 JPEG 导出`);
   }
   const current = isEntitlementCurrent(token, effectiveNow(snapshot, systemNowMs));
   if (current && token.riskState === 'normal' && token.features.indexOf('pro_export') >= 0) {
@@ -351,7 +376,10 @@ export function canCreateProject(snapshot: RemoteAccessSnapshot, currentProjectC
   systemNowMs: number = Date.now()): FeatureGateDecision {
   const token = snapshot.entitlement;
   if (token === undefined) {
-    return unmanagedAllowed();
+    const maximum = snapshot.config?.planLimits.freeMaxProjects ?? DEFAULT_FREE_MAX_PROJECTS;
+    return currentProjectCount < maximum
+      ? (snapshot.config === undefined ? unmanagedAllowed() : allowedManaged())
+      : denied(`免费版最多保留 ${maximum} 个本地项目`);
   }
   if (isEntitlementCurrent(token, effectiveNow(snapshot, systemNowMs)) && token.riskState === 'normal' &&
     token.features.indexOf('pro_layer') >= 0) {
@@ -366,7 +394,10 @@ export function canAddLayer(snapshot: RemoteAccessSnapshot, currentLayerCount: n
   systemNowMs: number = Date.now()): FeatureGateDecision {
   const token = snapshot.entitlement;
   if (token === undefined) {
-    return unmanagedAllowed();
+    const maximum = snapshot.config?.planLimits.freeMaxLayers ?? DEFAULT_FREE_MAX_LAYERS;
+    return currentLayerCount < maximum
+      ? (snapshot.config === undefined ? unmanagedAllowed() : allowedManaged())
+      : denied(`免费版每个项目最多使用 ${maximum} 个图层`);
   }
   if (isEntitlementCurrent(token, effectiveNow(snapshot, systemNowMs)) && token.riskState === 'normal' &&
     token.features.indexOf('pro_layer') >= 0) {

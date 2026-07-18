@@ -35,6 +35,8 @@ test('remote access math 模块行为保持稳定', () => {
     watermarkText: 'Lumen'
   });
   assert.ok(config);
+  assert.deepEqual(config.commerce, { monthlyProductId: '', yearlyProductId: '' },
+    '旧版配置缺少商业字段时应平滑迁移');
   assert.equal(normalizeRemoteConfig({ version: 1, featureFlags: {} }), undefined);
 
   const freeToken = normalizeEntitlementToken({
@@ -70,8 +72,16 @@ test('remote access math 模块行为保持稳定', () => {
     latestObservedAt: '2026-07-15T12:00:00.000Z',
     message: ''
   };
-  assert.deepEqual(canUseMaskTools(unmanaged, now), { allowed: true, managed: false, reason: '' });
-  assert.deepEqual(canRunFullWorkflow(unmanaged, now), { allowed: true, managed: false, reason: '' });
+  assert.equal(canUseMaskTools(unmanaged, now).allowed, false,
+    '图层蒙版属于 Pro，缺少服务端权益时必须失败关闭');
+  assert.equal(canRunFullWorkflow(unmanaged, now).allowed, false,
+    '未连接服务不能把 Pro 工作流误判为免费解锁');
+  assert.equal(canCreateProject(unmanaged, 2, now).allowed, true);
+  assert.equal(canCreateProject(unmanaged, 3, now).allowed, false);
+  assert.equal(canAddLayer(unmanaged, 4, now).allowed, true);
+  assert.equal(canAddLayer(unmanaged, 5, now).allowed, false);
+  assert.equal(canExport(unmanaged, { format: 'JPEG', width: 3000, height: 2000 }, now).allowed, true);
+  assert.equal(canExport(unmanaged, { format: 'PNG', width: 1200, height: 800 }, now).allowed, false);
 
   const free = { ...unmanaged, configured: true, status: 'online', config, entitlement: freeToken };
   assert.equal(canUseMaskTools(free, now).allowed, false);

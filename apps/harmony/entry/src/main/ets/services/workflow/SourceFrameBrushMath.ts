@@ -12,6 +12,21 @@ export interface SourceFrameBrushAffineMath {
   d: number;
   tx: number;
   ty: number;
+  mappingModel?: 'AFFINE' | 'PROJECTIVE_DENSE';
+  projectiveH?: number[];
+  denseColumns?: number;
+  denseRows?: number;
+  denseSpacingX?: number;
+  denseSpacingY?: number;
+  denseNodes?: SourceFrameBrushFlowNodeMath[];
+}
+
+export interface SourceFrameBrushFlowNodeMath {
+  referenceX: number;
+  referenceY: number;
+  residualX: number;
+  residualY: number;
+  confidence: number;
 }
 
 export interface SourceFrameBrushPointMath {
@@ -80,6 +95,50 @@ export function mapSourceFrameBrushPoint(
 ): SourceFrameBrushPointMath {
   const referenceX = resultX + crop.x;
   const referenceY = resultY + crop.y;
+  if (affine.mappingModel === 'PROJECTIVE_DENSE') {
+    const h = affine.projectiveH;
+    const nodes = affine.denseNodes;
+    const columns = affine.denseColumns;
+    const rows = affine.denseRows;
+    const spacingX = affine.denseSpacingX;
+    const spacingY = affine.denseSpacingY;
+    if (h === undefined || h.length !== 9 || nodes === undefined || columns === undefined ||
+      rows === undefined || spacingX === undefined || spacingY === undefined ||
+      columns < 2 || rows < 2 || nodes.length !== columns * rows || spacingX <= 0 || spacingY <= 0) {
+      return { x: Number.NaN, y: Number.NaN };
+    }
+    const denominator = h[6] * referenceX + h[7] * referenceY + h[8];
+    if (!finite(denominator) || Math.abs(denominator) < 0.00000001) {
+      return { x: Number.NaN, y: Number.NaN };
+    }
+    const projectedX = (h[0] * referenceX + h[1] * referenceY + h[2]) / denominator;
+    const projectedY = (h[3] * referenceX + h[4] * referenceY + h[5]) / denominator;
+    const gridX = Math.max(0, Math.min(columns - 1,
+      (referenceX - nodes[0].referenceX) / spacingX));
+    const gridY = Math.max(0, Math.min(rows - 1,
+      (referenceY - nodes[0].referenceY) / spacingY));
+    const x0 = Math.floor(gridX);
+    const y0 = Math.floor(gridY);
+    const x1 = Math.min(columns - 1, x0 + 1);
+    const y1 = Math.min(rows - 1, y0 + 1);
+    const fx = gridX - x0;
+    const fy = gridY - y0;
+    const indices = [y0 * columns + x0, y0 * columns + x1, y1 * columns + x0, y1 * columns + x1];
+    const weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
+    let residualX = 0;
+    let residualY = 0;
+    let weightSum = 0;
+    for (let index = 0; index < indices.length; index += 1) {
+      const node = nodes[indices[index]];
+      const weight = weights[index] * Math.max(0, Math.min(1, node.confidence));
+      residualX += node.residualX * weight;
+      residualY += node.residualY * weight;
+      weightSum += weight;
+    }
+    return weightSum <= 0.0001
+      ? { x: projectedX, y: projectedY }
+      : { x: projectedX + residualX / weightSum, y: projectedY + residualY / weightSum };
+  }
   return {
     x: affine.a * referenceX + affine.b * referenceY + affine.tx,
     y: affine.c * referenceX + affine.d * referenceY + affine.ty
@@ -87,8 +146,8 @@ export function mapSourceFrameBrushPoint(
 }
 
 /**
- * 来源刷不能对无法证明安全的坐标关系做近似。四角在仿射下都位于来源帧内，
- * 即可证明整个轴对齐结果矩形都在凸的来源矩形内。
+ * 仿射模型检查四角即可证明凸域安全；单应 + 稠密残差按网格加密采样并校验全部
+ * 残差节点。执行阶段仍会对每个实际落笔像素做最终越界检查，二者共同构成失败关闭。
  */
 export function isSourceFrameBrushMappingSafe(
   resultWidth: number,
@@ -107,21 +166,32 @@ export function isSourceFrameBrushMappingSafe(
     !finite(affine.tx) || !finite(affine.ty) || !finite(tolerance) || tolerance < 0) {
     return false;
   }
-  const determinant = affine.a * affine.d - affine.b * affine.c;
-  if (Math.abs(determinant) < 0.000001) {
-    return false;
+  if (affine.mappingModel !== 'PROJECTIVE_DENSE') {
+    const determinant = affine.a * affine.d - affine.b * affine.c;
+    if (Math.abs(determinant) < 0.000001) return false;
   }
-  const corners: SourceFrameBrushPointMath[] = [
-    mapSourceFrameBrushPoint(0, 0, crop, affine),
-    mapSourceFrameBrushPoint(resultWidth - 1, 0, crop, affine),
-    mapSourceFrameBrushPoint(0, resultHeight - 1, crop, affine),
-    mapSourceFrameBrushPoint(resultWidth - 1, resultHeight - 1, crop, affine)
-  ];
-  for (let index = 0; index < corners.length; index += 1) {
-    const point = corners[index];
-    if (point.x < -tolerance || point.y < -tolerance ||
-      point.x > sourceWidth - 1 + tolerance || point.y > sourceHeight - 1 + tolerance) {
-      return false;
+  const samples = affine.mappingModel === 'PROJECTIVE_DENSE'
+    ? Math.max(17, Math.min(65, Math.max(affine.denseColumns ?? 0, affine.denseRows ?? 0) * 2 + 1)) : 2;
+  for (let sampleY = 0; sampleY < samples; sampleY += 1) {
+    const y = (resultHeight - 1) * sampleY / Math.max(1, samples - 1);
+    for (let sampleX = 0; sampleX < samples; sampleX += 1) {
+      const x = (resultWidth - 1) * sampleX / Math.max(1, samples - 1);
+      const point = mapSourceFrameBrushPoint(x, y, crop, affine);
+      if (!finite(point.x) || !finite(point.y) || point.x < -tolerance || point.y < -tolerance ||
+        point.x > sourceWidth - 1 + tolerance || point.y > sourceHeight - 1 + tolerance) {
+        return false;
+      }
+    }
+  }
+  const nodes = affine.denseNodes;
+  if (affine.mappingModel === 'PROJECTIVE_DENSE' && nodes !== undefined) {
+    for (let index = 0; index < nodes.length; index += 1) {
+      const resultX = nodes[index].referenceX - crop.x;
+      const resultY = nodes[index].referenceY - crop.y;
+      if (resultX < 0 || resultY < 0 || resultX > resultWidth - 1 || resultY > resultHeight - 1) continue;
+      const point = mapSourceFrameBrushPoint(resultX, resultY, crop, affine);
+      if (point.x < -tolerance || point.y < -tolerance ||
+        point.x > sourceWidth - 1 + tolerance || point.y > sourceHeight - 1 + tolerance) return false;
     }
   }
   return true;

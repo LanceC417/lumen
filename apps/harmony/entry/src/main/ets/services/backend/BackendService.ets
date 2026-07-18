@@ -27,6 +27,36 @@ export interface BackendIdentityRequest {
   authorization?: string;
 }
 
+export interface HuaweiIdentityExchangePayload {
+  deviceId: string;
+  authorizationCode: string;
+  idToken: string;
+  openId: string;
+  state: string;
+  nonce: string;
+}
+
+export interface IdentitySessionResponse {
+  userId: string;
+  accessToken: string;
+  expiresAt: string;
+}
+
+export interface HarmonyPurchaseVerificationPayload {
+  deviceId: string;
+  purchaseData: string;
+  source: 'purchase' | 'restore';
+}
+
+export interface HarmonyPurchaseVerificationResponse {
+  verified: boolean;
+  productId: string;
+  plan: 'pro_monthly' | 'pro_yearly';
+  orderId: string;
+  purchaseExpiresAt: string;
+  entitlement: SignedEntitlementToken;
+}
+
 interface BackendRawResult {
   responseText: string;
   errorMessage: string;
@@ -99,6 +129,70 @@ export class BackendService {
     } catch (_error) {
       return { errorMessage: '服务返回的权益信息暂时无法使用', statusCode: raw.statusCode };
     }
+  }
+
+  /** 账号授权码只能发给后端交换设备绑定会话，客户端不自行相信 OpenID。 */
+  static async exchangeHuaweiIdentity(
+    payload: HuaweiIdentityExchangePayload
+  ): Promise<BackendFetchResult<IdentitySessionResponse>> {
+    return BackendService.postValidated(
+      '/auth/huawei/exchange', payload, undefined,
+      (text: string): IdentitySessionResponse | undefined => BackendService.parseIdentitySession(text)
+    );
+  }
+
+  /** IAP purchaseData 上传服务端验证，只有响应里的服务端权益可以进入功能门禁。 */
+  static async verifyHarmonyPurchase(payload: HarmonyPurchaseVerificationPayload,
+    authorization: string): Promise<BackendFetchResult<HarmonyPurchaseVerificationResponse>> {
+    const headers: Record<string, string> = {
+      'x-device-id': payload.deviceId,
+      'Authorization': `Bearer ${authorization}`
+    };
+    return BackendService.postValidated(
+      '/billing/harmony/verify', payload, headers,
+      (text: string): HarmonyPurchaseVerificationResponse | undefined =>
+        BackendService.parsePurchaseVerification(text, payload.deviceId)
+    );
+  }
+
+  private static async postValidated<T>(path: string, payload: Object,
+    headers: Record<string, string> | undefined,
+    parse: (text: string) => T | undefined): Promise<BackendFetchResult<T>> {
+    if (!BackendService.isConfigured()) {
+      return { errorMessage: '服务尚未连接', statusCode: 0 };
+    }
+    const raw = await BackendService.requestString(
+      path, http.RequestMethod.POST, headers, JSON.stringify(payload)
+    );
+    if (raw.statusCode < 200 || raw.statusCode >= 300) {
+      return { errorMessage: raw.errorMessage, statusCode: raw.statusCode };
+    }
+    try {
+      const value = parse(raw.responseText);
+      return value === undefined
+        ? { errorMessage: '服务返回的商业状态无法验证', statusCode: raw.statusCode }
+        : { value, errorMessage: '', statusCode: raw.statusCode };
+    } catch (_error) {
+      return { errorMessage: '服务返回的商业状态无法验证', statusCode: raw.statusCode };
+    }
+  }
+
+  private static parseIdentitySession(text: string): IdentitySessionResponse | undefined {
+    const value = JSON.parse(text) as IdentitySessionResponse;
+    if (value.userId.trim().length < 3 || value.accessToken.split('.').length !== 2 ||
+      !Number.isFinite(Date.parse(value.expiresAt))) return undefined;
+    return value;
+  }
+
+  private static parsePurchaseVerification(text: string,
+    expectedDeviceId: string): HarmonyPurchaseVerificationResponse | undefined {
+    const value = JSON.parse(text) as HarmonyPurchaseVerificationResponse;
+    const entitlement = normalizeEntitlementToken(value.entitlement, expectedDeviceId);
+    if (value.verified !== true || value.productId.trim().length < 3 || value.orderId.trim().length < 3 ||
+      (value.plan !== 'pro_monthly' && value.plan !== 'pro_yearly') || entitlement === undefined ||
+      !Number.isFinite(Date.parse(value.purchaseExpiresAt))) return undefined;
+    value.entitlement = entitlement;
+    return value;
   }
 
   static async submitFeedback(

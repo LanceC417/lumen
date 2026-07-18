@@ -13,6 +13,7 @@
     "test": "pnpm test:harmony && pnpm --filter @lumen/backend test",
     "check": "pnpm architecture:check && pnpm typecheck && pnpm test",
     "security:check": "bash tools/check-no-secrets.sh",
+    "regression:validate": "node tools/validate-workflow-regression.mjs",
     "dev:backend": "pnpm --filter @lumen/backend dev",
     "dev:admin": "pnpm --filter @lumen/admin dev"
   },

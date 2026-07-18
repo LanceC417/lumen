@@ -3,16 +3,12 @@ import { RawOutputFormat } from '../../models/RawOutputContracts';
 
 export type RawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
 
-/**
- * 当前正式实现只接收 ImageKit 已经完成去马赛克/色彩处理后的 RGB PixelMap。
- * 这个枚举故意不出现 `SENSOR_LINEAR`：在真正的 Native RAW 引擎接管 Bayer/CFA
- * 之前，任何调用方都不能把 F16 存储格式等同于传感器线性数据。
- */
-export type RawDecoderBackend = 'IMAGEKIT_RENDERED_RGB';
+/** 区分 Native 传感器显影链路和仅用于元数据/兼容探测的系统 RGB 解码链路。 */
+export type RawDecoderBackend = 'LIBRAW_SENSOR_LINEAR' | 'IMAGEKIT_RENDERED_RGB';
 
-export type RawProcessingDomain = 'RENDERED_RGB_UNKNOWN_TRANSFER';
+export type RawProcessingDomain = 'SCENE_LINEAR_CAMERA_PROFILED_RGB' | 'RENDERED_RGB_UNKNOWN_TRANSFER';
 
-export type RawSourceSignalPrecisionStatus = 'UNVERIFIED';
+export type RawSourceSignalPrecisionStatus = 'VERIFIED' | 'UNVERIFIED';
 
 export type DngSensorEvidenceStatus =
   'NOT_INSPECTED' |
@@ -69,14 +65,15 @@ export interface RawDevelopmentCapability {
   preferredWorkingPrecision: RawWorkingPrecision;
   decoderBackend: RawDecoderBackend;
   processingDomain: RawProcessingDomain;
-  /** ImageKit 没有向应用暴露未处理 Bayer/CFA 平面。 */
+  /** Native LibRaw 解包后可以访问 CFA、黑白电平与相机色彩信息。 */
   sensorMosaicAccessible: boolean;
-  /** 当前实现没有可审计的 Lumen 黑白场/坏点/去马赛克/相机矩阵管线。 */
+  /** 解包、黑场扣除、去马赛克、相机白平衡/矩阵与高光重建均由固定版本引擎执行。 */
   sensorPipelineVerified: boolean;
-  /** 当前 RGB PixelMap 的传递函数没有被 ImageKit 契约声明为 scene-linear。 */
+  /** Native 基础 TIFF 使用线性 gamma；预览和导出均从同一基础像素派生。 */
   sceneLinearVerified: boolean;
-  /** RGBA_F16 只证明存储容器；不能证明来源保留了超过 8 位的有效信号。 */
+  /** 由 LibRaw 读取的源位深和 16-bit 基础 TIFF 共同验证。 */
   sourceSignalPrecisionVerified: boolean;
+  /** 引擎链路是否完备；正式发布还必须通过相机样片、性能和真机回归。 */
   fullRawMvpReady: boolean;
   maximumPixelMapBytes: number;
   maximumTileBytes: number;
@@ -203,7 +200,7 @@ export interface RawDevelopmentPreviewBaseRequest {
 
 export interface RawDevelopmentPreviewBaseResult {
   neutralPath: string;
-  /** EXIF 方向校正前的不可变 RGBA_8888 基础像素。 */
+  /** Native TIFF 已标准化方向的不可变 RGBA_8888 基础像素。 */
   pixels: Uint8Array;
   rawWidth: number;
   rawHeight: number;

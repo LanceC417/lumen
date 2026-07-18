@@ -7,11 +7,18 @@ import { registerMetricsRoutes } from "./routes/metrics";
 import { registerConfigRoutes } from "./routes/config";
 import { BackendStateRepository } from "./storage/backendStateRepository";
 import { FeedbackAttachmentStore } from "./storage/feedbackAttachmentStore";
+import { registerCommerceRoutes } from "./routes/commerce";
+import {
+  type CommerceVerificationProvider,
+  UnconfiguredCommerceVerificationProvider
+} from "./security/commerceVerification";
+import { HuaweiCommerceVerificationProvider } from "./security/huaweiCommerceVerificationProvider";
 
 export interface LumenServerOptions {
   env?: BackendEnv;
   clock?: () => Date;
   logger?: boolean;
+  commerceProvider?: CommerceVerificationProvider;
 }
 
 export function createLumenServer(options: LumenServerOptions = {}) {
@@ -46,8 +53,28 @@ export function createLumenServer(options: LumenServerOptions = {}) {
     identitySigningSecret: env.identitySigningSecret
   }, clock);
   void registerConfigRoutes(server, repository, env.adminToken, clock);
+  void registerCommerceRoutes(
+    server,
+    repository,
+    resolveCommerceProvider(options.commerceProvider, env),
+    {
+      entitlementSigningSecret: env.entitlementSigningSecret,
+      identitySigningSecret: env.identitySigningSecret
+    },
+    clock
+  );
 
   return server;
+}
+
+/** 测试可注入受控 Provider；生产环境则只在四项华为商业配置完整时启用正式验签。 */
+function resolveCommerceProvider(override: CommerceVerificationProvider | undefined,
+  env: BackendEnv): CommerceVerificationProvider {
+  if (override !== undefined) return override;
+  if (env.huaweiCommerce !== undefined) {
+    return new HuaweiCommerceVerificationProvider(env.huaweiCommerce);
+  }
+  return new UnconfiguredCommerceVerificationProvider();
 }
 
 export async function startServer() {

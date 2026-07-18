@@ -26,7 +26,10 @@ import {
   nonDngSensorEvidence,
   uninspectedDngSensorEvidence
 } from './DngSensorEvidenceMath';
-import { describeImageKitRawPipeline } from './RawPipelineEvidenceMath';
+import { describeNativeRawPipeline } from './RawPipelineEvidenceMath';
+import { NativeRawEngineService } from './NativeRawEngineService';
+import { createRawDevelopmentCapability } from './RawCapabilityFactory';
+import { NativeRawDecodeResult } from 'liblumen_raw.so';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
 import { isManagedRawOutputDirectory } from './RawManagedOutputMath';
 import {
@@ -143,31 +146,16 @@ export class RawDevelopmentService {
     const supportsDng = RawDevelopmentService.findSupportedMime(sourceFormats, DNG_MIME_TYPES) !== undefined;
     const supportsPng = RawDevelopmentService.findSupportedMime(outputFormats, PNG_MIME_TYPES) !== undefined;
     const supportsTiff = RawDevelopmentService.findSupportedMime(outputFormats, TIFF_MIME_TYPES) !== undefined;
-    const notes: string[] = [
-      'RAW 解码能力由当前设备的 ImageKit 编解码器决定，所有相机格式都必须逐文件做全尺寸探测。',
-      'ImageKit 只返回已处理 RGB PixelMap，没有公开未处理 Bayer/CFA 样本入口。',
-      'RGBA_F16 只代表工作缓冲存储格式，不证明来源有效精度、传感器线性或完整 RAW 色彩管线。',
-      'PNG/TIFF 只从真实文件头验证容器位深；来源有效精度未验证时不会标记为高位深成片。'
-    ];
-    return {
+    return createRawDevelopmentCapability({
       apiLevel: API_LEVEL,
       sourceFormats,
       outputFormats,
-      supportsDngByDeclaredMime: supportsDng,
-      supportsPngOutput: supportsPng,
-      supportsTiffOutput: supportsTiff,
-      preferredWorkingPrecision: 'RGBA_F16',
-      decoderBackend: 'IMAGEKIT_RENDERED_RGB',
-      processingDomain: 'RENDERED_RGB_UNKNOWN_TRANSFER',
-      sensorMosaicAccessible: false,
-      sensorPipelineVerified: false,
-      sceneLinearVerified: false,
-      sourceSignalPrecisionVerified: false,
-      fullRawMvpReady: false,
+      supportsDng,
+      supportsPng,
+      supportsTiff,
       maximumPixelMapBytes: MAXIMUM_PIXEL_MAP_BYTES,
-      maximumTileBytes: MAXIMUM_TILE_BYTES,
-      notes
-    };
+      maximumTileBytes: MAXIMUM_TILE_BYTES
+    });
   }
 
   static async probe(request: RawProbeRequest): Promise<RawProbeResult> {
@@ -198,7 +186,9 @@ export class RawDevelopmentService {
     const adjustments = RawDevelopmentService.normalizeAdjustments(request.adjustments);
     const warnings: string[] = [];
     let outputPath = '';
+    let nativeBasePath = '';
     let decoded: DecodedPixelMap | undefined = undefined;
+    let nativeSourceHandle: RawSourceHandle | undefined = undefined;
     const handle = RawDevelopmentService.openSource(request.uri);
 
     try {
@@ -224,12 +214,22 @@ export class RawDevelopmentService {
       RawDevelopmentService.emitProgress(onProgress, {
         stage: '解码', completed: 0, total: 1, message: '正在按原始像素尺寸解码 RAW'
       });
+      nativeBasePath = NativeRawEngineService.createTemporaryOutputPath(
+        request.context.cacheDir,
+        inspection.result.fileName
+      );
+      const nativeResult: NativeRawDecodeResult = await NativeRawEngineService.decodeToLinearTiff(
+        request.uri, nativeBasePath, false
+      );
+      const openedNativeSource = RawDevelopmentService.openSource(nativeBasePath);
+      nativeSourceHandle = openedNativeSource;
+      const nativeDimensions: RawDimensions = { width: nativeResult.width, height: nativeResult.height };
       decoded = await RawDevelopmentService.decodeFullResolution(
-        handle.source,
-        inspection.expectedDimensions,
+        openedNativeSource.source,
+        nativeDimensions,
         request.cancelToken
       );
-      RawDevelopmentService.verifyDecodedDimensions(decoded, inspection.expectedDimensions);
+      RawDevelopmentService.verifyDecodedDimensions(decoded, nativeDimensions);
       if (decoded.precision === 'RGBA_8888') {
         warnings.push('当前设备或内存预算未提供 F16 全尺寸工作图，本次显影工作精度为 8 位/通道。');
       }
@@ -249,7 +249,7 @@ export class RawDevelopmentService {
       RawDevelopmentService.emitProgress(onProgress, {
         stage: '方向校正', completed: 0, total: 1, message: '正在应用相机方向信息'
       });
-      await RawDevelopmentService.applyOrientation(decoded.pixelMap, inspection.result.orientation);
+      // LibRaw TIFF writer 已按相机方向写出标准方向，不能再次应用 EXIF 旋转。
       RawDevelopmentService.emitProgress(onProgress, {
         stage: '方向校正', completed: 1, total: 1, message: '方向信息已标准化'
       });
@@ -281,11 +281,14 @@ export class RawDevelopmentService {
         warnings.push('当前编码器不能直接写入 F16 工作图，已改用 RGBA_8888 全尺寸缓冲显影并编码。');
         await RawDevelopmentService.releasePixelMap(decoded.pixelMap);
         decoded = await RawDevelopmentService.decodeRgba8888(
-          handle.source,
-          inspection.expectedDimensions,
+          openedNativeSource.source,
+          { width: nativeResult.width, height: nativeResult.height },
           request.cancelToken
         );
-        RawDevelopmentService.verifyDecodedDimensions(decoded, inspection.expectedDimensions);
+        RawDevelopmentService.verifyDecodedDimensions(decoded, {
+          width: nativeResult.width,
+          height: nativeResult.height
+        });
         await RawDevelopmentService.processPixelMap(
           decoded.pixelMap,
           decoded.precision,
@@ -293,7 +296,6 @@ export class RawDevelopmentService {
           request.cancelToken,
           onProgress
         );
-        await RawDevelopmentService.applyOrientation(decoded.pixelMap, inspection.result.orientation);
         metadataResult = await RawDevelopmentService.encodePixelMap(
           decoded.pixelMap,
           outputPath,
@@ -314,7 +316,9 @@ export class RawDevelopmentService {
       });
       const encodedDescriptor = await RawDevelopmentService.inspectEncodedFile(outputPath);
       const outputContainerBits = encodedDescriptor.bitsPerChannel;
-      const pipelineEvidence = describeImageKitRawPipeline(decoded.precision, outputContainerBits);
+      const pipelineEvidence = describeNativeRawPipeline(
+        decoded.precision, nativeResult.sourceBits, outputContainerBits
+      );
       const workingBits = pipelineEvidence.workingStorageBitsPerChannel;
       warnings.push(...pipelineEvidence.warnings);
       if (outputContainerBits === undefined) {
@@ -369,14 +373,18 @@ export class RawDevelopmentService {
       if (decoded !== undefined) {
         await RawDevelopmentService.releasePixelMap(decoded.pixelMap);
       }
+      if (nativeSourceHandle !== undefined) {
+        await RawDevelopmentService.closeSource(nativeSourceHandle);
+      }
+      NativeRawEngineService.deleteTemporaryOutput(nativeBasePath);
       await RawDevelopmentService.closeSource(handle);
     }
   }
 
   /**
-   * 只执行一次真实 RAW 探测、低分辨率 ImageKit 解码与方向读取，并保存 neutral PNG。
-   * 返回的 pixels 保持 EXIF 方向校正前状态，使后续调参仍严格复用成片的
-   * “显影 -> 方向校正”顺序；RawPreviewService 会把它作为不可变 LRU 基础缓存。
+   * 只执行一次 Native RAW 半尺寸显影，再从线性 16-bit TIFF 生成 neutral PNG。
+   * LibRaw 写出的 TIFF 已标准化方向，返回 pixels 可被后续调参直接复用；
+   * RawPreviewService 会把它作为不可变 LRU 基础缓存，避免调节滑杆时重复去马赛克。
    */
   static async preparePreviewBase(
     request: RawDevelopmentPreviewBaseRequest,
@@ -393,6 +401,8 @@ export class RawDevelopmentService {
     let decoded: DecodedPixelMap | undefined = undefined;
     let temporaryPath = '';
     let finalPath = '';
+    let nativeBasePath = '';
+    let nativeSourceHandle: RawSourceHandle | undefined = undefined;
     const handle = RawDevelopmentService.openSource(request.uri);
     try {
       RawDevelopmentService.emitProgress(onProgress, {
@@ -402,11 +412,19 @@ export class RawDevelopmentService {
         handle.source, request.uri, request.fileName, false
       );
       warnings.push(...inspection.result.warnings);
-      warnings.push('预览使用低分辨率 RGBA_8888；最终颜色与细节以全分辨率显影为准。');
+      warnings.push('预览从 Native 半尺寸线性 TIFF 转为 RGBA_8888；最终细节以全分辨率显影为准。');
+      nativeBasePath = NativeRawEngineService.createTemporaryOutputPath(
+        request.context.cacheDir, `${request.outputKey}-preview`
+      );
+      const nativeResult: NativeRawDecodeResult = await NativeRawEngineService.decodeToLinearTiff(
+        request.uri, nativeBasePath, true
+      );
+      const openedNativeSource = RawDevelopmentService.openSource(nativeBasePath);
+      nativeSourceHandle = openedNativeSource;
       const target = fitRawPreviewSize(
-        inspection.expectedDimensions.width,
-        inspection.expectedDimensions.height,
-        inspection.result.orientation,
+        nativeResult.width,
+        nativeResult.height,
+        1,
         request.maximumLongEdge
       );
       if (target.rawWidth <= 0 || target.rawHeight <= 0) {
@@ -418,22 +436,20 @@ export class RawDevelopmentService {
         message: `正在解码 ${target.outputWidth} × ${target.outputHeight} RAW 基础预览`
       });
       decoded = await RawDevelopmentService.decodePreviewRgba8888(
-        handle.source, target, request.cancelToken
+        openedNativeSource.source, target, request.cancelToken
       );
-      const swapsAxes = inspection.result.orientation >= 5 && inspection.result.orientation <= 8;
-      const outputWidth = swapsAxes ? decoded.height : decoded.width;
-      const outputHeight = swapsAxes ? decoded.width : decoded.height;
+      const outputWidth = decoded.width;
+      const outputHeight = decoded.height;
       const basePixels = await RawDevelopmentService.readPreviewPixels(decoded.pixelMap, request.cancelToken);
       const clipping = analyzeRawPreviewClipping(basePixels);
       RawDevelopmentService.emitProgress(onProgress, {
         stage: '解码', completed: 1, total: 1,
-        message: `已完成 ${decoded.width} × ${decoded.height} 低分辨率真实解码`
+        message: `已完成 ${decoded.width} × ${decoded.height} Native RAW 基础预览`
       });
 
       RawDevelopmentService.emitProgress(onProgress, {
-        stage: '方向校正', completed: 0, total: 1, message: '正在生成未调整方向预览'
+        stage: '方向校正', completed: 0, total: 1, message: '正在确认 Native TIFF 标准方向'
       });
-      await RawDevelopmentService.applyOrientation(decoded.pixelMap, inspection.result.orientation);
       const outputInfo = await decoded.pixelMap.getImageInfo();
       if (outputInfo.size.width !== outputWidth || outputInfo.size.height !== outputHeight) {
         throw new RawDevelopmentError(
@@ -443,7 +459,7 @@ export class RawDevelopmentService {
         );
       }
       RawDevelopmentService.emitProgress(onProgress, {
-        stage: '方向校正', completed: 1, total: 1, message: '未调整 RAW 预览方向已标准化'
+        stage: '方向校正', completed: 1, total: 1, message: 'Native RAW 预览方向已标准化'
       });
 
       finalPath = RawDevelopmentService.createPreviewOutputPath(
@@ -474,7 +490,7 @@ export class RawDevelopmentService {
         pixels: basePixels,
         rawWidth: decoded.width,
         rawHeight: decoded.height,
-        orientation: inspection.result.orientation,
+        orientation: 1,
         width: outputWidth,
         height: outputHeight,
         sourceWidth: inspection.result.displayWidth,
@@ -494,6 +510,10 @@ export class RawDevelopmentService {
       if (decoded !== undefined) {
         await RawDevelopmentService.releasePixelMap(decoded.pixelMap);
       }
+      if (nativeSourceHandle !== undefined) {
+        await RawDevelopmentService.closeSource(nativeSourceHandle);
+      }
+      NativeRawEngineService.deleteTemporaryOutput(nativeBasePath);
       await RawDevelopmentService.closeSource(handle);
     }
   }
@@ -620,13 +640,12 @@ export class RawDevelopmentService {
     const exif = await RawDevelopmentService.readExif(source);
     const metadataValues = await RawDevelopmentService.readPreservedMetadata(source);
     const warnings: string[] = [
-      '相机解码、去马赛克与基础色彩由设备 ImageKit 完成；Lumen 只处理其返回的 RGB 工作图，不改写原始 RAW。',
-      'ImageKit 未声明该 RGB 为传感器 scene-linear；F16 只表示存储格式，来源有效精度仍未验证。'
+      '完整显影将由固定版本 LibRaw 读取传感器样本，并生成线性 16-bit TIFF 基础像素；原始 RAW 不会被改写。'
     ];
     if (dngSensorEvidence.status === 'COMPLETE_METADATA') {
       warnings.push(
         `已验证 DNG ${dngSensorEvidence.sensorBitsPerSample ?? 0}-bit ${dngSensorEvidence.cfaPattern ?? 'CFA'} ` +
-        '传感器标签，但当前 Lumen 管线尚未直读或处理这些 Bayer 样本。'
+        '传感器标签；完整显影会由 Native RAW 引擎直接消费对应样本。'
       );
     } else if (extension === 'dng') {
       warnings.push(`DNG 传感器标签未完成白名单验证：${dngSensorEvidence.reason}`);
@@ -639,7 +658,7 @@ export class RawDevelopmentService {
         RawDevelopmentService.verifyDecodedDimensions(decoded, expectedDimensions);
         verifiedPrecision = decoded.precision;
         if (decoded.precision === 'RGBA_8888') {
-          warnings.push('当前设备或内存预算只能提供真实 8 位/通道的全尺寸可编辑解码。');
+          warnings.push('系统兼容探测只能提供 8 位/通道全尺寸 RGB；该结果不代表 Native RAW 有效精度。');
         }
       } finally {
         await RawDevelopmentService.releasePixelMap(decoded.pixelMap);

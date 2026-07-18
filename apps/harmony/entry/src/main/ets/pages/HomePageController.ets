@@ -16,6 +16,7 @@ export interface HomePageBridge {
   importFile: () => void;
   importGallery: () => void;
   importClipboard: () => void;
+  importClipboardAuthorized: () => void;
   openNewCanvas: () => void;
   openBatchExport: () => void;
   openServiceStatus: () => void;
@@ -68,6 +69,7 @@ export class HomePageController {
     else if (id === 'import') bridge.importFile();
     else if (id === 'gallery') bridge.importGallery();
     else if (id === 'clipboard') bridge.importClipboard();
+    else if (id === 'clipboard-authorized') bridge.importClipboardAuthorized();
     else if (id === 'new-canvas') bridge.openNewCanvas();
     else if (id === 'batch-export') bridge.openBatchExport();
     else if (id === 'service-status') bridge.openServiceStatus();

@@ -696,7 +696,7 @@ export class SourceFrameBrushDocumentService {
     jobId: string, taskId: string, assetSetId: string, referenceAssetId: string,
     workflowKind: string): void {
     if (manifest === undefined || manifest === null || manifest.kind !== 'lumen-source-frame-alignment' ||
-      manifest.version !== 1 || manifest.jobId !== jobId || manifest.taskId !== taskId ||
+      (manifest.version !== 1 && manifest.version !== 2) || manifest.jobId !== jobId || manifest.taskId !== taskId ||
       manifest.assetSetId !== assetSetId || manifest.referenceAssetId !== referenceAssetId ||
       manifest.workflowKind !== workflowKind || !Number.isInteger(manifest.resultWidth) ||
       (manifest.outputColorProfile !== 'sRGB' && manifest.outputColorProfile !== 'Display-P3' &&
@@ -716,6 +716,18 @@ export class SourceFrameBrushDocumentService {
         !Number.isFinite(item.a) || !Number.isFinite(item.b) || !Number.isFinite(item.c) ||
         !Number.isFinite(item.d) || !Number.isFinite(item.tx) || !Number.isFinite(item.ty)) {
         throw new SourceFrameBrushError('PROVENANCE_MISSING', '来源帧像素配准清单包含无效或重复的来源');
+      }
+      if (manifest.version >= 2 && item.mappingModel !== 'AFFINE' && item.mappingModel !== 'PROJECTIVE_DENSE') {
+        throw new SourceFrameBrushError('PROVENANCE_MISSING', '来源帧像素配准清单缺少映射模型');
+      }
+      if (item.mappingModel === 'PROJECTIVE_DENSE' &&
+        (item.projectiveH === undefined || item.projectiveH.length !== 9 ||
+          item.denseColumns === undefined || item.denseRows === undefined ||
+          item.denseSpacingX === undefined || item.denseSpacingY === undefined ||
+          item.denseNodes === undefined || item.denseColumns < 2 || item.denseRows < 2 ||
+          item.denseSpacingX <= 0 || item.denseSpacingY <= 0 ||
+          item.denseNodes.length !== item.denseColumns * item.denseRows)) {
+        throw new SourceFrameBrushError('PROVENANCE_MISSING', '来源帧高级像素映射清单不完整');
       }
       seen.add(item.assetId);
     }

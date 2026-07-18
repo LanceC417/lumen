@@ -5,3 +5,4 @@ export * from "./contracts/feedback";
 export * from "./contracts/config";
 export * from "./contracts/health";
 export * from "./contracts/subscription";
+export * from "./contracts/commerce";

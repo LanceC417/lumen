@@ -16,9 +16,17 @@ export struct LumenServiceStatusDialog {
   @Prop analyticsEnabled: boolean = false;
   @Prop detailMessage: string = '';
   @Prop gated: boolean = false;
+  @Prop commerceBusy: boolean = false;
+  @Prop signedIn: boolean = false;
+  @Prop accountLabel: string = '';
+  @Prop commerceConfigured: boolean = false;
   onClose: () => void = () => {};
   onAnalyticsChange: (enabled: boolean) => void = (_enabled: boolean) => {};
   onRefresh: () => void = () => {};
+  onLogin: () => void = () => {};
+  onSubscribeMonthly: () => void = () => {};
+  onSubscribeYearly: () => void = () => {};
+  onRestore: () => void = () => {};
 
   private tokens(): LumenThemeTokens {
     return resolveLumenTheme(this.isDarkMode);
@@ -46,7 +54,7 @@ export struct LumenServiceStatusDialog {
         .height('100%')
         .backgroundColor(this.tokens().shadow)
         .onClick(() => {
-          if (!this.refreshing) {
+          if (!this.refreshing && !this.commerceBusy) {
             this.onClose();
           }
         })
@@ -102,6 +110,72 @@ export struct LumenServiceStatusDialog {
           .borderRadius(LUMEN_METRICS.radiusMd)
           .backgroundColor(this.tokens().panelStrong)
 
+          Column({ space: 10 }) {
+            Row() {
+              Column({ space: 3 }) {
+                Text('华为账号与订阅')
+                  .fontSize(LUMEN_METRICS.fontSm)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.tokens().textPrimary)
+                Text(this.signedIn ? this.accountLabel : '免费版无需登录；Pro 购买与恢复必须登录')
+                  .fontSize(LUMEN_METRICS.fontXs)
+                  .fontColor(this.tokens().textTertiary)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              if (!this.signedIn) {
+                Button(this.commerceBusy ? '正在登录' : '登录账号')
+                  .height(36)
+                  .fontSize(LUMEN_METRICS.fontSm)
+                  .fontColor(this.tokens().accentText)
+                  .borderRadius(LUMEN_METRICS.radiusSm)
+                  .backgroundColor(this.tokens().accent)
+                  .enabled(!this.commerceBusy)
+                  .onClick(() => this.onLogin())
+              }
+            }
+            .width('100%')
+
+            if (this.signedIn) {
+              Row({ space: 8 }) {
+                Button('月度 Pro')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(LUMEN_METRICS.fontSm)
+                  .fontColor(this.tokens().accentText)
+                  .borderRadius(LUMEN_METRICS.radiusSm)
+                  .backgroundColor(this.tokens().accent)
+                  .enabled(!this.commerceBusy && this.commerceConfigured)
+                  .onClick(() => this.onSubscribeMonthly())
+                Button('年度 Pro')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(LUMEN_METRICS.fontSm)
+                  .fontColor(this.tokens().accentText)
+                  .borderRadius(LUMEN_METRICS.radiusSm)
+                  .backgroundColor(this.tokens().accent)
+                  .enabled(!this.commerceBusy && this.commerceConfigured)
+                  .onClick(() => this.onSubscribeYearly())
+                Button('恢复购买')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(LUMEN_METRICS.fontSm)
+                  .fontColor(this.tokens().textPrimary)
+                  .borderRadius(LUMEN_METRICS.radiusSm)
+                  .backgroundColor(this.tokens().control)
+                  .enabled(!this.commerceBusy)
+                  .onClick(() => this.onRestore())
+              }
+              .width('100%')
+            }
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(LUMEN_METRICS.radiusMd)
+          .backgroundColor(this.tokens().panelStrong)
+
           Row({ space: 12 }) {
             Column({ space: 3 }) {
               Text('匿名产品事件')
@@ -147,7 +221,7 @@ export struct LumenServiceStatusDialog {
             .fontColor(this.tokens().accentText)
             .borderRadius(LUMEN_METRICS.radiusSm)
             .backgroundColor(this.tokens().accent)
-            .enabled(!this.refreshing)
+            .enabled(!this.refreshing && !this.commerceBusy)
             .onClick(() => this.onRefresh())
         }
         .width('100%')

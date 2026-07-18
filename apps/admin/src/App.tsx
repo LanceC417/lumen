@@ -5,6 +5,7 @@ import type {
   AnalyticsEventName,
   AnalyticsEventStage,
   AnalyticsWorkflowKind,
+  CommerceConfig,
   FeatureFlags,
   FeedbackRecord,
   FeedbackAttachmentRef,
@@ -19,6 +20,7 @@ import type {
 } from "@lumen/shared";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 import { ApiError, requestBlob, requestJson } from "./api";
+import { CommerceConfigFields } from "./components/CommerceConfigFields";
 import type {
   AdminAuditAction,
   AdminAuditRecord,
@@ -36,6 +38,7 @@ interface ConfigDraft {
   featureFlags: FeatureFlags;
   planLimits: Record<keyof PlanLimits, string>;
   watermarkText: string;
+  commerce: CommerceConfig;
 }
 
 interface PendingConfigPublish {
@@ -1600,6 +1603,11 @@ function ConfigPanel(props: ConfigPanelProps) {
         </section>
       </div>
 
+      <CommerceConfigFields
+        onChange={(commerce) => props.onDraftChange({ ...props.draft!, commerce })}
+        value={props.draft.commerce}
+      />
+
       <div className="sticky-actions">
         <p>{props.canPublish ? "发布前会显示实际差异并要求二次确认。" : "连接管理员口令后才可发布。"}</p>
         <div>
@@ -1757,11 +1765,20 @@ function createConfigDraft(config: RemoteConfig): ConfigDraft {
       freeMaxLayers: String(config.planLimits.freeMaxLayers),
       freeMaxExportLongEdge: String(config.planLimits.freeMaxExportLongEdge)
     },
-    watermarkText: config.watermarkText
+    watermarkText: config.watermarkText,
+    commerce: {
+      monthlyProductId: config.commerce?.monthlyProductId ?? "",
+      yearlyProductId: config.commerce?.yearlyProductId ?? ""
+    }
   };
 }
 
-function parseConfigDraft(draft: ConfigDraft): { featureFlags: FeatureFlags; planLimits: PlanLimits; watermarkText: string } | string {
+function parseConfigDraft(draft: ConfigDraft): {
+  featureFlags: FeatureFlags;
+  planLimits: PlanLimits;
+  watermarkText: string;
+  commerce: CommerceConfig;
+} | string {
   const parsedLimits = {} as PlanLimits;
   for (const key of Object.keys(planLimitLabels) as Array<keyof PlanLimits>) {
     const raw = draft.planLimits[key].trim();
@@ -1777,16 +1794,27 @@ function parseConfigDraft(draft: ConfigDraft): { featureFlags: FeatureFlags; pla
   if (draft.watermarkText.length > 100) {
     return "水印文字不能超过 100 个字符。";
   }
+  const productPattern = /^[A-Za-z0-9._-]{3,160}$/;
+  const monthlyProductId = draft.commerce.monthlyProductId.trim();
+  const yearlyProductId = draft.commerce.yearlyProductId.trim();
+  if ((monthlyProductId !== "" && !productPattern.test(monthlyProductId)) ||
+    (yearlyProductId !== "" && !productPattern.test(yearlyProductId))) {
+    return "订阅商品 ID 只能包含字母、数字、点、下划线和连字符，长度为 3 到 160。";
+  }
+  if (monthlyProductId !== "" && monthlyProductId === yearlyProductId) {
+    return "月度与年度订阅不能使用相同商品 ID。";
+  }
   return {
     featureFlags: { ...draft.featureFlags },
     planLimits: parsedLimits,
-    watermarkText: draft.watermarkText
+    watermarkText: draft.watermarkText,
+    commerce: { monthlyProductId, yearlyProductId }
   };
 }
 
 function buildConfigUpdate(
   current: RemoteConfig,
-  next: { featureFlags: FeatureFlags; planLimits: PlanLimits; watermarkText: string }
+  next: { featureFlags: FeatureFlags; planLimits: PlanLimits; watermarkText: string; commerce: CommerceConfig }
 ): PendingConfigPublish | null {
   const update: RemoteConfigUpdateRequest = { version: current.version + 1 };
   const changes: string[] = [];
@@ -1814,6 +1842,17 @@ function buildConfigUpdate(
   if (current.watermarkText !== next.watermarkText) {
     update.watermarkText = next.watermarkText;
     changes.push(`水印文字：${current.watermarkText || "（空）"} → ${next.watermarkText || "（空）"}`);
+  }
+  const currentMonthly = current.commerce?.monthlyProductId ?? "";
+  const currentYearly = current.commerce?.yearlyProductId ?? "";
+  if (currentMonthly !== next.commerce.monthlyProductId || currentYearly !== next.commerce.yearlyProductId) {
+    update.commerce = { ...next.commerce };
+    if (currentMonthly !== next.commerce.monthlyProductId) {
+      changes.push(`月度订阅商品：${currentMonthly || "（空）"} → ${next.commerce.monthlyProductId || "（空）"}`);
+    }
+    if (currentYearly !== next.commerce.yearlyProductId) {
+      changes.push(`年度订阅商品：${currentYearly || "（空）"} → ${next.commerce.yearlyProductId || "（空）"}`);
+    }
   }
   return changes.length === 0 ? null : { update, changes };
 }

@@ -74,6 +74,11 @@ export function buildNextConfig(
       ...current.planLimits,
       ...update.planLimits
     },
+    commerce: {
+      monthlyProductId: current.commerce?.monthlyProductId ?? "",
+      yearlyProductId: current.commerce?.yearlyProductId ?? "",
+      ...update.commerce
+    },
     watermarkText: update.watermarkText ?? current.watermarkText
   };
 }
@@ -131,6 +136,13 @@ function normalizeConfigUpdate(value: unknown): RemoteConfigUpdateRequest | unde
       return undefined;
     }
     update.planLimits = value.planLimits;
+  }
+  if (value.commerce !== undefined) {
+    if (!isRecord(value.commerce)) return undefined;
+    const allowedCommerce = new Set(["monthlyProductId", "yearlyProductId"]);
+    if (!Object.entries(value.commerce).every(([key, item]) =>
+      allowedCommerce.has(key) && typeof item === "string" && item.length <= 160)) return undefined;
+    update.commerce = value.commerce;
   }
   return update;
 }

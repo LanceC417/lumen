@@ -16,8 +16,6 @@ import {
   WorkflowRasterService
 } from './WorkflowRasterService';
 import {
-  calculateWorkflowPanoramaBounds,
-  classifyWorkflowPanoramaAxis,
   planWorkflowStripe,
   WORKFLOW_MAX_PANORAMA_OUTPUT_PIXELS
 } from './WorkflowStripeMath';
@@ -30,31 +28,36 @@ import {
 } from './WorkflowExecutionManifests';
 import {
   buildPanoramaSeamPath,
-  calculatePanoramaTransformBounds,
   estimatePanoramaPreparedPair,
-  invertPanoramaTransform,
   panoramaPhotometricGains,
   panoramaSeamCurrentWeight,
-  panoramaTransformPoint,
   preparePanoramaFeatures,
   rotatePanoramaPoses,
-  scalePanoramaPose,
   solvePanoramaGraph,
   PanoramaChannelStatistics,
   PanoramaGraphEdge,
   PanoramaGraphSolution,
   PanoramaPairEstimate,
-  PanoramaPoint,
   PanoramaPointMatch,
   PanoramaPreparedFeatures,
   PanoramaSeamPath,
   PanoramaSimilarityTransform,
   PanoramaTransformBounds
 } from './PanoramaAlignmentMath';
+import {
+  composeProjectiveTransforms,
+  invertProjectiveTransform,
+  mapProjectivePoint,
+  scaleProjectiveTransform,
+  solveProjectivePoseGraph,
+  ProjectiveGraphEdge,
+  ProjectivePoint as ProjectiveMapPoint,
+  ProjectiveTransform
+} from './ProjectiveAlignmentMath';
+import { PanoramaBlendService } from './PanoramaBlendService';
+import { PanoramaWarpStore } from './PanoramaWorkflowContracts';
 
 const MAX_PANORAMA_PIXELS: number = WORKFLOW_MAX_PANORAMA_OUTPUT_PIXELS;
-// 大图融合按固定行数主动让出事件循环，避免长时间独占 ArkTS 执行线程。
-const ROWS_PER_YIELD: number = 16;
 
 interface PanoramaGraphAttempt {
   referenceIndex: number;
@@ -62,15 +65,6 @@ interface PanoramaGraphAttempt {
   estimate: PanoramaPairEstimate;
 }
 
-interface PanoramaWarpStore {
-  frameIndex: number;
-  store: RawRasterStore;
-  pose: PanoramaSimilarityTransform;
-  inversePose: PanoramaSimilarityTransform;
-  bounds: PanoramaTransformBounds;
-  gains: PanoramaChannelStatistics;
-  seam?: PanoramaSeamPath;
-}
 
 /**
  * 全景专项执行器。
@@ -120,6 +114,8 @@ export class PanoramaWorkflowService {
           referenceIndex: referenceFrameIndex,
           currentIndex: currentFrameIndex,
           transform: estimate.transform,
+          projectiveTransform: estimate.projectiveTransform,
+          projectiveConfidence: estimate.projectiveConfidence,
           score: estimate.score,
           confidence: estimate.confidence,
           overlapRatio: estimate.overlapRatio,
@@ -161,16 +157,45 @@ export class PanoramaWorkflowService {
         true
       );
     }
+    const projectiveEdges = PanoramaWorkflowService.panoramaProjectiveEdges(edges, solution);
+    const projectiveSolution = solveProjectivePoseGraph(
+      prepared.descriptors.length, projectiveEdges, referenceIndex,
+      solution.renderOrder, solution.parentIndices
+    );
     const horizonDegrees = envelope.task.parameters.panoramaHorizonDegrees ?? 0;
     const thumbnailPoses = rotatePanoramaPoses(solution.poses, horizonDegrees * Math.PI / 180);
+    const horizonRadians = horizonDegrees * Math.PI / 180;
+    const horizonTransform: ProjectiveTransform = {
+      h: [Math.cos(horizonRadians), -Math.sin(horizonRadians), 0,
+        Math.sin(horizonRadians), Math.cos(horizonRadians), 0, 0, 0, 1]
+    };
+    const projectiveThumbnailPoses: ProjectiveTransform[] = [];
+    for (let poseIndex = 0; poseIndex < projectiveSolution.poses.length; poseIndex += 1) {
+      projectiveThumbnailPoses.push(composeProjectiveTransforms(
+        horizonTransform, projectiveSolution.poses[poseIndex]
+      ));
+    }
     const targetHeight = prepared.descriptors[referenceIndex].height;
     const coordinateScale = targetHeight / prepared.thumbnails[referenceIndex].height;
-    const fullPoses = thumbnailPoses.map((pose: PanoramaSimilarityTransform): PanoramaSimilarityTransform =>
-      scalePanoramaPose(pose, coordinateScale));
+    const fullPoses: ProjectiveTransform[] = [];
+    for (let poseIndex = 0; poseIndex < projectiveThumbnailPoses.length; poseIndex += 1) {
+      fullPoses.push(scaleProjectiveTransform(
+        projectiveThumbnailPoses[poseIndex], coordinateScale, coordinateScale,
+        coordinateScale, coordinateScale
+      ));
+    }
+    const fullSimilarityPoses = thumbnailPoses.map(
+      (pose: PanoramaSimilarityTransform): PanoramaSimilarityTransform => ({
+        a: pose.a,
+        b: pose.b,
+        tx: pose.tx * coordinateScale,
+        ty: pose.ty * coordinateScale
+      })
+    );
     const fullWidths = prepared.descriptors.map((descriptor: RasterDescriptor): number =>
       Math.max(1, Math.round(descriptor.width * targetHeight / descriptor.height)));
     const fullHeights = prepared.descriptors.map((_descriptor: RasterDescriptor): number => targetHeight);
-    const bounds = calculatePanoramaTransformBounds(fullPoses, fullWidths, fullHeights);
+    const bounds = PanoramaWorkflowService.calculateProjectiveBounds(fullPoses, fullWidths, fullHeights);
     WorkflowRasterService.assertPixelCount(bounds.width, bounds.height, MAX_PANORAMA_PIXELS, '全景输出');
     await WorkflowExecutionRuntimeService.report(
       context, envelope, 'solve', 1, 1,
@@ -213,8 +238,10 @@ export class PanoramaWorkflowService {
           frameIndex,
           store: storesByFrame[frameIndex] as RawRasterStore,
           pose,
-          inversePose: invertPanoramaTransform(pose),
-          bounds: calculatePanoramaTransformBounds([pose], [fullWidths[frameIndex]], [fullHeights[frameIndex]]),
+          inversePose: invertProjectiveTransform(pose),
+          bounds: PanoramaWorkflowService.calculateProjectiveBounds(
+            [pose], [fullWidths[frameIndex]], [fullHeights[frameIndex]]
+          ),
           gains: panoramaPhotometricGains(
             referenceStatistics, statisticsByFrame[frameIndex] as PanoramaChannelStatistics
           ),
@@ -227,7 +254,7 @@ export class PanoramaWorkflowService {
       const requestedProjection = envelope.task.parameters.panoramaProjection ?? 'auto';
       const effectiveProjection = requestedProjection === 'auto'
         ? (prepared.descriptors.length > 2 ? 'cylindrical' : 'perspective') : requestedProjection;
-      await PanoramaWorkflowService.composePanoramaGraphStriped(
+      await PanoramaBlendService.composePanoramaGraphStriped(
         context, envelope, warpStores, rawOutput, seamRawOutput, bounds,
         effectiveProjection, state
       );
@@ -261,7 +288,7 @@ export class PanoramaWorkflowService {
         context, envelope, deliveredSeamRaw, seamOutputPath, crop.width, crop.height, state
       );
       const manifestPath = PanoramaWorkflowService.writePanoramaAlignmentManifest(
-        envelope, prepared, attempts, solution, fullPoses, warpStores, bounds, crop,
+        envelope, prepared, attempts, solution, fullSimilarityPoses, fullPoses, warpStores, bounds, crop,
         effectiveProjection, coordinateScale, state
       );
       await WorkflowExecutionRuntimeService.report(
@@ -282,6 +309,76 @@ export class PanoramaWorkflowService {
     } finally {
       WorkflowExecutionRuntimeService.removeScratchFiles(scratchPaths);
     }
+  }
+
+  /** 相似图先负责稳健剔边和连通性，保留下来的边再进入 8 自由度单应图。 */
+  static panoramaProjectiveEdges(edges: PanoramaGraphEdge[],
+    solution: PanoramaGraphSolution): ProjectiveGraphEdge[] {
+    const result: ProjectiveGraphEdge[] = [];
+    for (let edgeIndex = 0; edgeIndex < edges.length; edgeIndex += 1) {
+      const edge = edges[edgeIndex];
+      let excluded = false;
+      for (let diagnosticIndex = 0; diagnosticIndex < solution.diagnostics.length; diagnosticIndex += 1) {
+        const diagnostic = solution.diagnostics[diagnosticIndex];
+        if (diagnostic.referenceIndex === edge.referenceIndex &&
+          diagnostic.currentIndex === edge.currentIndex) {
+          excluded = diagnostic.excluded;
+          break;
+        }
+      }
+      if (excluded) continue;
+      const fallback: ProjectiveTransform = {
+        h: [edge.transform.a, -edge.transform.b, edge.transform.tx,
+          edge.transform.b, edge.transform.a, edge.transform.ty, 0, 0, 1]
+      };
+      result.push({
+        referenceIndex: edge.referenceIndex,
+        currentIndex: edge.currentIndex,
+        transform: edge.projectiveTransform === undefined ? fallback : edge.projectiveTransform,
+        confidence: edge.projectiveTransform === undefined
+          ? edge.confidence * 0.65 : Math.max(edge.confidence, edge.projectiveConfidence),
+        inlierCount: edge.inlierCount
+      });
+    }
+    return result;
+  }
+
+  static calculateProjectiveBounds(poses: ProjectiveTransform[], widths: number[],
+    heights: number[]): PanoramaTransformBounds {
+    if (poses.length === 0 || poses.length !== widths.length || poses.length !== heights.length) {
+      throw new RangeError('Panorama projective bounds are incomplete');
+    }
+    let minimumX = Number.POSITIVE_INFINITY;
+    let minimumY = Number.POSITIVE_INFINITY;
+    let maximumX = Number.NEGATIVE_INFINITY;
+    let maximumY = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < poses.length; index += 1) {
+      const corners: ProjectiveMapPoint[] = [
+        { x: 0, y: 0 }, { x: widths[index], y: 0 },
+        { x: widths[index], y: heights[index] }, { x: 0, y: heights[index] }
+      ];
+      for (let cornerIndex = 0; cornerIndex < corners.length; cornerIndex += 1) {
+        const point = mapProjectivePoint(poses[index], corners[cornerIndex]);
+        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+          throw new RangeError('Panorama projective pose crosses infinity');
+        }
+        minimumX = Math.min(minimumX, point.x);
+        minimumY = Math.min(minimumY, point.y);
+        maximumX = Math.max(maximumX, point.x);
+        maximumY = Math.max(maximumY, point.y);
+      }
+    }
+    minimumX = Math.floor(minimumX);
+    minimumY = Math.floor(minimumY);
+    maximumX = Math.ceil(maximumX);
+    maximumY = Math.ceil(maximumY);
+    const width = maximumX - minimumX;
+    const height = maximumY - minimumY;
+    const pixelCount = width * height;
+    if (!Number.isSafeInteger(pixelCount) || width <= 0 || height <= 0) {
+      throw new RangeError('Panorama projective bounds are invalid');
+    }
+    return { minimumX, minimumY, maximumX, maximumY, width, height, pixelCount };
   }
 
   static panoramaCandidatePairs(prepared: PreparedRaster,
@@ -404,262 +501,6 @@ export class PanoramaWorkflowService {
     return Number.isFinite(value) ? value.toFixed(fractionDigits) : '不可用';
   }
 
-  static panoramaProjectionPoint(x: number, y: number, width: number, height: number,
-    bounds: PanoramaTransformBounds, projection: string, frameCount: number): PanoramaPoint {
-    if (projection === 'perspective') {
-      return { x: bounds.minimumX + x, y: bounds.minimumY + y };
-    }
-    const centerX = (width - 1) * 0.5;
-    const centerY = (height - 1) * 0.5;
-    const focal = Math.max(height * 0.75, width / Math.max(2.5, frameCount));
-    const maximumAngle = Math.atan(centerX / focal);
-    const angle = ((x - centerX) / Math.max(1, centerX)) * maximumAngle;
-    const sourceX = centerX + Math.tan(angle) * focal;
-    const verticalScale = projection === 'spherical'
-      ? Math.cos(angle) * Math.cos(((y - centerY) / Math.max(1, centerY)) * 0.35)
-      : Math.cos(angle);
-    const sourceY = centerY + (y - centerY) / Math.max(0.35, verticalScale);
-    return { x: bounds.minimumX + sourceX, y: bounds.minimumY + sourceY };
-  }
-
-  static panoramaProjectedOutputX(globalX: number, width: number, height: number,
-    bounds: PanoramaTransformBounds, projection: string, frameCount: number): number {
-    const perspectiveX = globalX - bounds.minimumX;
-    if (projection === 'perspective') {
-      return perspectiveX;
-    }
-    const centerX = (width - 1) * 0.5;
-    const focal = Math.max(height * 0.75, width / Math.max(2.5, frameCount));
-    const maximumAngle = Math.atan(centerX / focal);
-    const angle = Math.atan((perspectiveX - centerX) / focal);
-    return centerX + angle / Math.max(0.000001, maximumAngle) * centerX;
-  }
-
-  static panoramaSourceRowRange(store: PanoramaWarpStore, startRow: number, rowCount: number,
-    outputStartX: number, outputEndX: number, outputWidth: number, outputHeight: number,
-    bounds: PanoramaTransformBounds, projection: string, frameCount: number): number[] {
-    let minimumY = Number.POSITIVE_INFINITY;
-    let maximumY = Number.NEGATIVE_INFINITY;
-    const endRow = Math.min(outputHeight - 1, startRow + rowCount - 1);
-    const sampleXs = [
-      outputStartX,
-      outputStartX + (outputEndX - outputStartX) * 0.25,
-      outputStartX + (outputEndX - outputStartX) * 0.5,
-      outputStartX + (outputEndX - outputStartX) * 0.75,
-      outputEndX
-    ];
-    for (let rowIndex = 0; rowIndex < 2; rowIndex += 1) {
-      const y = rowIndex === 0 ? startRow : endRow;
-      for (let xIndex = 0; xIndex < sampleXs.length; xIndex += 1) {
-        const global = PanoramaWorkflowService.panoramaProjectionPoint(
-          sampleXs[xIndex], y, outputWidth, outputHeight, bounds, projection, frameCount
-        );
-        const source = panoramaTransformPoint(store.inversePose, global);
-        minimumY = Math.min(minimumY, source.y);
-        maximumY = Math.max(maximumY, source.y);
-      }
-    }
-    const start = Math.max(0, Math.floor(minimumY) - 2);
-    const end = Math.min(store.store.height, Math.ceil(maximumY) + 3);
-    return [start, end];
-  }
-
-  static samplePanoramaRawRows(source: Uint8Array, width: number, startRow: number,
-    rowCount: number, x: number, y: number, target: Float32Array): boolean {
-    if (x < 0 || y < startRow || x > width - 1 || y > startRow + rowCount - 1) {
-      return false;
-    }
-    const localY = y - startRow;
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(localY);
-    const x1 = Math.min(width - 1, x0 + 1);
-    const y1 = Math.min(rowCount - 1, y0 + 1);
-    const fx = x - x0;
-    const fy = localY - y0;
-    const topLeft = (y0 * width + x0) * 4;
-    const topRight = (y0 * width + x1) * 4;
-    const bottomLeft = (y1 * width + x0) * 4;
-    const bottomRight = (y1 * width + x1) * 4;
-    for (let channel = 0; channel < 4; channel += 1) {
-      const top = source[topLeft + channel] * (1 - fx) + source[topRight + channel] * fx;
-      const bottom = source[bottomLeft + channel] * (1 - fx) + source[bottomRight + channel] * fx;
-      target[channel] = top * (1 - fy) + bottom * fy;
-    }
-    return target[3] > 0.5;
-  }
-
-  static panoramaEdgeWeight(x: number, y: number, width: number, height: number): number {
-    const distance = Math.min(x, y, width - 1 - x, height - 1 - y);
-    return Math.max(0.03, Math.min(1, distance / Math.max(12, Math.min(72, Math.min(width, height) * 0.04))));
-  }
-
-  /**
-   * 高频差异决定接缝归属，宽羽化承载低频亮度过渡；它是有界内存的两尺度近似，
-   * 不宣称完整拉普拉斯金字塔。每帧均通过逆相似变换双线性 warp 后才进入融合。
-   */
-  static async composePanoramaGraphStriped(
-    context: common.Context,
-    envelope: WorkflowExecutionEnvelope,
-    stores: PanoramaWarpStore[],
-    rawOutput: string,
-    seamRawOutput: string,
-    bounds: PanoramaTransformBounds,
-    projection: string,
-    state: EngineCheckpointState
-  ): Promise<void> {
-    const plan = planWorkflowStripe(bounds.width, bounds.height, 24);
-    const stripeCount = Math.ceil(bounds.height / plan.rows);
-    let target: fileIo.File | undefined = undefined;
-    let seamTarget: fileIo.File | undefined = undefined;
-    try {
-      target = fileIo.openSync(
-        rawOutput, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-      );
-      seamTarget = fileIo.openSync(
-        seamRawOutput, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-      );
-      let completedStripes = 0;
-      for (let startRow = 0; startRow < bounds.height; startRow += plan.rows) {
-        const rowCount = Math.min(plan.rows, bounds.height - startRow);
-        const pixelCount = bounds.width * rowCount;
-        const accumR = new Float32Array(pixelCount);
-        const accumG = new Float32Array(pixelCount);
-        const accumB = new Float32Array(pixelCount);
-        const accumWeight = new Float32Array(pixelCount);
-        const seamEvidence = new Float32Array(pixelCount);
-        for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
-          const store = stores[storeIndex];
-          let startX = Math.floor(PanoramaWorkflowService.panoramaProjectedOutputX(
-            store.bounds.minimumX, bounds.width, bounds.height, bounds, projection, stores.length
-          )) - 3;
-          let endX = Math.ceil(PanoramaWorkflowService.panoramaProjectedOutputX(
-            store.bounds.maximumX, bounds.width, bounds.height, bounds, projection, stores.length
-          )) + 3;
-          if (startX > endX) {
-            const swap = startX;
-            startX = endX;
-            endX = swap;
-          }
-          startX = Math.max(0, startX);
-          endX = Math.min(bounds.width - 1, endX);
-          if (endX < startX) {
-            continue;
-          }
-          const sourceRows = PanoramaWorkflowService.panoramaSourceRowRange(
-            store, startRow, rowCount, startX, endX, bounds.width, bounds.height,
-            bounds, projection, stores.length
-          );
-          if (sourceRows[1] <= sourceRows[0]) {
-            continue;
-          }
-          const source = WorkflowExecutionRuntimeService.readRawRows(
-            store.store, sourceRows[0], sourceRows[1] - sourceRows[0]
-          );
-          WorkflowRasterService.assertWorkingBytes(
-            source.byteLength + pixelCount * 24, '全景 warp 条带'
-          );
-          const sample = new Float32Array(4);
-          for (let localY = 0; localY < rowCount; localY += 1) {
-            const outputY = startRow + localY;
-            for (let outputX = startX; outputX <= endX; outputX += 1) {
-              const global = PanoramaWorkflowService.panoramaProjectionPoint(
-                outputX, outputY, bounds.width, bounds.height, bounds, projection, stores.length
-              );
-              if (global.x < store.bounds.minimumX - 1 || global.x > store.bounds.maximumX + 1 ||
-                global.y < store.bounds.minimumY - 1 || global.y > store.bounds.maximumY + 1) {
-                continue;
-              }
-              const sourcePoint = panoramaTransformPoint(store.inversePose, global);
-              if (!PanoramaWorkflowService.samplePanoramaRawRows(
-                source, store.store.width, sourceRows[0], sourceRows[1] - sourceRows[0],
-                sourcePoint.x, sourcePoint.y, sample
-              )) {
-                continue;
-              }
-              const pixel = localY * bounds.width + outputX;
-              const red = Math.max(0, Math.min(255, sample[0] * store.gains.red));
-              const green = Math.max(0, Math.min(255, sample[1] * store.gains.green));
-              const blue = Math.max(0, Math.min(255, sample[2] * store.gains.blue));
-              let weight = PanoramaWorkflowService.panoramaEdgeWeight(
-                sourcePoint.x, sourcePoint.y, store.store.width, store.store.height
-              );
-              const seamWeight = panoramaSeamCurrentWeight(store.seam, global.x, global.y, 42);
-              weight *= 0.04 + seamWeight * 0.96;
-              const existingWeight = accumWeight[pixel];
-              if (existingWeight > 0.0001) {
-                const existingRed = WorkflowRasterService.linearToSrgb(accumR[pixel] / existingWeight) * 255;
-                const existingGreen = WorkflowRasterService.linearToSrgb(accumG[pixel] / existingWeight) * 255;
-                const existingBlue = WorkflowRasterService.linearToSrgb(accumB[pixel] / existingWeight) * 255;
-                const difference = (Math.abs(existingRed - red) + Math.abs(existingGreen - green) +
-                  Math.abs(existingBlue - blue)) / 3;
-                // 动态物体/近景视差处优先沿最小能量接缝单侧取样，静态低差异处宽羽化。
-                const agreement = 1 / (1 + difference * difference / (46 * 46));
-                weight *= 0.28 + agreement * 0.72;
-                if (store.seam !== undefined && seamWeight > 0.35 && seamWeight < 0.65) {
-                  seamEvidence[pixel] = Math.max(seamEvidence[pixel], 1 - Math.abs(seamWeight - 0.5) * 6.6);
-                }
-              }
-              accumR[pixel] += WorkflowRasterService.srgbToLinear(red / 255) * weight;
-              accumG[pixel] += WorkflowRasterService.srgbToLinear(green / 255) * weight;
-              accumB[pixel] += WorkflowRasterService.srgbToLinear(blue / 255) * weight;
-              accumWeight[pixel] += weight;
-            }
-            if (localY % ROWS_PER_YIELD === 0) {
-              await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
-            }
-          }
-        }
-        const output = new Uint8Array(pixelCount * 4);
-        const seamOutput = new Uint8Array(pixelCount * 4);
-        for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-          if (accumWeight[pixel] <= 0.0001) {
-            continue;
-          }
-          const offset = pixel * 4;
-          output[offset] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(accumR[pixel] / accumWeight[pixel]) * 255
-          );
-          output[offset + 1] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(accumG[pixel] / accumWeight[pixel]) * 255
-          );
-          output[offset + 2] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(accumB[pixel] / accumWeight[pixel]) * 255
-          );
-          output[offset + 3] = 255;
-          if (seamEvidence[pixel] > 0) {
-            seamOutput[offset] = 20;
-            seamOutput[offset + 1] = 220;
-            seamOutput[offset + 2] = 255;
-            seamOutput[offset + 3] = WorkflowRasterService.byte(seamEvidence[pixel] * 235);
-          }
-        }
-        WorkflowExecutionRuntimeService.writeAllBytes(target.fd, output);
-        WorkflowExecutionRuntimeService.writeAllBytes(seamTarget.fd, seamOutput);
-        completedStripes += 1;
-        await WorkflowExecutionRuntimeService.report(
-          context, envelope, 'seam', completedStripes, stripeCount,
-          `已完成 ${completedStripes} / ${stripeCount} 个全景 warp 与接缝条带`,
-          WorkflowRasterService.assetIds(envelope), [], state
-        );
-      }
-      fileIo.fsyncSync(target.fd);
-      fileIo.closeSync(target);
-      target = undefined;
-      fileIo.fsyncSync(seamTarget.fd);
-      fileIo.closeSync(seamTarget);
-      seamTarget = undefined;
-      WorkflowExecutionRuntimeService.assertRawSize(rawOutput, bounds.width, bounds.height, 4);
-      WorkflowExecutionRuntimeService.assertRawSize(seamRawOutput, bounds.width, bounds.height, 4);
-    } finally {
-      if (target !== undefined) {
-        try { fileIo.closeSync(target); } catch (_error) {}
-      }
-      if (seamTarget !== undefined) {
-        try { fileIo.closeSync(seamTarget); } catch (_error) {}
-      }
-    }
-  }
-
   static async findPanoramaRawContent(context: common.Context, envelope: WorkflowExecutionEnvelope,
     path: string, width: number, height: number, state: EngineCheckpointState): Promise<PanoramaRawCrop> {
     let minimumX = width;
@@ -742,7 +583,8 @@ export class PanoramaWorkflowService {
     prepared: PreparedRaster,
     attempts: PanoramaGraphAttempt[],
     solution: PanoramaGraphSolution,
-    poses: PanoramaSimilarityTransform[],
+    similarityPoses: PanoramaSimilarityTransform[],
+    projectivePoses: ProjectiveTransform[],
     stores: PanoramaWarpStore[],
     bounds: PanoramaTransformBounds,
     crop: PanoramaRawCrop,
@@ -752,7 +594,8 @@ export class PanoramaWorkflowService {
   ): string {
     const sourceRecords: PanoramaManifestSource[] = [];
     for (let index = 0; index < prepared.descriptors.length; index += 1) {
-      const pose = poses[index];
+      const similarityPose = similarityPoses[index];
+      const projectivePose = projectivePoses[index];
       let gains: PanoramaChannelStatistics = { red: 1, green: 1, blue: 1 };
       for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
         if (stores[storeIndex].frameIndex === index) {
@@ -765,7 +608,13 @@ export class PanoramaWorkflowService {
         displayName: prepared.descriptors[index].asset.displayName,
         sourceWidth: prepared.descriptors[index].width,
         sourceHeight: prepared.descriptors[index].height,
-        transform: { a: pose.a, b: pose.b, tx: pose.tx, ty: pose.ty },
+        transform: {
+          a: similarityPose.a,
+          b: similarityPose.b,
+          tx: similarityPose.tx,
+          ty: similarityPose.ty
+        },
+        projectiveTransform: { h: projectivePose.h.slice() },
         exposureWhiteBalanceGain: gains
       });
     }
@@ -789,6 +638,8 @@ export class PanoramaWorkflowService {
         matchCount: attempt.estimate.matchCount,
         inlierCount: attempt.estimate.inlierCount,
         confidence: attempt.estimate.confidence,
+        projectiveConfidence: attempt.estimate.projectiveConfidence,
+        projectiveModelUsed: attempt.estimate.projectiveTransform !== undefined,
         overlapRatio: attempt.estimate.overlapRatio,
         medianReprojectionResidualPixels: Number.isFinite(attempt.estimate.medianResidual)
           ? attempt.estimate.medianResidual * coordinateScale : null,
@@ -819,12 +670,12 @@ export class PanoramaWorkflowService {
     }
     const manifest: PanoramaAlignmentManifest = {
       kind: 'lumen-panorama-alignment',
-      version: 1,
+      version: 2,
       jobId: envelope.job.jobId,
       taskId: envelope.task.taskId,
       assetSetId: envelope.assetSet.assetSetId,
       referenceAssetId: envelope.task.referenceAssetId,
-      model: 'global-similarity-pose-graph',
+      model: 'robust-similarity-topology-plus-global-projective-pose-graph',
       projection,
       outputWidth: crop.width,
       outputHeight: crop.height,
@@ -839,9 +690,9 @@ export class PanoramaWorkflowService {
       pairDiagnostics: pairRecords,
       seams: seamRecords,
       limitations: [
-        '近景视差没有可靠的单一相似模型，需用接缝蒙版或控制点手动接管',
-        '当前采用全局相似姿态图，不宣称单应性、镜头联合标定或完整 bundle adjustment',
-        '融合为线性光宽羽化加高频内容差异抑制，不宣称完整拉普拉斯金字塔'
+        '近景视差无法由单一单应完全解释，仍需内容接缝或控制点接管',
+        '相似姿态图负责稳健连通与异常边剔除，保留边再进行全局单应迭代优化',
+        '融合采用受硬内存门禁约束的五层拉普拉斯金字塔，条带边界仍需标准样片检查'
       ],
       createdAt: new Date().toISOString()
     };

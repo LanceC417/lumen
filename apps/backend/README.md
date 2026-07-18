@@ -11,10 +11,22 @@ export ADMIN_TOKEN="$(openssl rand -base64 32)"
 export ENTITLEMENT_SIGNING_SECRET="$(openssl rand -base64 48)"
 export IDENTITY_SIGNING_SECRET="$(openssl rand -base64 48)"
 export LUMEN_DATA_FILE="$(pwd)/apps/backend/data/lumen-state.json"
+# 正式启用 Pro 时再注入以下四项，不能提交真实值。
+export HUAWEI_ACCOUNT_CLIENT_ID="<AGC App ID>"
+export HUAWEI_ACCOUNT_CLIENT_SECRET="<AGC App Secret>"
+export HUAWEI_ACCOUNT_REDIRECT_URI="<AGC 中配置的回调 URI>"
+export HUAWEI_IAP_PUBLIC_KEY_PEM="<AGC IAP 公钥 PEM>"
 pnpm --filter @lumen/backend dev
 ```
 
 三项密钥都没有默认值。`ADMIN_TOKEN` 至少 24 个字符，两个 HMAC 密钥至少 32 个字符；缺失或过短时服务会在监听端口前明确失败。生产环境必须分别生成不同值，并放入密钥管理服务，不得提交到仓库。
+
+四项华为商业配置必须同时存在。配置完整时，服务端使用 authorizationCode 调用华为官方 OAuth
+令牌端点，校验返回 ID Token 的受众、到期时间、nonce 和用户标识；IAP `purchaseData` 使用
+AGC 公钥验证 `PS256`/`RS256` compact JWS，并核对 `applicationUserName`、商品、订单和到期时间。
+通过单行环境变量注入 PEM 时，可以使用字面量 `\n` 表示换行，服务启动时会还原。
+缺少任意配置时商业接口返回 `503`，不会降级为信任客户端结果。正式发布前仍需用 AGC 沙箱账号、
+实际商品和平台返回的 JWS 完成联调。
 
 `LUMEN_DATA_FILE` 未配置时使用 `apps/backend/data/lumen-state.json`。状态更新采用同目录临时文件、`fsync` 和原子重命名，上一份合法状态保存在 `.bak`。启动时主文件损坏会从备份恢复；主文件和备份都不合法时拒绝启动，不会静默清空业务数据。该实现适合单进程 MVP；多实例部署前应迁移到事务数据库。
 
@@ -33,6 +45,8 @@ pnpm --filter @lumen/backend dev
 - `GET /admin/audit`：查询持久化的管理员变更审计，要求 `x-admin-token`。
 - `GET /entitlements/current`：读取当前设备权益，要求 `x-device-id`。
 - `POST /entitlements/refresh`：刷新权益，要求 `x-device-id` 与请求体 `deviceId` 一致。
+- `POST /auth/huawei/exchange`：服务端交换华为授权码并签发 24 小时设备绑定身份令牌。
+- `POST /billing/harmony/verify`：验签 IAP 订阅并签发设备绑定 Pro 权益；同账号最多 3 台活跃设备。
 - `POST /admin/entitlements/inspect`、`POST /admin/entitlements/grant`：查询或发放真实权益记录，要求 `x-admin-token`。
 
 匿名设备可在权益请求中提供 `x-anonymous-device-id`；未提供时，服务端使用权益 HMAC 密钥派生不可逆匿名标识。免费版无需登录。任何带 `userId` 的请求必须携带 `Authorization: Bearer <identity-token>`，服务端只信任令牌中的用户与设备绑定，不信任客户端请求体直接上传的用户身份。
@@ -58,4 +72,4 @@ pnpm --filter @lumen/backend test
 pnpm security:check
 ```
 
-测试覆盖密钥缺失失败、原子写入与备份恢复、反馈和事件跨重启持久化、管理接口鉴权、事件筛选与隐私拒绝、用户身份边界，以及权益 HMAC 签名校验。
+测试覆盖密钥缺失失败、原子写入与备份恢复、反馈和事件跨重启持久化、管理接口鉴权、事件筛选与隐私拒绝、用户身份边界、华为 OAuth 交换边界、IAP JWS 验签、防篡改、账号绑定，以及权益 HMAC 签名校验。

@@ -68,6 +68,10 @@ export class AppShellState {
   remoteAccessRefreshing: boolean = false;
   remoteAccessGateMessage: string = '';
   remoteAccessState: RemoteAccessSnapshot = EMPTY_REMOTE_ACCESS_SNAPSHOT;
+  commerceBusy: boolean = false;
+  signedInUserId: string = '';
+  identitySessionToken: string = '';
+  identitySessionExpiresAt: string = '';
   analyticsCollectionEnabled: boolean = false;
   sessionRecoveredMessage: string = '未恢复会话';
   showLeaveProjectDialog: boolean = false;

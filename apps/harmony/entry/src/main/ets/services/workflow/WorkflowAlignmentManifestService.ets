@@ -114,7 +114,7 @@ export class WorkflowAlignmentManifestService {
       const descriptor = prepared.descriptors[index];
       const offset = offsets[index];
       const affine = WorkflowRasterService.alignmentAffine(descriptor, offset);
-      sources.push({
+      const record: SourceFrameAlignmentTransform = {
         assetId: descriptor.asset.assetId,
         sourceWidth: descriptor.width,
         sourceHeight: descriptor.height,
@@ -127,12 +127,22 @@ export class WorkflowAlignmentManifestService {
         ty: affine.ty,
         score: offset.score,
         confidence: offset.confidence,
-        overlapRatio: offset.overlapRatio
-      });
+        overlapRatio: offset.overlapRatio,
+        mappingModel: offset.denseFlow === undefined ? 'AFFINE' : 'PROJECTIVE_DENSE'
+      };
+      if (offset.denseFlow !== undefined) {
+        record.projectiveH = offset.denseFlow.projective.h.slice();
+        record.denseColumns = offset.denseFlow.columns;
+        record.denseRows = offset.denseFlow.rows;
+        record.denseSpacingX = offset.denseFlow.spacingX;
+        record.denseSpacingY = offset.denseFlow.spacingY;
+        record.denseNodes = offset.denseFlow.nodes.slice();
+      }
+      sources.push(record);
     }
     const manifest: SourceFrameAlignmentManifest = {
       kind: 'lumen-source-frame-alignment',
-      version: 1,
+      version: 2,
       workflowKind,
       jobId: envelope.job.jobId,
       taskId: envelope.task.taskId,

@@ -1,0 +1,2 @@
+# LibRaw 按官方发布包原样固定，不用仓库格式化规则改写上游换行与空白。
+third_party/libraw/** -whitespace

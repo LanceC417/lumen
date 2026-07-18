@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describeImageKitRawPipeline } from
+import { describeImageKitRawPipeline, describeNativeRawPipeline } from
   '../entry/src/main/ets/services/raw/RawPipelineEvidenceMath.ts';
 import test, { describe } from 'node:test';
 
@@ -33,5 +33,19 @@ test('raw pipeline evidence 模块行为保持稳定', () => {
 
   assert.throws(() => describeImageKitRawPipeline('RGB_161616', 16), /Unsupported RAW/);
   assert.throws(() => describeImageKitRawPipeline('RGBA_F16', 0), /between 1 and 64/);
+
+  const native16 = describeNativeRawPipeline('RGBA_F16', 14, 16);
+  assert.equal(native16.decoderBackend, 'LIBRAW_SENSOR_LINEAR');
+  assert.equal(native16.processingDomain, 'SCENE_LINEAR_CAMERA_PROFILED_RGB');
+  assert.equal(native16.sourceSignalPrecisionStatus, 'VERIFIED');
+  assert.equal(native16.sensorPipelineVerified, true);
+  assert.equal(native16.sceneLinearVerified, true);
+  assert.equal(native16.outputEffectiveBitsPerChannel, 14);
+  assert.equal(native16.outputEffectiveBitDepthVerified, true);
+
+  const native8 = describeNativeRawPipeline('RGBA_8888', 14, 16);
+  assert.equal(native8.outputEffectiveBitsPerChannel, 8);
+  assert.match(native8.warnings.join('\n'), /RGBA_8888/);
+  assert.throws(() => describeNativeRawPipeline('RGBA_F16', 7, 16), /between 8 and 32/);
 });
 });

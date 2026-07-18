@@ -1,3 +1,11 @@
+import {
+  estimateProjectiveTransform
+} from './ProjectiveAlignmentMath.ts';
+import type {
+  ProjectivePointMatch,
+  ProjectiveTransform
+} from './ProjectiveAlignmentMath.ts';
+
 export interface PanoramaLumaImage {
   pixels: Float32Array;
   width: number;
@@ -26,6 +34,9 @@ export interface PanoramaPointMatch {
 
 export interface PanoramaPairEstimate {
   transform: PanoramaSimilarityTransform;
+  /** 可靠内点足够时的当前帧到参考帧单应；缺失表示必须使用相似变换回退。 */
+  projectiveTransform?: ProjectiveTransform;
+  projectiveConfidence: number;
   score: number;
   confidence: number;
   overlapRatio: number;
@@ -560,8 +571,21 @@ export function estimatePanoramaPreparedPair(reference: PanoramaPreparedFeatures
   } else if (confidence < 0.08 && manualMatches.length < 2) {
     rejectedReason = 'AMBIGUOUS_OR_REPEATED_TEXTURE';
   }
+  const projectiveMatches: ProjectivePointMatch[] = [];
+  for (let index = 0; index < inliers.length; index += 1) {
+    projectiveMatches.push({
+      source: { x: inliers[index].source.x, y: inliers[index].source.y },
+      target: { x: inliers[index].target.x, y: inliers[index].target.y },
+      weight: inliers[index].manual ? 4 : 1
+    });
+  }
+  const projective = estimateProjectiveTransform(projectiveMatches, 2.4, 520);
+  const projectiveAccepted = projective !== undefined && projective.inliers.length >= 6 &&
+    projective.confidence >= 0.16 && projective.p95Residual <= 3.4;
   return {
     transform: refined,
+    projectiveTransform: projectiveAccepted && projective !== undefined ? projective.transform : undefined,
+    projectiveConfidence: projectiveAccepted && projective !== undefined ? projective.confidence : 0,
     score: inlierRatio,
     confidence,
     overlapRatio,
@@ -578,6 +602,7 @@ export function estimatePanoramaPreparedPair(reference: PanoramaPreparedFeatures
 function rejectedPair(textureScore: number, matchCount: number, reason: string): PanoramaPairEstimate {
   return {
     transform: panoramaIdentityTransform(),
+    projectiveConfidence: 0,
     score: 0,
     confidence: 0,
     overlapRatio: 0,

@@ -113,7 +113,7 @@ export class ImportPageController {
     }
   }
 
-  async clipboard(bridge: ImportPageBridge): Promise<void> {
+  async clipboard(bridge: ImportPageBridge, temporarilyAuthorized: boolean = false): Promise<void> {
     if (!this.canStart(bridge)) return;
     const context = bridge.getContext();
     if (context === undefined) {
@@ -123,7 +123,10 @@ export class ImportPageController {
     bridge.state.activeImportAction = 'clipboard';
     bridge.state.importMessage = '正在读取剪贴板图片…';
     try {
-      const asset = await ClipboardImageImportService.importFirstImage(context as common.UIAbilityContext);
+      const abilityContext = context as common.UIAbilityContext;
+      const asset = temporarilyAuthorized
+        ? await ClipboardImageImportService.importFirstImageWithTemporaryAuthorization(abilityContext)
+        : await ClipboardImageImportService.importFirstImage(abilityContext);
       await this.publishResult(bridge, asset, '剪贴板导入已取消', 'clipboard');
     } catch (error) {
       bridge.state.importMessage = (error as Error).message;

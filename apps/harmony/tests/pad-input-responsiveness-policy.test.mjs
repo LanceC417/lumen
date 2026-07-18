@@ -245,8 +245,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'the Pad Dock must remain above the full-canvas gesture surface');
 
   const moduleProfile = source('../entry/src/main/module.json5');
-  assert.match(moduleProfile, /"deviceTypes"\s*:\s*\["tablet"\]/,
-    'the current optimization target must be a tablet-only package');
+  assert.match(moduleProfile, /"deviceTypes"\s*:\s*\["tablet",\s*"2in1"\]/,
+    'the native package must explicitly target both V1 device classes');
 
   const appProfile = source('../AppScope/app.json5');
   assert.match(appProfile, /"versionCode"\s*:\s*5/,

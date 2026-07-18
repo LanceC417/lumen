@@ -8,6 +8,12 @@ import type { BackendEnv } from "../config/env";
 import { verifyEntitlementTokenSignature } from "../security/entitlementSigner";
 import { createIdentitySessionToken } from "../security/identity";
 import { createLumenServer } from "../server";
+import type {
+  CommerceVerificationProvider,
+  HuaweiIdentityEvidence,
+  VerifiedHarmonyPurchase,
+  VerifiedHuaweiIdentity
+} from "../security/commerceVerification";
 
 const adminToken = "admin-token-value-with-24-chars";
 const entitlementSecret = "entitlement-secret-value-with-at-least-32-characters";
@@ -599,6 +605,204 @@ test("analytics rejects non-whitelisted, arbitrary, path, and URI properties", a
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("Huawei login and Harmony IAP evidence only unlock Pro after server verification", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lumen-commerce-test-"));
+  const env = createTestEnv(join(directory, "state.json"));
+  const provider = new TestCommerceProvider();
+  const server = createLumenServer({ env, logger: false, clock: () => fixedNow, commerceProvider: provider });
+  try {
+    const configured = await server.inject({
+      method: "POST",
+      url: "/admin/config",
+      headers: { "x-admin-token": adminToken },
+      payload: { version: 2, commerce: { yearlyProductId: "lumen-pro-yearly" } }
+    });
+    assert.equal(configured.statusCode, 200);
+    const exchange = await server.inject({
+      method: "POST",
+      url: "/auth/huawei/exchange",
+      payload: {
+        deviceId: "device-commerce-1",
+        authorizationCode: "authorization-code-1",
+        idToken: "header.payload.signature",
+        openId: "huawei-open-id-1",
+        state: "login-state-1",
+        nonce: "login-nonce-1"
+      }
+    });
+    assert.equal(exchange.statusCode, 200);
+    const session = exchange.json<{ userId: string; accessToken: string; expiresAt: string }>();
+    assert.equal(session.userId, "huawei-user-1");
+    assert.equal(session.accessToken.split(".").length, 2);
+
+    const unauthenticated = await server.inject({
+      method: "POST",
+      url: "/billing/harmony/verify",
+      headers: { "x-device-id": "device-commerce-1" },
+      payload: {
+        deviceId: "device-commerce-1",
+        purchaseData: "header.purchase.signature",
+        source: "purchase"
+      }
+    });
+    assert.equal(unauthenticated.statusCode, 401);
+
+    const verified = await server.inject({
+      method: "POST",
+      url: "/billing/harmony/verify",
+      headers: {
+        "x-device-id": "device-commerce-1",
+        authorization: `Bearer ${session.accessToken}`
+      },
+      payload: {
+        deviceId: "device-commerce-1",
+        purchaseData: "header.purchase.signature",
+        source: "restore"
+      }
+    });
+    assert.equal(verified.statusCode, 200);
+    const response = verified.json<{ verified: boolean; entitlement: SignedEntitlementToken }>();
+    assert.equal(response.verified, true);
+    assert.equal(response.entitlement.plan, "pro_yearly");
+    assert.equal(response.entitlement.userId, "huawei-user-1");
+    assert.equal(response.entitlement.deviceId, "device-commerce-1");
+    assert.equal(verifyEntitlementTokenSignature(response.entitlement, entitlementSecret), true);
+    assert.equal(provider.purchaseUserId, "huawei-user-1");
+
+    const restoredAgain = await server.inject({
+      method: "POST",
+      url: "/billing/harmony/verify",
+      headers: {
+        "x-device-id": "device-commerce-1",
+        authorization: `Bearer ${session.accessToken}`
+      },
+      payload: {
+        deviceId: "device-commerce-1",
+        purchaseData: "header.purchase.signature",
+        source: "restore"
+      }
+    });
+    assert.equal(restoredAgain.statusCode, 200);
+    assert.equal(restoredAgain.json<{ entitlement: SignedEntitlementToken }>().entitlement.entitlementVersion,
+      response.entitlement.entitlementVersion);
+
+    const secondDeviceExchange = await server.inject({
+      method: "POST",
+      url: "/auth/huawei/exchange",
+      payload: {
+        deviceId: "device-commerce-2",
+        authorizationCode: "authorization-code-2",
+        idToken: "header.payload.signature",
+        openId: "huawei-open-id-1",
+        state: "login-state-2",
+        nonce: "login-nonce-1"
+      }
+    });
+    const secondSession = secondDeviceExchange.json<{ accessToken: string }>();
+    const replayed = await server.inject({
+      method: "POST",
+      url: "/billing/harmony/verify",
+      headers: {
+        "x-device-id": "device-commerce-2",
+        authorization: `Bearer ${secondSession.accessToken}`
+      },
+      payload: {
+        deviceId: "device-commerce-2",
+        purchaseData: "header.purchase.signature",
+        source: "restore"
+      }
+    });
+    assert.equal(replayed.statusCode, 200);
+    assert.equal(replayed.json<{ entitlement: SignedEntitlementToken }>().entitlement.deviceId,
+      "device-commerce-2");
+
+    // Pro 支持 PC 与 Pad 等多端恢复，但必须限制活跃设备数，避免共享账号无限扩散权益。
+    const verifyAdditionalDevice = async (deviceNumber: number): Promise<number> => {
+      const deviceId = `device-commerce-${deviceNumber}`;
+      const deviceExchange = await server.inject({
+        method: "POST",
+        url: "/auth/huawei/exchange",
+        payload: {
+          deviceId,
+          authorizationCode: `authorization-code-${deviceNumber}`,
+          idToken: "header.payload.signature",
+          openId: "huawei-open-id-1",
+          state: `login-state-${deviceNumber}`,
+          nonce: "login-nonce-1"
+        }
+      });
+      assert.equal(deviceExchange.statusCode, 200);
+      const deviceSession = deviceExchange.json<{ accessToken: string }>();
+      const deviceRestore = await server.inject({
+        method: "POST",
+        url: "/billing/harmony/verify",
+        headers: {
+          "x-device-id": deviceId,
+          authorization: `Bearer ${deviceSession.accessToken}`
+        },
+        payload: {
+          deviceId,
+          purchaseData: "header.purchase.signature",
+          source: "restore"
+        }
+      });
+      return deviceRestore.statusCode;
+    };
+    assert.equal(await verifyAdditionalDevice(3), 200);
+    assert.equal(await verifyAdditionalDevice(4), 403);
+
+    const otherUserExchange = await server.inject({
+      method: "POST",
+      url: "/auth/huawei/exchange",
+      payload: {
+        deviceId: "device-commerce-other",
+        authorizationCode: "authorization-code-other",
+        idToken: "header.payload.signature",
+        openId: "huawei-open-id-other",
+        state: "login-state-other",
+        nonce: "login-nonce-1"
+      }
+    });
+    const otherUserSession = otherUserExchange.json<{ accessToken: string }>();
+    const crossAccountReplay = await server.inject({
+      method: "POST",
+      url: "/billing/harmony/verify",
+      headers: {
+        "x-device-id": "device-commerce-other",
+        authorization: `Bearer ${otherUserSession.accessToken}`
+      },
+      payload: {
+        deviceId: "device-commerce-other",
+        purchaseData: "header.purchase.signature",
+        source: "restore"
+      }
+    });
+    assert.equal(crossAccountReplay.statusCode, 409);
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+class TestCommerceProvider implements CommerceVerificationProvider {
+  purchaseUserId: string = "";
+
+  async verifyHuaweiIdentity(evidence: HuaweiIdentityEvidence): Promise<VerifiedHuaweiIdentity> {
+    assert.equal(evidence.nonce, "login-nonce-1");
+    return { userId: evidence.openId === "huawei-open-id-other" ? "huawei-user-other" : "huawei-user-1" };
+  }
+
+  async verifyHarmonyPurchase(_purchaseData: string,
+    expectedUserId: string): Promise<VerifiedHarmonyPurchase> {
+    this.purchaseUserId = expectedUserId;
+    return {
+      productId: "lumen-pro-yearly",
+      orderId: "harmony-order-1",
+      expiresAt: "2027-07-15T08:00:00.000Z"
+    };
+  }
+}
 
 function createTestEnv(dataFile: string): BackendEnv {
   return {

@@ -11,6 +11,22 @@ import {
 } from './WorkflowExecutionRuntimeService';
 import { AlignmentEstimate } from './MultiScaleAlignmentMath';
 import {
+  estimateDenseProjectiveFlow,
+  mapDenseFlowPoint,
+  scaleDenseFlowField,
+  DenseFlowField
+} from './DenseFlowAlignmentMath';
+import {
+  shrinkAdvancedAlignmentCropBounds,
+  shrinkCropForMaximum,
+  shrinkCropForMinimum
+} from './AdvancedAlignmentCropMath';
+import {
+  projectiveFromSimilarity,
+  scaleProjectiveTransform,
+  ProjectiveTransform
+} from './ProjectiveAlignmentMath';
+import {
   WorkflowTaskPoolError,
   WorkflowTaskPoolService
 } from './WorkflowTaskPoolService';
@@ -63,6 +79,9 @@ export interface TranslationOffset {
   confidence: number;
   overlapRatio: number;
   peakMargin: number;
+  /** 纹理充分时使用的完整单应 + 局部残差场；缺失时严格回退相似变换。 */
+  denseFlow?: DenseFlowField;
+  projective?: ProjectiveTransform;
 }
 export interface AlignmentAffine { a: number; b: number; c: number; d: number; tx: number; ty: number; }
 interface AlignmentCropBounds { left: number; top: number; right: number; bottom: number; }
@@ -264,6 +283,28 @@ export class WorkflowRasterService {
           overlapRatio: result.overlapRatio,
           peakMargin: result.peakMargin
         };
+        // 延时长序列不在 UI 线程追加网格求解；HDR、堆栈与银河等有限素材组
+        // 由规则块匹配补齐透视和局部形变，再换算到完整像素坐标供条带采样。
+        if (prepared.descriptors.length <= 32 && phase !== 'analyze') {
+          const initial = projectiveFromSimilarity(
+            reference.width, reference.height, result.dx, result.dy,
+            result.rotationRadians, result.scale
+          );
+          const dense = estimateDenseProjectiveFlow(reference, prepared.thumbnails[index], initial);
+          if (dense !== undefined && dense.confidence >= 0.24) {
+            const referenceScaleX = prepared.descriptors[referenceIndex].width / reference.width;
+            const referenceScaleY = prepared.descriptors[referenceIndex].height / reference.height;
+            const currentScaleX = prepared.descriptors[index].width / prepared.thumbnails[index].width;
+            const currentScaleY = prepared.descriptors[index].height / prepared.thumbnails[index].height;
+            const projective = scaleProjectiveTransform(
+              dense.projective, referenceScaleX, referenceScaleY, currentScaleX, currentScaleY
+            );
+            offsets[index].projective = projective;
+            offsets[index].denseFlow = scaleDenseFlowField(
+              dense, referenceScaleX, referenceScaleY, currentScaleX, currentScaleY, projective
+            );
+          }
+        }
         if (strictValidation) {
           WorkflowRasterService.validateAlignmentOffset(prepared, index, offsets[index]);
         }
@@ -374,69 +415,16 @@ export class WorkflowRasterService {
   static shrinkAlignmentCropBounds(bounds: AlignmentCropBounds,
     descriptor: RasterDescriptor, offset: TranslationOffset): void {
     const affine = WorkflowRasterService.alignmentAffine(descriptor, offset);
-    WorkflowRasterService.shrinkCropForMinimum(bounds, affine.a, affine.b, affine.tx, 0);
-    WorkflowRasterService.shrinkCropForMaximum(
+    shrinkCropForMinimum(bounds, affine.a, affine.b, affine.tx, 0);
+    shrinkCropForMaximum(
       bounds, affine.a, affine.b, affine.tx, descriptor.width - 1
     );
-    WorkflowRasterService.shrinkCropForMinimum(bounds, affine.c, affine.d, affine.ty, 0);
-    WorkflowRasterService.shrinkCropForMaximum(
+    shrinkCropForMinimum(bounds, affine.c, affine.d, affine.ty, 0);
+    shrinkCropForMaximum(
       bounds, affine.c, affine.d, affine.ty, descriptor.height - 1
     );
-  }
-
-  static shrinkCropForMinimum(bounds: AlignmentCropBounds,
-    coefficientX: number, coefficientY: number, constant: number, minimum: number): void {
-    const selectedX = coefficientX >= 0 ? bounds.left : bounds.right;
-    const selectedY = coefficientY >= 0 ? bounds.top : bounds.bottom;
-    const value = coefficientX * selectedX + coefficientY * selectedY + constant;
-    const deficit = minimum - value;
-    if (deficit <= 0) {
-      return;
-    }
-    const denominator = coefficientX * coefficientX + coefficientY * coefficientY;
-    if (denominator <= 0.0000001) {
-      bounds.left = bounds.right + 1;
-      return;
-    }
-    const changeX = deficit * Math.abs(coefficientX) / denominator;
-    const changeY = deficit * Math.abs(coefficientY) / denominator;
-    if (coefficientX >= 0) {
-      bounds.left += changeX;
-    } else {
-      bounds.right -= changeX;
-    }
-    if (coefficientY >= 0) {
-      bounds.top += changeY;
-    } else {
-      bounds.bottom -= changeY;
-    }
-  }
-
-  static shrinkCropForMaximum(bounds: AlignmentCropBounds,
-    coefficientX: number, coefficientY: number, constant: number, maximum: number): void {
-    const selectedX = coefficientX >= 0 ? bounds.right : bounds.left;
-    const selectedY = coefficientY >= 0 ? bounds.bottom : bounds.top;
-    const value = coefficientX * selectedX + coefficientY * selectedY + constant;
-    const excess = value - maximum;
-    if (excess <= 0) {
-      return;
-    }
-    const denominator = coefficientX * coefficientX + coefficientY * coefficientY;
-    if (denominator <= 0.0000001) {
-      bounds.left = bounds.right + 1;
-      return;
-    }
-    const changeX = excess * Math.abs(coefficientX) / denominator;
-    const changeY = excess * Math.abs(coefficientY) / denominator;
-    if (coefficientX >= 0) {
-      bounds.right -= changeX;
-    } else {
-      bounds.left += changeX;
-    }
-    if (coefficientY >= 0) {
-      bounds.bottom -= changeY;
-    } else {
-      bounds.top += changeY;
+    if (offset.denseFlow !== undefined) {
+      shrinkAdvancedAlignmentCropBounds(bounds, descriptor.width, descriptor.height, offset.denseFlow);
     }
   }
 
@@ -768,8 +756,16 @@ export class WorkflowRasterService {
             const referenceY = outputY + crop.y;
             for (let x = 0; x < crop.width; x += 1) {
               const referenceX = x + crop.x;
-              const sourceX = affine.a * referenceX + affine.b * referenceY + affine.tx;
-              const sourceY = affine.c * referenceX + affine.d * referenceY + affine.ty;
+              let sourceX = affine.a * referenceX + affine.b * referenceY + affine.tx;
+              let sourceY = affine.c * referenceX + affine.d * referenceY + affine.ty;
+              if (offsets[frameIndex].denseFlow !== undefined) {
+                const mapped = mapDenseFlowPoint(
+                  offsets[frameIndex].denseFlow as DenseFlowField,
+                  { x: referenceX, y: referenceY }
+                );
+                sourceX = mapped.x;
+                sourceY = mapped.y;
+              }
               const targetIndex = (localY * crop.width + x) * 4;
               if (WorkflowRasterService.sampleRgbaBilinear(
                 frame.pixels, frame.width, frame.height, sourceX, sourceY, sample

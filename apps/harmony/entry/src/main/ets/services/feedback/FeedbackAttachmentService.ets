@@ -50,7 +50,7 @@ export class FeedbackAttachmentService {
         waitUntilRenderFinished: true
       });
       packer = image.createImagePacker();
-      const buffer = await packer.packing(pixelMap, {
+      const buffer = await packer.packToData(pixelMap, {
         format: 'image/jpeg',
         quality: 80,
         needsPackProperties: false

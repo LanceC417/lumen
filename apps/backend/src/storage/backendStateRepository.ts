@@ -15,11 +15,14 @@ const STATE_SCHEMA_VERSION = 1;
 const MAX_FEEDBACK_RECORDS = 5_000;
 const MAX_ANALYTICS_EVENTS = 50_000;
 const MAX_ADMIN_AUDIT_RECORDS = 20_000;
+const MAX_VERIFIED_PURCHASES = 100_000;
+const MAX_PURCHASE_DEVICES_PER_USER = 3;
 
 export interface AdminAuditRecord {
   id: string;
   actorId: string;
-  action: "feedback.update" | "feedback.attachment.delete" | "config.update" | "entitlement.grant" | "entitlement.reset";
+  action: "feedback.update" | "feedback.attachment.delete" | "config.update" | "entitlement.grant" |
+    "entitlement.reset" | "purchase.verify";
   targetId: string;
   occurredAt: string;
   detail: Record<string, string | number | boolean>;
@@ -37,12 +40,34 @@ export interface EntitlementGrantRecord {
   reason?: string;
 }
 
+export interface VerifiedPurchaseRecord {
+  orderId: string;
+  productId: string;
+  userId: string;
+  /** 首次完成验签的设备，仅用于审计；同一账号允许在受限设备数内恢复购买。 */
+  deviceId: string;
+  plan: "pro_monthly" | "pro_yearly";
+  expiresAt: string;
+  verifiedAt: string;
+}
+
+/** 商业购买只能签发给已登录账号，不能复用允许匿名补偿的通用输入。 */
+export interface VerifiedPurchaseGrantInput {
+  deviceId: string;
+  userId: string;
+  plan: "pro_monthly" | "pro_yearly";
+  expiresAt: string;
+  reason: string;
+}
+
 export interface BackendPersistentState {
   schemaVersion: typeof STATE_SCHEMA_VERSION;
   feedback: FeedbackRecord[];
   analyticsEvents: AnalyticsEvent[];
   remoteConfig: RemoteConfig;
   entitlementGrants: EntitlementGrantRecord[];
+  /** 旧 V1 状态文件可能缺失；首次购买写入时原地补全。 */
+  verifiedPurchases?: VerifiedPurchaseRecord[];
   adminAudit: AdminAuditRecord[];
 }
 
@@ -286,6 +311,67 @@ export class BackendStateRepository {
     });
   }
 
+  /**
+   * 订单占用和权益签发必须处于同一原子提交。同一账号可在受控设备数内恢复同一订单，
+   * 其他账号、其他商品或其他套餐重放必须失败关闭，最终权益令牌仍绑定具体设备。
+   */
+  async upsertVerifiedPurchaseGrant(
+    purchase: VerifiedPurchaseRecord,
+    input: VerifiedPurchaseGrantInput,
+    now: string,
+    audit: AdminAuditRecord
+  ): Promise<EntitlementGrantRecord> {
+    return this.file.mutate((state) => {
+      const purchases = state.verifiedPurchases ?? [];
+      state.verifiedPurchases = purchases;
+      const existingPurchase = purchases.find((item) => item.orderId === purchase.orderId);
+      if (existingPurchase !== undefined &&
+        (existingPurchase.userId !== purchase.userId || existingPurchase.productId !== purchase.productId ||
+          existingPurchase.plan !== purchase.plan)) {
+        throw new Error("PURCHASE_ORDER_REPLAY");
+      }
+      const grantIndex = state.entitlementGrants.findIndex((grant) => (
+        grant.deviceId === input.deviceId && grant.userId === input.userId
+      ));
+      const current = state.entitlementGrants[grantIndex];
+      if (existingPurchase !== undefined && current !== undefined &&
+        current.plan === input.plan && current.expiresAt === input.expiresAt) {
+        return structuredClone(current);
+      }
+      if (current === undefined) {
+        const activeDevices = new Set<string>();
+        for (const grant of state.entitlementGrants) {
+          const active = grant.expiresAt === undefined || Date.parse(grant.expiresAt) > Date.parse(now);
+          if (grant.userId === input.userId && active) activeDevices.add(grant.deviceId);
+        }
+        if (!activeDevices.has(input.deviceId) && activeDevices.size >= MAX_PURCHASE_DEVICES_PER_USER) {
+          throw new Error("PURCHASE_DEVICE_LIMIT");
+        }
+      }
+      const next: EntitlementGrantRecord = {
+        deviceId: input.deviceId,
+        userId: input.userId,
+        plan: input.plan,
+        entitlementVersion: (current?.entitlementVersion ?? 0) + 1,
+        grantedAt: current?.grantedAt ?? now,
+        updatedAt: now,
+        expiresAt: input.expiresAt,
+        reason: input.reason
+      };
+      if (grantIndex < 0) state.entitlementGrants.push(next);
+      else state.entitlementGrants[grantIndex] = next;
+      if (existingPurchase === undefined) {
+        purchases.unshift(purchase);
+        if (purchases.length > MAX_VERIFIED_PURCHASES) purchases.length = MAX_VERIFIED_PURCHASES;
+      } else if (Date.parse(purchase.expiresAt) > Date.parse(existingPurchase.expiresAt)) {
+        existingPurchase.expiresAt = purchase.expiresAt;
+        existingPurchase.verifiedAt = purchase.verifiedAt;
+      }
+      appendAuditRecord(state, audit);
+      return structuredClone(next);
+    });
+  }
+
   async resetEntitlementGrantsForDevice(
     deviceId: string,
     reason: string | undefined,
@@ -343,9 +429,14 @@ function createInitialState(now: Date): BackendPersistentState {
         freeMaxLayers: 5,
         freeMaxExportLongEdge: 3000
       },
+      commerce: {
+        monthlyProductId: "",
+        yearlyProductId: ""
+      },
       watermarkText: "Lumen"
     },
     entitlementGrants: [],
+    verifiedPurchases: [],
     adminAudit: []
   };
 }
@@ -368,13 +459,16 @@ function isBackendPersistentState(value: unknown): value is BackendPersistentSta
     || !isRemoteConfig(value.remoteConfig)
     || !Array.isArray(value.entitlementGrants)
     || !value.entitlementGrants.every(isEntitlementGrantRecord)
+    || (value.verifiedPurchases !== undefined &&
+      (!Array.isArray(value.verifiedPurchases) || !value.verifiedPurchases.every(isVerifiedPurchaseRecord)))
     || !Array.isArray(value.adminAudit)
     || !value.adminAudit.every(isAdminAuditRecord)) {
     return false;
   }
   return value.feedback.length <= MAX_FEEDBACK_RECORDS
     && value.analyticsEvents.length <= MAX_ANALYTICS_EVENTS
-    && value.adminAudit.length <= MAX_ADMIN_AUDIT_RECORDS;
+    && value.adminAudit.length <= MAX_ADMIN_AUDIT_RECORDS
+    && (value.verifiedPurchases === undefined || value.verifiedPurchases.length <= MAX_VERIFIED_PURCHASES);
 }
 
 const feedbackTypes = new Set([
@@ -427,12 +521,14 @@ function isRemoteConfig(value: unknown): value is RemoteConfig {
     || !isIsoDate(value.updatedAt)
     || !isRecord(value.featureFlags)
     || !isRecord(value.planLimits)
+    || (value.commerce !== undefined && !isRecord(value.commerce))
     || typeof value.watermarkText !== "string"
     || value.watermarkText.length > 100) {
     return false;
   }
   const flags = value.featureFlags;
   const limits = value.planLimits;
+  const commerce = isRecord(value.commerce) ? value.commerce : {};
   return typeof flags.enableAdvancedAdjustments === "boolean"
     && typeof flags.enableMaskTools === "boolean"
     && typeof flags.enableLocalExport === "boolean"
@@ -441,7 +537,9 @@ function isRemoteConfig(value: unknown): value is RemoteConfig {
     && typeof flags.enableAiAgent === "boolean"
     && isBoundedNonNegativeInteger(limits.freeMaxProjects, 100_000)
     && isBoundedNonNegativeInteger(limits.freeMaxLayers, 100_000)
-    && isBoundedNonNegativeInteger(limits.freeMaxExportLongEdge, 100_000);
+    && isBoundedNonNegativeInteger(limits.freeMaxExportLongEdge, 100_000)
+    && optionalBoundedString(commerce.monthlyProductId, 160, true)
+    && optionalBoundedString(commerce.yearlyProductId, 160, true);
 }
 
 function isEntitlementGrantRecord(value: unknown): value is EntitlementGrantRecord {
@@ -461,6 +559,17 @@ function isEntitlementGrantRecord(value: unknown): value is EntitlementGrantReco
     || (isBoundedString(value.userId, 3, 160) && isIsoDate(value.expiresAt));
 }
 
+function isVerifiedPurchaseRecord(value: unknown): value is VerifiedPurchaseRecord {
+  return isRecord(value)
+    && isBoundedString(value.orderId, 3, 4096)
+    && isBoundedString(value.productId, 3, 160)
+    && isBoundedString(value.userId, 3, 160)
+    && isBoundedString(value.deviceId, 3, 160)
+    && (value.plan === "pro_monthly" || value.plan === "pro_yearly")
+    && isIsoDate(value.expiresAt)
+    && isIsoDate(value.verifiedAt);
+}
+
 function isAdminAuditRecord(value: unknown): value is AdminAuditRecord {
   return isRecord(value)
     && isBoundedString(value.id, 3, 200)
@@ -469,7 +578,8 @@ function isAdminAuditRecord(value: unknown): value is AdminAuditRecord {
       || value.action === "feedback.attachment.delete"
       || value.action === "config.update"
       || value.action === "entitlement.grant"
-      || value.action === "entitlement.reset")
+      || value.action === "entitlement.reset"
+      || value.action === "purchase.verify")
     && isBoundedString(value.targetId, 3, 200)
     && isIsoDate(value.occurredAt)
     && isRecord(value.detail)

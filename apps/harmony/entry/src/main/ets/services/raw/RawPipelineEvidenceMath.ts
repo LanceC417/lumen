@@ -1,7 +1,8 @@
 export type ParsedRawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
-export type ParsedRawDecoderBackend = 'IMAGEKIT_RENDERED_RGB';
-export type ParsedRawProcessingDomain = 'RENDERED_RGB_UNKNOWN_TRANSFER';
-export type ParsedRawSourceSignalPrecisionStatus = 'UNVERIFIED';
+export type ParsedRawDecoderBackend = 'LIBRAW_SENSOR_LINEAR' | 'IMAGEKIT_RENDERED_RGB';
+export type ParsedRawProcessingDomain = 'SCENE_LINEAR_CAMERA_PROFILED_RGB' |
+  'RENDERED_RGB_UNKNOWN_TRANSFER';
+export type ParsedRawSourceSignalPrecisionStatus = 'VERIFIED' | 'UNVERIFIED';
 
 export interface RawPipelineEvidenceDescriptor {
   decoderBackend: ParsedRawDecoderBackend;
@@ -62,6 +63,46 @@ export function describeImageKitRawPipeline(workingPrecision: ParsedRawWorkingPr
     outputContainerBitDepthVerified: outputContainerBitsPerChannel !== undefined,
     outputEffectiveBitsPerChannel: effectiveBits,
     outputEffectiveBitDepthVerified: effectiveBits !== undefined,
+    warnings
+  };
+}
+
+/** 固定版本 LibRaw 解包、线性 16-bit TIFF 与最终容器共同形成可审计的精度证据。 */
+export function describeNativeRawPipeline(workingPrecision: ParsedRawWorkingPrecision,
+  sourceBitsPerSample: number, outputContainerBitsPerChannel?: number): RawPipelineEvidenceDescriptor {
+  if (workingPrecision !== 'RGBA_F16' && workingPrecision !== 'RGBA_8888') {
+    throw new RangeError(`Unsupported RAW working precision: ${workingPrecision}`);
+  }
+  if (!Number.isInteger(sourceBitsPerSample) || sourceBitsPerSample < 8 || sourceBitsPerSample > 32) {
+    throw new RangeError('Native RAW source precision must be an integer between 8 and 32');
+  }
+  if (outputContainerBitsPerChannel !== undefined &&
+    (!Number.isInteger(outputContainerBitsPerChannel) || outputContainerBitsPerChannel <= 0 ||
+      outputContainerBitsPerChannel > 64)) {
+    throw new RangeError('Output container precision must be an integer between 1 and 64');
+  }
+  const storageBits = workingPrecision === 'RGBA_F16' ? 16 : 8;
+  const outputBits = outputContainerBitsPerChannel === undefined
+    ? undefined
+    : Math.min(sourceBitsPerSample, storageBits, outputContainerBitsPerChannel);
+  const warnings: string[] = [];
+  if (workingPrecision === 'RGBA_8888') {
+    warnings.push('当前设备把 Native 16-bit 基础 TIFF 降为 RGBA_8888 工作缓冲，最终有效精度上限为 8 位。');
+  }
+  if (outputContainerBitsPerChannel !== undefined && outputContainerBitsPerChannel < sourceBitsPerSample) {
+    warnings.push(`最终容器为 ${outputContainerBitsPerChannel} 位/通道，低于 RAW 源 ${sourceBitsPerSample} 位。`);
+  }
+  return {
+    decoderBackend: 'LIBRAW_SENSOR_LINEAR',
+    processingDomain: 'SCENE_LINEAR_CAMERA_PROFILED_RGB',
+    workingStorageBitsPerChannel: storageBits,
+    sourceSignalPrecisionStatus: 'VERIFIED',
+    sensorPipelineVerified: true,
+    sceneLinearVerified: true,
+    outputContainerBitsPerChannel,
+    outputContainerBitDepthVerified: outputContainerBitsPerChannel !== undefined,
+    outputEffectiveBitsPerChannel: outputBits,
+    outputEffectiveBitDepthVerified: outputBits !== undefined,
     warnings
   };
 }

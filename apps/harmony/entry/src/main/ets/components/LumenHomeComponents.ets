@@ -119,6 +119,74 @@ export struct LumenHomeActionTile {
 }
 
 /**
+ * 系统粘贴安全组件。只有 SUCCESS 回调拥有本次剪贴板内容的临时授权，因此业务导入
+ * 必须从该回调开始，不能用普通 Button 覆盖或转发点击。
+ */
+@Component
+export struct LumenPasteImageButton {
+  @Prop isDarkMode: boolean = true;
+  @Prop compact: boolean = false;
+  action: () => void = () => {};
+
+  private tokens(): LumenThemeTokens {
+    return resolveLumenTheme(this.isDarkMode);
+  }
+
+  build() {
+    PasteButton({
+      icon: PasteIconStyle.LINES,
+      text: PasteDescription.PASTE,
+      buttonType: ButtonType.Normal
+    })
+      .width(this.compact ? '100%' : 150)
+      .height(this.compact ? 48 : 44)
+      .iconSize(this.compact ? LUMEN_METRICS.iconSm : LUMEN_METRICS.iconMd)
+      .fontSize(LUMEN_METRICS.fontMd)
+      .fontColor(this.tokens().textSecondary)
+      .iconColor(this.tokens().icon)
+      .backgroundColor(this.compact ? Color.Transparent : this.tokens().control)
+      .borderRadius(LUMEN_METRICS.radiusSm)
+      .onClick((_event: ClickEvent, result: PasteButtonOnClickResult): void => {
+        if (result === PasteButtonOnClickResult.SUCCESS) {
+          this.action();
+        }
+      })
+  }
+}
+
+/** 首页大入口把说明和系统 PasteButton 分开，保证安全组件没有被装饰层遮挡。 */
+@Component
+export struct LumenPasteActionTile {
+  @Prop isDarkMode: boolean = true;
+  action: () => void = () => {};
+
+  private tokens(): LumenThemeTokens {
+    return resolveLumenTheme(this.isDarkMode);
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      LumenIcon({ name: 'copy', iconSize: 30, color: this.tokens().iconActive })
+      Text('从剪贴板创建')
+        .fontSize(LUMEN_METRICS.fontMd)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.tokens().textPrimary)
+      Text('仅在点击粘贴时读取')
+        .fontSize(LUMEN_METRICS.fontXs)
+        .fontColor(this.tokens().textTertiary)
+      LumenPasteImageButton({ isDarkMode: this.isDarkMode, action: this.action })
+    }
+    .width(210)
+    .height(186)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(LUMEN_METRICS.radiusMd)
+    .backgroundColor(this.tokens().panel)
+    .border({ width: 1, color: this.tokens().divider, style: BorderStyle.Dashed })
+    .margin({ right: LUMEN_METRICS.spaceLg, bottom: LUMEN_METRICS.spaceLg })
+  }
+}
+
+/**
  * 项目卡片是首页可复用的纯展示组件。打开、删除和复制仍由页面控制器处理，组件
  * 不直接访问仓储，便于以后单独做卡片截图测试或替换首页布局。
  */
@@ -295,7 +363,7 @@ export interface LumenHomeJobPresentation {
   menuItems: MenuElement[];
 }
 
-export type LumenHomeActionId = 'recent' | 'import' | 'gallery' | 'clipboard' | 'new-canvas' |
+export type LumenHomeActionId = 'recent' | 'import' | 'gallery' | 'clipboard' | 'clipboard-authorized' | 'new-canvas' |
   'batch-export' | 'service-status' | 'feedback';
 export type LumenHomeJobActionId = 'candidates' | 'save-video' | 'save-sequence' | 'save-image' |
   'open-project' | 'resume' | 'pause' | 'cancel';
@@ -333,8 +401,8 @@ export struct LumenHomeShell {
         .width('100%').margin({ top: 18, bottom: 6 })
       LumenHomeNavItem({ isDarkMode: this.isDarkMode, iconName: 'folder', label: '导入素材',
         action: (): void => this.onAction('import') })
-      LumenHomeNavItem({ isDarkMode: this.isDarkMode, iconName: 'copy', label: '粘贴图片',
-        action: (): void => this.onAction('clipboard') })
+      LumenPasteImageButton({ isDarkMode: this.isDarkMode, compact: true,
+        action: (): void => this.onAction('clipboard-authorized') })
       LumenHomeNavItem({ isDarkMode: this.isDarkMode, iconName: 'plus', label: '新建画布',
         action: (): void => this.onAction('new-canvas') })
       LumenHomeNavItem({ isDarkMode: this.isDarkMode, iconName: 'export', label: '批量导出',
@@ -408,8 +476,8 @@ export struct LumenHomeShell {
                   iconName: 'folder', detail: '系统文件选择器', action: (): void => this.onAction('import') })
                 LumenHomeActionTile({ isDarkMode: this.isDarkMode, title: '从图库选择',
                   iconName: 'plus', detail: '系统照片选择器', action: (): void => this.onAction('gallery') })
-                LumenHomeActionTile({ isDarkMode: this.isDarkMode, title: '从剪贴板粘贴',
-                  iconName: 'copy', detail: '读取本机图片', action: (): void => this.onAction('clipboard') })
+                LumenPasteActionTile({ isDarkMode: this.isDarkMode,
+                  action: (): void => this.onAction('clipboard-authorized') })
                 LumenHomeActionTile({ isDarkMode: this.isDarkMode, title: '新建空白画布',
                   iconName: 'plus', detail: '6000 × 4000 · sRGB',
                   action: (): void => this.onAction('new-canvas') })

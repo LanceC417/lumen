@@ -30,6 +30,31 @@ test('unsafe or singular source mappings are rejected before painting', () => {
   ), false);
 });
 
+test('来源刷按清单复现单应和局部残差，而不是退回旧仿射', () => {
+  const mapping = {
+    ...identity,
+    mappingModel: 'PROJECTIVE_DENSE',
+    projectiveH: [1, 0, 1, 0, 1, 1, 0, 0, 1],
+    denseColumns: 2,
+    denseRows: 2,
+    denseSpacingX: 4,
+    denseSpacingY: 4,
+    denseNodes: [
+      { referenceX: 0, referenceY: 0, residualX: 0.5, residualY: 0.25, confidence: 1 },
+      { referenceX: 4, referenceY: 0, residualX: 0.5, residualY: 0.25, confidence: 1 },
+      { referenceX: 0, referenceY: 4, residualX: 0.5, residualY: 0.25, confidence: 1 },
+      { referenceX: 4, referenceY: 4, residualX: 0.5, residualY: 0.25, confidence: 1 }
+    ]
+  };
+  assert.deepEqual(
+    mapSourceFrameBrushPoint(2, 1, { x: 0, y: 0, width: 4, height: 4 }, mapping),
+    { x: 3.5, y: 2.25 }
+  );
+  assert.equal(isSourceFrameBrushMappingSafe(
+    4, 4, 8, 8, { x: 0, y: 0, width: 4, height: 4 }, mapping
+  ), true);
+});
+
 test('source frame brush blends the selected aligned source and respects selection coverage', () => {
   const target = new Uint8Array([
     0, 0, 0, 255, 0, 0, 0, 255,

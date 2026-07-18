@@ -16,6 +16,19 @@ import {
   RemoteAccessPresentation
 } from '../services/backend/RemoteAccessMath';
 import { RemoteAccessService } from '../services/backend/RemoteAccessService';
+import {
+  BackendFetchResult,
+  BackendService,
+  HarmonyPurchaseVerificationResponse,
+  IdentitySessionResponse
+} from '../services/backend/BackendService';
+import { RemoteAccessRepositoryService } from '../services/backend/RemoteAccessRepositoryService';
+import { HuaweiAccountLoginResult, HuaweiAccountService } from '../services/account/HuaweiAccountService';
+import {
+  HarmonyPurchaseService,
+  LumenPurchaseEvidence,
+  LumenSubscriptionProductIds
+} from '../services/purchase/HarmonyPurchaseService';
 import { FeedbackOutboxService } from '../services/feedback/FeedbackOutboxService';
 import { OnboardingService } from '../services/onboarding/OnboardingService';
 import { AssetSetRepositoryService } from '../services/workflow/AssetSetRepositoryService';
@@ -99,12 +112,130 @@ export class AppShellPageController {
     shell.remoteAccessRefreshing = true;
     shell.remoteAccessGateMessage = '';
     try {
-      shell.remoteAccessState = await RemoteAccessService.refresh(context, LUMEN_APP_VERSION);
+      const authorization = shell.identitySessionToken === '' ? undefined : shell.identitySessionToken;
+      shell.remoteAccessState = await RemoteAccessService.refresh(
+        context, LUMEN_APP_VERSION, { authorization }
+      );
     } catch (_error) {
       shell.remoteAccessGateMessage = '状态刷新没有完成，已继续使用本机已有信息';
     } finally {
       shell.remoteAccessRefreshing = false;
     }
+  }
+
+  async login(context: common.Context | undefined, shell: AppShellState): Promise<void> {
+    if (shell.commerceBusy) return;
+    if (context === undefined || !BackendService.isConfigured()) {
+      shell.remoteAccessGateMessage = '账号服务尚未连接';
+      return;
+    }
+    shell.commerceBusy = true;
+    shell.remoteAccessGateMessage = '正在打开华为账号登录';
+    try {
+      const login: HuaweiAccountLoginResult = await HuaweiAccountService.login(context);
+      const result: BackendFetchResult<IdentitySessionResponse> = await BackendService.exchangeHuaweiIdentity({
+        deviceId: shell.remoteAccessState.deviceId,
+        authorizationCode: login.authorizationCode,
+        idToken: login.idToken,
+        openId: login.openId,
+        state: login.state,
+        nonce: login.nonce
+      });
+      if (result.value === undefined) throw new Error(result.errorMessage);
+      shell.signedInUserId = result.value.userId;
+      shell.identitySessionToken = result.value.accessToken;
+      shell.identitySessionExpiresAt = result.value.expiresAt;
+      shell.remoteAccessGateMessage = '账号已登录，正在同步权益';
+      shell.remoteAccessState = await RemoteAccessService.refresh(
+        context, LUMEN_APP_VERSION, { authorization: result.value.accessToken }
+      );
+      shell.remoteAccessGateMessage = '账号与权益已同步';
+    } catch (error) {
+      shell.remoteAccessGateMessage = (error as Error).message;
+    } finally {
+      shell.commerceBusy = false;
+    }
+  }
+
+  async purchase(context: common.Context | undefined, shell: AppShellState,
+    period: 'monthly' | 'yearly'): Promise<void> {
+    if (shell.commerceBusy) return;
+    const productIds = this.commerceProductIds(shell);
+    if (context === undefined || productIds === undefined || !this.hasIdentitySession(shell)) {
+      shell.remoteAccessGateMessage = productIds === undefined
+        ? 'AppGallery 订阅商品尚未配置' : '请先登录华为账号';
+      return;
+    }
+    shell.commerceBusy = true;
+    shell.remoteAccessGateMessage = '正在打开 AppGallery 订阅';
+    try {
+      const evidence = await HarmonyPurchaseService.purchase(
+        context as common.UIAbilityContext,
+        period === 'monthly' ? productIds.monthly : productIds.yearly,
+        shell.signedInUserId
+      );
+      await this.verifyPurchaseEvidence(context, shell, evidence);
+      shell.remoteAccessGateMessage = '订阅已验证，Pro 权益已更新';
+    } catch (error) {
+      shell.remoteAccessGateMessage = (error as Error).message;
+    } finally {
+      shell.commerceBusy = false;
+    }
+  }
+
+  async restorePurchases(context: common.Context | undefined, shell: AppShellState): Promise<void> {
+    if (shell.commerceBusy) return;
+    if (context === undefined || !this.hasIdentitySession(shell)) {
+      shell.remoteAccessGateMessage = '请先登录华为账号再恢复购买';
+      return;
+    }
+    shell.commerceBusy = true;
+    shell.remoteAccessGateMessage = '正在查询 AppGallery 订阅记录';
+    try {
+      const evidence = await HarmonyPurchaseService.restore(context as common.UIAbilityContext);
+      if (evidence.length === 0) throw new Error('当前华为账号没有可恢复的订阅');
+      let verifiedCount = 0;
+      for (let index = 0; index < evidence.length; index += 1) {
+        await this.verifyPurchaseEvidence(context, shell, evidence[index]);
+        verifiedCount += 1;
+      }
+      shell.remoteAccessGateMessage = `已恢复 ${verifiedCount} 条有效订阅记录`;
+    } catch (error) {
+      shell.remoteAccessGateMessage = (error as Error).message;
+    } finally {
+      shell.commerceBusy = false;
+    }
+  }
+
+  private async verifyPurchaseEvidence(context: common.Context, shell: AppShellState,
+    evidence: LumenPurchaseEvidence): Promise<void> {
+    const result: BackendFetchResult<HarmonyPurchaseVerificationResponse> =
+      await BackendService.verifyHarmonyPurchase({
+        deviceId: shell.remoteAccessState.deviceId,
+        purchaseData: evidence.purchaseData,
+        source: evidence.source
+      }, shell.identitySessionToken);
+    if (result.value === undefined) throw new Error(result.errorMessage);
+    const now = new Date().toISOString();
+    shell.remoteAccessState.entitlement = result.value.entitlement;
+    shell.remoteAccessState.entitlementSource = 'network';
+    shell.remoteAccessState.entitlementReceivedAt = now;
+    shell.remoteAccessState.latestObservedAt = now;
+    shell.remoteAccessState.status = 'online';
+    shell.remoteAccessState.message = '订阅与权益已由服务端验证';
+    RemoteAccessRepositoryService.save(context, shell.remoteAccessState);
+  }
+
+  private commerceProductIds(shell: AppShellState): LumenSubscriptionProductIds | undefined {
+    const commerce = shell.remoteAccessState.config?.commerce;
+    if (commerce === undefined || commerce.monthlyProductId.trim() === '' ||
+      commerce.yearlyProductId.trim() === '') return undefined;
+    return { monthly: commerce.monthlyProductId, yearly: commerce.yearlyProductId };
+  }
+
+  private hasIdentitySession(shell: AppShellState): boolean {
+    return shell.signedInUserId !== '' && shell.identitySessionToken !== '' &&
+      Date.parse(shell.identitySessionExpiresAt) > Date.now();
   }
 
   completeOnboarding(context: common.Context | undefined, shell: AppShellState,
