@@ -13,6 +13,11 @@
     "test": "pnpm test:harmony && pnpm --filter @lumen/backend test",
     "check": "pnpm architecture:check && pnpm typecheck && pnpm test",
     "security:check": "bash tools/check-no-secrets.sh",
+    "licenses:check": "node tools/check-third-party-notices.mjs",
+    "harmony:build:verify": "node tools/verify-harmony-build.mjs",
+    "release:check": "pnpm check && pnpm security:check && pnpm licenses:check && pnpm --filter @lumen/backend build && pnpm --filter @lumen/admin build && pnpm harmony:build:verify",
+    "regression:template": "node tools/workflow-regression-report.mjs template",
+    "regression:report": "node tools/workflow-regression-report.mjs build",
     "regression:validate": "node tools/validate-workflow-regression.mjs",
     "dev:backend": "pnpm --filter @lumen/backend dev",
     "dev:admin": "pnpm --filter @lumen/admin dev"

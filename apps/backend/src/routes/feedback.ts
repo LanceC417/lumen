@@ -14,7 +14,7 @@ import type {
 } from "@lumen/shared";
 import { adminCredentialId, hasValidAdminToken } from "../security/adminAuth";
 import { RequestIdentityError, resolveRequestIdentity } from "../security/identity";
-import type { BackendStateRepository } from "../storage/backendStateRepository";
+import type { BackendRepository } from "../storage/backendStateRepository";
 import {
   FeedbackAttachmentStore,
   FeedbackAttachmentValidationError,
@@ -44,7 +44,7 @@ const feedbackStatuses = new Set<FeedbackStatus>([
 
 export async function registerFeedbackRoutes(
   server: FastifyInstance,
-  repository: BackendStateRepository,
+  repository: BackendRepository,
   attachmentStore: FeedbackAttachmentStore,
   adminToken: string,
   identitySigningSecret: string,

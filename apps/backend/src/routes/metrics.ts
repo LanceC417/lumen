@@ -3,8 +3,6 @@ import type {
   AdminAnalyticsEventQuery,
   AdminAnalyticsEventsResponse,
   AnalyticsEvent,
-  AnalyticsEventName,
-  DashboardSummary
 } from "@lumen/shared";
 import { hasValidAdminToken } from "../security/adminAuth";
 import {
@@ -15,11 +13,11 @@ import {
   normalizeAnalyticsEvent,
   projectAdminAnalyticsEvent
 } from "../security/analyticsPolicy";
-import type { BackendStateRepository } from "../storage/backendStateRepository";
+import type { BackendRepository } from "../storage/backendStateRepository";
 
 export async function registerMetricsRoutes(
   server: FastifyInstance,
-  repository: BackendStateRepository,
+  repository: BackendRepository,
   adminToken: string,
   clock: () => Date = () => new Date()
 ) {
@@ -39,29 +37,8 @@ export async function registerMetricsRoutes(
       return reply.code(401).send({ error: "管理员鉴权失败" });
     }
 
-    const [events, feedbackCounts] = await Promise.all([
-      repository.getAnalyticsEvents(),
-      repository.getFeedbackCounts()
-    ]);
-    const now = clock();
-    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const weekStart = dayStart - 6 * 24 * 60 * 60 * 1_000;
-
-    const response: DashboardSummary = {
-      // 当前没有可信下载渠道数据源，明确保持 0，不用 app_open 伪装下载量。
-      downloads: 0,
-      dau: countUniqueDevices(events, "app_open", dayStart),
-      wau: countUniqueDevices(events, "app_open", weekStart),
-      feedbackCount: feedbackCounts.total,
-      openFeedbackCount: feedbackCounts.open,
-      crashCount: countEvents(events, "crash_report"),
-      rawImportFailures: countEvents(events, "raw_import_failed"),
-      workflowFailures: countEvents(events, "workflow_failed"),
-      deliveryFailures: countEvents(events, "delivery_failed"),
-      proTrials: countEvents(events, "subscription_trial_start"),
-      proConversions: countEvents(events, "subscription_purchase_success")
-    };
-    return response;
+    // 聚合由仓储下推到 PostgreSQL，避免 10 万用户事件被整批加载进 Node 内存。
+    return repository.getDashboardSummary(clock());
   });
 
   server.get<{ Querystring: Record<string, unknown> }>("/admin/events", async (request, reply) => {
@@ -97,22 +74,6 @@ export async function registerMetricsRoutes(
     };
     return response;
   });
-}
-
-function countEvents(events: AnalyticsEvent[], name: AnalyticsEventName): number {
-  return events.filter((event) => event.name === name).length;
-}
-
-function countUniqueDevices(
-  events: AnalyticsEvent[],
-  name: AnalyticsEventName,
-  earliestTimestamp: number
-): number {
-  return new Set(
-    events
-      .filter((event) => event.name === name && Date.parse(event.occurredAt) >= earliestTimestamp)
-      .map((event) => event.anonymousDeviceId)
-  ).size;
 }
 
 function parseAdminEventQuery(

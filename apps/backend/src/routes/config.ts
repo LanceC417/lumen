@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { RemoteConfig, RemoteConfigResponse, RemoteConfigUpdateRequest } from "@lumen/shared";
 import { adminCredentialId, hasValidAdminToken } from "../security/adminAuth";
-import type { BackendStateRepository } from "../storage/backendStateRepository";
+import type { BackendRepository } from "../storage/backendStateRepository";
 
 export async function registerConfigRoutes(
   server: FastifyInstance,
-  repository: BackendStateRepository,
+  repository: BackendRepository,
   adminToken: string,
   clock: () => Date = () => new Date()
 ) {

@@ -1,6 +1,8 @@
 import type {
   AdminAnalyticsEventQuery,
   AnalyticsEvent,
+  AnalyticsEventName,
+  DashboardSummary,
   FeedbackAttachmentRef,
   FeedbackQueryRequest,
   FeedbackRecord,
@@ -71,7 +73,60 @@ export interface BackendPersistentState {
   adminAudit: AdminAuditRecord[];
 }
 
-export class BackendStateRepository {
+/** 路由层只依赖该接口；生产 PostgreSQL 与本地 JSON 必须保持完全相同的业务原子性。 */
+export interface BackendRepository {
+  initialize(): Promise<void>;
+  close(): Promise<void>;
+  queryFeedback(query?: FeedbackQueryRequest): Promise<FeedbackRecord[]>;
+  addFeedback(record: FeedbackRecord): Promise<void>;
+  findFeedback(feedbackId: string): Promise<FeedbackRecord | undefined>;
+  updateFeedback(
+    feedbackId: string,
+    update: { status?: FeedbackStatus; note?: string; handledBy?: string },
+    updatedAt: string,
+    audit: AdminAuditRecord
+  ): Promise<FeedbackRecord | undefined>;
+  removeFeedbackAttachment(
+    feedbackId: string,
+    attachmentId: string,
+    updatedAt: string,
+    audit: AdminAuditRecord
+  ): Promise<FeedbackRecord | undefined>;
+  getFeedbackCounts(): Promise<{ total: number; open: number }>;
+  addAnalyticsEvent(event: AnalyticsEvent): Promise<void>;
+  getDashboardSummary(now: Date): Promise<DashboardSummary>;
+  queryAnalyticsEvents(
+    query?: AdminAnalyticsEventQuery,
+    failuresOnly?: boolean
+  ): Promise<{ events: AnalyticsEvent[]; matchedCount: number }>;
+  getRemoteConfig(): Promise<RemoteConfig>;
+  updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord): Promise<RemoteConfig>;
+  findEntitlementGrant(query: {
+    deviceId?: string;
+    userId?: string;
+    anonymousDeviceId?: string;
+  }): Promise<EntitlementGrantRecord | undefined>;
+  upsertEntitlementGrant(
+    input: Omit<EntitlementGrantRecord, "entitlementVersion" | "grantedAt" | "updatedAt">,
+    now: string,
+    audit: AdminAuditRecord
+  ): Promise<EntitlementGrantRecord>;
+  upsertVerifiedPurchaseGrant(
+    purchase: VerifiedPurchaseRecord,
+    input: VerifiedPurchaseGrantInput,
+    now: string,
+    audit: AdminAuditRecord
+  ): Promise<EntitlementGrantRecord>;
+  resetEntitlementGrantsForDevice(
+    deviceId: string,
+    reason: string | undefined,
+    now: string,
+    audit: AdminAuditRecord
+  ): Promise<EntitlementGrantRecord>;
+  queryAdminAudit(limit?: number): Promise<AdminAuditRecord[]>;
+}
+
+export class BackendStateRepository implements BackendRepository {
   private readonly file: AtomicJsonFile<BackendPersistentState>;
 
   constructor(filePath: string, clock: () => Date = () => new Date()) {
@@ -84,6 +139,10 @@ export class BackendStateRepository {
 
   async initialize(): Promise<void> {
     await this.file.initialize();
+  }
+
+  async close(): Promise<void> {
+    // JSON 文件没有长连接；方法用于与 PostgreSQL 仓储保持一致的生命周期协议。
   }
 
   async queryFeedback(query: FeedbackQueryRequest = {}): Promise<FeedbackRecord[]> {
@@ -202,9 +261,31 @@ export class BackendStateRepository {
     });
   }
 
-  async getAnalyticsEvents(): Promise<AnalyticsEvent[]> {
+  private async getAnalyticsEvents(): Promise<AnalyticsEvent[]> {
     const state = await this.file.read();
     return state.analyticsEvents;
+  }
+
+  async getDashboardSummary(now: Date): Promise<DashboardSummary> {
+    const [events, feedbackCounts] = await Promise.all([
+      this.getAnalyticsEvents(),
+      this.getFeedbackCounts()
+    ]);
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const weekStart = dayStart - 6 * 24 * 60 * 60 * 1_000;
+    return {
+      downloads: 0,
+      dau: countUniqueDevices(events, "app_open", dayStart),
+      wau: countUniqueDevices(events, "app_open", weekStart),
+      feedbackCount: feedbackCounts.total,
+      openFeedbackCount: feedbackCounts.open,
+      crashCount: countEvents(events, "crash_report"),
+      rawImportFailures: countEvents(events, "raw_import_failed"),
+      workflowFailures: countEvents(events, "workflow_failed"),
+      deliveryFailures: countEvents(events, "delivery_failed"),
+      proTrials: countEvents(events, "subscription_trial_start"),
+      proConversions: countEvents(events, "subscription_purchase_success")
+    };
   }
 
   async queryAnalyticsEvents(
@@ -413,31 +494,35 @@ function createInitialState(now: Date): BackendPersistentState {
     schemaVersion: STATE_SCHEMA_VERSION,
     feedback: [],
     analyticsEvents: [],
-    remoteConfig: {
-      version: 1,
-      updatedAt: now.toISOString(),
-      featureFlags: {
-        enableAdvancedAdjustments: false,
-        enableMaskTools: true,
-        enableLocalExport: true,
-        enableCloudSync: false,
-        enableAiEngine: false,
-        enableAiAgent: false
-      },
-      planLimits: {
-        freeMaxProjects: 3,
-        freeMaxLayers: 5,
-        freeMaxExportLongEdge: 3000
-      },
-      commerce: {
-        monthlyProductId: "",
-        yearlyProductId: ""
-      },
-      watermarkText: "Lumen"
-    },
+    remoteConfig: createInitialRemoteConfig(now),
     entitlementGrants: [],
     verifiedPurchases: [],
     adminAudit: []
+  };
+}
+
+export function createInitialRemoteConfig(now: Date): RemoteConfig {
+  return {
+    version: 1,
+    updatedAt: now.toISOString(),
+    featureFlags: {
+      enableAdvancedAdjustments: false,
+      enableMaskTools: true,
+      enableLocalExport: true,
+      enableCloudSync: false,
+      enableAiEngine: false,
+      enableAiAgent: false
+    },
+    planLimits: {
+      freeMaxProjects: 3,
+      freeMaxLayers: 5,
+      freeMaxExportLongEdge: 3000
+    },
+    commerce: {
+      monthlyProductId: "",
+      yearlyProductId: ""
+    },
+    watermarkText: "Lumen"
   };
 }
 
@@ -447,6 +532,22 @@ function clampLimit(value: number | undefined, fallback: number, maximum: number
     return fallback;
   }
   return Math.max(1, Math.min(Math.trunc(parsed), maximum));
+}
+
+function countEvents(events: AnalyticsEvent[], name: AnalyticsEventName): number {
+  return events.filter((event) => event.name === name).length;
+}
+
+function countUniqueDevices(
+  events: AnalyticsEvent[],
+  name: AnalyticsEventName,
+  earliestTimestamp: number
+): number {
+  return new Set(
+    events
+      .filter((event) => event.name === name && Date.parse(event.occurredAt) >= earliestTimestamp)
+      .map((event) => event.anonymousDeviceId)
+  ).size;
 }
 
 function isBackendPersistentState(value: unknown): value is BackendPersistentState {

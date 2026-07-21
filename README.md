@@ -11,7 +11,7 @@ AI Engine / AI Agent / 类 MCP 在 V1 只建立可注册适配器和请求/结�
 仓库包含：
 
 - `apps/harmony`：鸿蒙 PC / Pad 客户端工程骨架。
-- `apps/backend`：Fastify 后端接口服务，负责反馈、数据、订阅排查、远程配置等能力。
+- `apps/backend`：Fastify + PostgreSQL 后端接口服务，负责反馈、数据、订阅排查、远程配置等能力；JSON 仓储只用于本地开发和测试。
 - `apps/admin`：React + Vite 运维后台，用于查看下载量、DAU/WAU、反馈、崩溃、RAW 兼容问题和订阅状态。
 - `packages/shared`：前后端共享类型、接口契约和事件定义。
 - `docs`：产品、技术、开发计划和运维后台设计文档。
@@ -43,13 +43,16 @@ V1 MVP 必须包含：
 
 ```bash
 pnpm install
-pnpm -r typecheck
-pnpm test:harmony
+pnpm check
+pnpm release:check
 pnpm --filter @lumen/backend dev
 pnpm --filter @lumen/admin dev
 ```
 
 鸿蒙客户端请使用 DevEco Studio 打开 `apps/harmony`。
+`pnpm release:check` 会执行架构/类型/测试、密钥误提交检查、第三方许可随包检查、运维后台
+生产构建和 HarmonyOS 干净 HAP 构建；它不包含必须依赖真实相机样片、Pad/2in1、AGC
+商业凭据或正式 HTTPS 环境的外部门禁。
 
 ## 目录结构
 
@@ -62,6 +65,8 @@ Lumen
 ├── packages
 │   └── shared
 ├── docs
+├── third_party
+├── THIRD_PARTY_NOTICES.md
 ├── infra
 ├── package.json
 ├── pnpm-workspace.yaml
@@ -90,8 +95,11 @@ Lumen
 - [006-Pro 权益与防破解](docs/006-Pro权益与防破解.md)
 - [007-MVP验收操作手册](docs/007-MVP验收操作手册.md)
 - [008-鸿蒙开发规范](docs/008-鸿蒙开发规范.md)
-- [archive/009-旧版 UI 优化说明（历史）](docs/archive/009-UI优化说明.md)
 - [009-原生RAW补丁实施指南](docs/009-原生RAW补丁实施指南.md)
 - [010-风光摄影产品重定位与功能设计](docs/010-风光摄影产品重定位与功能设计.md)
 - [011-全量 UI / UX 规范（风光优先）](docs/011-风光工作台UI-UX规范.md)
 - [012-全量 UI / UX 交互设计稿](docs/012-全量UIUX交互设计稿.md)
+- [013-API 24 延时视频编码实现说明](docs/013-API24延时视频编码实现说明.md)
+- [014-V1 实现与验收追踪](docs/014-V1实现与验收追踪.md)
+- [015-代码维护基线与渐进式重构](docs/015-代码维护基线与渐进式重构.md)
+- [archive/009-旧版 UI 优化说明（历史）](docs/archive/009-UI优化说明.md)

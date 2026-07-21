@@ -16,18 +16,21 @@ fi
 matches="$(
   rg -l --hidden \
     -g '!**/.git/**' \
+    -g '!**/node_modules/**' \
     -g '!**/build/**' \
     -g '!**/oh_modules/**' \
     -g '!apps/harmony/signing-config.example.json5' \
     -g '!apps/harmony/build-profile.json5' \
     -g '!.gitignore' \
     -g '!apps/harmony/README.md' \
-    'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|/Users/[^/]+/\.ohos/|0000001[0-9A-F]{32,}' \
+    -g '!apps/backend/src/tests/env.test.ts' \
+    -g '!infra/compose.yaml' \
+    'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|/Users/[^/]+/\.ohos/|0000001[0-9A-F]{32,}|postgres(ql)?://[^[:space:]/:]+:[^[:space:]@]+@' \
     . || true
 )"
 
 if [[ -n "$matches" ]]; then
-  echo "安全检查失败：以下文件可能包含私钥、签名绝对路径或加密口令：" >&2
+  echo "安全检查失败：以下文件可能包含私钥、签名绝对路径、数据库凭据或加密口令：" >&2
   echo "$matches" >&2
   exit 1
 fi

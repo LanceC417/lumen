@@ -1,6 +1,6 @@
 # Lumen 后端服务
 
-后端采用 Fastify + TypeScript。当前 V1 是可真实运行的单进程服务：反馈、埋点、远程配置和权益发放统一写入经过结构校验的 JSON 状态库，不再依赖进程内存或开发占位结果。
+后端采用 Fastify + TypeScript + PostgreSQL。反馈、埋点、远程配置、权益、购买订单和管理审计通过索引表与事务持久化，DAU/WAU 和失败统计在数据库内聚合，不把全量事件加载进 Node 内存。JSON 原子状态库只保留为本地开发和自动测试模式，不允许生产部署使用。
 
 ## 启动配置
 
@@ -10,7 +10,14 @@
 export ADMIN_TOKEN="$(openssl rand -base64 32)"
 export ENTITLEMENT_SIGNING_SECRET="$(openssl rand -base64 48)"
 export IDENTITY_SIGNING_SECRET="$(openssl rand -base64 48)"
+export NODE_ENV="production"
+export DATABASE_URL="<由密钥管理服务注入的 PostgreSQL 连接串>"
+export DATABASE_POOL_MAX="20"
+export DATABASE_SSL_MODE="verify-full"
+# 本地开发未配置 DATABASE_URL 时才使用该文件。
 export LUMEN_DATA_FILE="$(pwd)/apps/backend/data/lumen-state.json"
+# 只有服务确实位于固定反向代理之后才设置；直连部署保持 0。
+export TRUSTED_PROXY_HOPS="0"
 # 正式启用 Pro 时再注入以下四项，不能提交真实值。
 export HUAWEI_ACCOUNT_CLIENT_ID="<AGC App ID>"
 export HUAWEI_ACCOUNT_CLIENT_SECRET="<AGC App Secret>"
@@ -28,7 +35,11 @@ AGC 公钥验证 `PS256`/`RS256` compact JWS，并核对 `applicationUserName`�
 缺少任意配置时商业接口返回 `503`，不会降级为信任客户端结果。正式发布前仍需用 AGC 沙箱账号、
 实际商品和平台返回的 JWS 完成联调。
 
-`LUMEN_DATA_FILE` 未配置时使用 `apps/backend/data/lumen-state.json`。状态更新采用同目录临时文件、`fsync` 和原子重命名，上一份合法状态保存在 `.bak`。启动时主文件损坏会从备份恢复；主文件和备份都不合法时拒绝启动，不会静默清空业务数据。该实现适合单进程 MVP；多实例部署前应迁移到事务数据库。
+设置 `DATABASE_URL` 后，服务启动时会在事务中执行幂等 schema v1 迁移并初始化唯一远程配置。购买订单占用、设备权益和管理审计在同一数据库事务内提交，订单行与权益行使用 `FOR UPDATE` 防止并发重放；同账号设备数由数据库查询约束。生产环境缺少 `DATABASE_URL` 会在监听端口前失败关闭。连接池默认 20、最大 50，生产默认 `verify-full` TLS；只有本地受控数据库可以明确设置 `DATABASE_SSL_MODE=disable`。
+
+`LUMEN_DATA_FILE` 未配置时使用 `apps/backend/data/lumen-state.json`，但仅限 `development`/`test`。本地状态更新采用同目录临时文件、`fsync` 和原子重命名，上一份合法状态保存在 `.bak`；主文件和备份都损坏时拒绝启动。反馈附件当前写入 `LUMEN_FEEDBACK_ATTACHMENT_DIR`，生产单实例必须挂载持久卷并做备份；扩为多 API 实例前再切换对象存储，不需要提前拆微服务。
+
+公共反馈、事件、账号交换、购买验签、权益和远程配置接口使用按路由与客户端地址隔离的进程级固定窗口限流，并返回 `429` 与 `Retry-After`。计数器有容量和过期清理上限，不持久化身份或业务数据。该保护只负责单实例突发流量；多实例部署时仍需在 HTTPS 网关配置全局限流。`TRUSTED_PROXY_HOPS` 默认 `0`，只能填写真实可信的代理跳数，不能为方便而无条件信任客户端转发头。API 同时统一返回禁止缓存、禁止嵌入、禁止 MIME 嗅探和最小引用来源等安全响应头。
 
 ## 接口与鉴权
 
@@ -72,4 +83,4 @@ pnpm --filter @lumen/backend test
 pnpm security:check
 ```
 
-测试覆盖密钥缺失失败、原子写入与备份恢复、反馈和事件跨重启持久化、管理接口鉴权、事件筛选与隐私拒绝、用户身份边界、华为 OAuth 交换边界、IAP JWS 验签、防篡改、账号绑定，以及权益 HMAC 签名校验。
+测试覆盖密钥缺失失败、生产数据库失败关闭、JSON 原子写入与备份恢复、PostgreSQL 迁移/事务/聚合、反馈和事件持久化、管理接口鉴权、事件筛选与隐私拒绝、用户身份边界、华为 OAuth 交换边界、IAP JWS 验签、防篡改、账号绑定、三设备上限、跨账号订单重放拒绝、权益 HMAC 签名、公共接口限流与安全响应头。

@@ -442,7 +442,7 @@ export function inspectDngSensorEvidence(bytes: Uint8Array): ParsedDngSensorEvid
     asShotNeutralPresent,
     nativeSensorDecoderRequired: true,
     reason: complete
-      ? '已验证 DNG 传感器目录及关键显影标签；当前 ImageKit RGB 链路尚未直接消费这些样本'
+      ? '已验证 DNG 传感器目录及关键显影标签；RAW 像素由 LibRaw Native 引擎消费，ImageKit 不作为传感器解码信任根'
       : `DNG 传感器证据不完整：${missing.join('、')}`
   };
 }

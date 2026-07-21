@@ -19,7 +19,7 @@ import {
 } from '../security/identity';
 import { signEntitlementToken, type UnsignedEntitlementToken } from '../security/entitlementSigner';
 import type {
-  BackendStateRepository,
+  BackendRepository,
   EntitlementGrantRecord,
   VerifiedPurchaseGrantInput
 } from '../storage/backendStateRepository';
@@ -31,7 +31,7 @@ interface CommerceRouteSecrets {
 
 /** 华为账号与 IAP 只负责提交证据，最终用户身份和 Pro 权益都由服务端签发。 */
 export async function registerCommerceRoutes(server: FastifyInstance,
-  repository: BackendStateRepository, provider: CommerceVerificationProvider,
+  repository: BackendRepository, provider: CommerceVerificationProvider,
   secrets: CommerceRouteSecrets, clock: () => Date = () => new Date()) {
   server.post<{ Body: HuaweiIdentityExchangeRequest }>('/auth/huawei/exchange', async (request, reply) => {
     const body = normalizeIdentityExchange(request.body);

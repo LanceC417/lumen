@@ -4,17 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "tsup src/main.ts --format esm --platform node --target node22 --out-dir dist --clean --sourcemap",
     "dev": "tsx src/main.ts",
+    "start": "node dist/main.js",
     "test": "node --import tsx --test src/tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@lumen/shared": "workspace:*",
-    "fastify": "^5.9.0"
+    "fastify": "^5.9.0",
+    "pg": "^8.22.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.20.0",
+    "pg-mem": "^3.0.14",
+    "tsup": "^8.5.1",
     "tsx": "^4.20.0",
     "typescript": "^5.8.0"
   }

@@ -17,7 +17,7 @@ import {
   type RequestIdentity
 } from "../security/identity";
 import type {
-  BackendStateRepository,
+  BackendRepository,
   EntitlementGrantRecord
 } from "../storage/backendStateRepository";
 
@@ -45,7 +45,7 @@ const plans = new Set<SubscriptionPlan>(["free", "pro_monthly", "pro_yearly", "e
 
 export async function registerEntitlementRoutes(
   server: FastifyInstance,
-  repository: BackendStateRepository,
+  repository: BackendRepository,
   adminToken: string,
   secrets: EntitlementRouteSecrets,
   clock: () => Date = () => new Date()
@@ -190,7 +190,7 @@ export async function registerEntitlementRoutes(
 }
 
 async function issueCurrentToken(
-  repository: BackendStateRepository,
+  repository: BackendRepository,
   identity: RequestIdentity,
   signingSecret: string,
   now: Date
