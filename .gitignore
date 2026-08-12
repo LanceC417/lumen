@@ -51,6 +51,9 @@ signing.local.json5
 signing-config.local.json5
 .signing/
 
+# Harmony build-profile.json5 is machine-local (IDE auto-injects per-user signing config)
+apps/harmony/build-profile.json5
+
 # Local editor state
 .idea/
 .vscode/
