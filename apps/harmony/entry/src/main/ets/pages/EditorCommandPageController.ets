@@ -81,19 +81,19 @@ export class EditorCommandPageController {
     else if (action === 'toggle-command-palette') bridge.toggleCommandPalette();
     else if (action === 'save') bridge.save();
     else if (action === 'import') bridge.importFile();
-    else if (action === 'paste') bridge.importClipboard();
+    else if (action === 'paste') bridge.setStatus('当前版本请使用“打开照片”导入 JPEG 或 PNG');
     else if (action === 'export') bridge.openExport();
     else if (action === 'undo') bridge.undo();
     else if (action === 'redo') bridge.redo();
-    else if (action === 'duplicate-layer') bridge.duplicateLayer();
+    else if (action === 'duplicate-layer') bridge.setStatus('当前版本暂不开放图层操作');
     else if (action === 'fit-canvas') bridge.resetCanvas();
     else if (action === 'zoom-in') bridge.zoom(0.1);
     else if (action === 'zoom-out') bridge.zoom(-0.1);
-    else if (action === 'toggle-chrome') bridge.toggleChrome();
+    else if (action === 'toggle-chrome') bridge.setStatus('顶部栏保持显示');
     else if (action === 'toggle-inspector') bridge.toggleInspector();
-    else if (action === 'hide-chrome') bridge.hideChrome();
+    else if (action === 'hide-chrome') bridge.setStatus('顶部栏保持显示');
     else if (action === 'move-layer') bridge.moveLayer(moveX, moveY);
-    else if (action === 'delete-layer') bridge.deleteLayer();
+    else if (action === 'delete-layer') bridge.setStatus('当前版本暂不开放图层操作');
   }
 
   handleDock(id: LumenEditorDockActionId, bridge: EditorCommandPageBridge): void {

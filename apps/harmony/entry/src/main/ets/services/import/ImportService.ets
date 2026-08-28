@@ -1,14 +1,18 @@
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { fileIo, picker } from '@kit.CoreFileKit';
+import { fileIo, picker, statfs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { CanvasExportFormat } from '../../models/CanvasExportContracts';
 import { ImportedAsset, ImportSource } from '../../models/ImportedAsset';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
-import { isSupportedExternalShareUri } from './ExternalImportMath';
+import { externalShareExtension, isSupportedExternalShareUri } from './ExternalImportMath';
+import {
+  isReleasePhotoExtension,
+  matchesReleasePhotoSignature,
+  RELEASE_PHOTO_FILE_SUFFIX_FILTER
+} from './PhotoImportPolicy';
 
-const IMAGE_FILE_SUFFIX_FILTER = '图片与 RAW|jpg,jpeg,png,tif,tiff,heif,heic,dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
 const RAW_FILE_SUFFIX_FILTER = '相机 RAW|dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
 const RAW_EXTENSIONS: string[] = ['dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'];
 
@@ -32,7 +36,22 @@ interface ImportImageDimensions {
   orientation: number;
 }
 
+interface ImportHeader {
+  bytes: Uint8Array;
+  length: number;
+}
+
+export type ImportProcessingStage = '正在读取文件' | '正在解析图像' | '正在准备色彩' | '正在生成预览';
+export type ImportStageHandler = (stage: ImportProcessingStage) => void;
+export type ImportCancellationProbe = () => boolean;
+
 export class ImportService {
+  static discardManagedAsset(asset: ImportedAsset | undefined): void {
+    if (asset === undefined) return;
+    ImportService.removeManagedFile(asset.displayUri);
+    ImportService.removeManagedFile(asset.uri);
+  }
+
   static async pickFromPhotoLibrary(context: common.Context): Promise<ImportedAsset | undefined> {
     const selectOptions = new photoAccessHelper.PhotoSelectOptions();
     // 图库入口优先普通图片；RAW 与相机 RAW 格式在文件入口处理。
@@ -54,10 +73,10 @@ export class ImportService {
     }
   }
 
-  static async pickFromFile(context: common.Context): Promise<ImportedAsset | undefined> {
+  static async pickFromFile(context: common.Context, onStage?: ImportStageHandler,
+    isCancelled?: ImportCancellationProbe): Promise<ImportedAsset | undefined> {
     const selectOptions = new picker.DocumentSelectOptions();
-    // 文件入口是专业 RAW 工作流的入口，先用后缀过滤降低误选概率。
-    selectOptions.fileSuffixFilters = [IMAGE_FILE_SUFFIX_FILTER];
+    selectOptions.fileSuffixFilters = [RELEASE_PHOTO_FILE_SUFFIX_FILTER];
     selectOptions.maxSelectNumber = 1;
 
     const result: Array<string> = await new picker.DocumentViewPicker(context).select(selectOptions);
@@ -65,7 +84,12 @@ export class ImportService {
       return undefined;
     }
 
-    return ImportService.createAsset(context, '文件', result[0], false);
+    const extension = ImportService.parseExtension(ImportService.parseFileName(result[0]));
+    if (!isReleasePhotoExtension(extension)) {
+      throw new Error('当前版本只支持 JPEG 或 PNG 照片');
+    }
+
+    return ImportService.createAsset(context, '文件', result[0], false, onStage, isCancelled);
   }
 
   /** 单张 RAW 专项入口：过滤器与导入后校验同时生效，普通 JPEG/PNG 不会静默降级成另一条流程。 */
@@ -90,8 +114,8 @@ export class ImportService {
    * 再复用与文件 Picker 相同的真实沙箱复制和图片探测链路。
    */
   static async importExternalUri(context: common.Context, uri: string): Promise<ImportedAsset> {
-    if (!isSupportedExternalShareUri(uri)) {
-      throw new Error('分享内容不是 Lumen 支持的图片或 RAW 文件');
+    if (!isSupportedExternalShareUri(uri) || !isReleasePhotoExtension(externalShareExtension(uri))) {
+      throw new Error('当前版本只接受分享的 JPEG 或 PNG 照片');
     }
     return ImportService.createAsset(context, '文件', uri, false);
   }
@@ -206,36 +230,101 @@ export class ImportService {
   }
 
   private static async createAsset(context: common.Context, source: ImportSource, uri: string,
-    isOriginalPhoto: boolean): Promise<ImportedAsset> {
+    isOriginalPhoto: boolean, onStage?: ImportStageHandler,
+    isCancelled?: ImportCancellationProbe): Promise<ImportedAsset> {
     const fileName = ImportService.parseFileName(uri);
     const extension = ImportService.parseExtension(fileName);
-    const statInfo = await ImportService.readStat(uri);
-    const dimensions = await ImportService.readDimensions(uri);
-    const localUri = await ImportService.copyIntoLibrary(context, uri, extension);
     const isRawCandidate = ImportService.isRawExtension(extension);
-    const displayUri = isRawCandidate
-      ? undefined
-      : await ImportService.createOrientedDisplayProxy(context, localUri, dimensions);
+    if (!isRawCandidate && !isReleasePhotoExtension(extension)) {
+      throw new Error(`“${fileName}”不是当前版本支持的 JPEG 或 PNG 照片`);
+    }
+    ImportService.publishStage(onStage, '正在读取文件');
+    ImportService.assertNotCancelled(isCancelled);
+    const statInfo = await ImportService.readStat(uri);
+    if (statInfo.sizeBytes <= 0) throw new Error(`“${fileName}”为空文件或已无法访问`);
+    if (!isRawCandidate) {
+      const header = await ImportService.readHeader(uri);
+      if (!matchesReleasePhotoSignature(extension, header.bytes, header.length)) {
+        throw new Error(`“${fileName}”的内容与 ${extension.toUpperCase()} 扩展名不一致`);
+      }
+    }
+    ImportService.publishStage(onStage, '正在解析图像');
+    ImportService.assertNotCancelled(isCancelled);
+    const dimensions = await ImportService.readDimensions(uri);
+    if (!isRawCandidate && (dimensions.width <= 0 || dimensions.height <= 0)) {
+      throw new Error(`“${fileName}”无法被当前设备的图片解码器打开`);
+    }
+    ImportService.publishStage(onStage, '正在准备色彩');
+    await ImportService.assertTemporarySpace(context, statInfo.sizeBytes);
+    ImportService.assertNotCancelled(isCancelled);
+    let localUri = '';
+    let displayUri: string | undefined = undefined;
+    try {
+      localUri = await ImportService.copyIntoLibrary(context, uri, extension);
+      ImportService.assertNotCancelled(isCancelled);
+      if (!isRawCandidate) {
+        ImportService.publishStage(onStage, '正在生成预览');
+        displayUri = await ImportService.createOrientedDisplayProxy(context, localUri, dimensions);
+        if (displayUri === undefined || displayUri.trim() === '') {
+          throw new Error(`“${fileName}”的预览生成失败`);
+        }
+      }
+      ImportService.assertNotCancelled(isCancelled);
+      const hasTransparency = extension === 'png' && displayUri !== undefined
+        ? await ImportService.detectTransparency(displayUri) : false;
+      return {
+        source,
+        originalUri: uri,
+        uri: localUri,
+        displayUri,
+        fileName,
+        extension: extension === '' ? '未知' : extension,
+        isRawCandidate,
+        sizeText: ImportService.formatSize(statInfo.sizeBytes),
+        sizeBytes: statInfo.sizeBytes,
+        modifiedTimeText: ImportService.formatModifiedTime(statInfo.modifiedTimeSeconds),
+        isOriginalPhoto,
+        pixelWidth: dimensions.width,
+        pixelHeight: dimensions.height,
+        hasTransparency
+      };
+    } catch (error) {
+      ImportService.removeManagedFile(displayUri);
+      ImportService.removeManagedFile(localUri);
+      throw error as Error;
+    }
+  }
 
-    return {
-      source,
-      originalUri: uri,
-      uri: localUri,
-      displayUri,
-      fileName,
-      extension: extension === '' ? '未知' : extension,
-      isRawCandidate,
-      sizeText: ImportService.formatSize(statInfo.sizeBytes),
-      sizeBytes: statInfo.sizeBytes,
-      modifiedTimeText: ImportService.formatModifiedTime(statInfo.modifiedTimeSeconds),
-      isOriginalPhoto,
-      pixelWidth: dimensions.width,
-      pixelHeight: dimensions.height
-    };
+  private static publishStage(handler: ImportStageHandler | undefined, stage: ImportProcessingStage): void {
+    if (handler !== undefined) handler(stage);
+  }
+
+  private static assertNotCancelled(probe: ImportCancellationProbe | undefined): void {
+    if (probe !== undefined && probe()) throw new Error('IMPORT_CANCELLED');
+  }
+
+  private static async assertTemporarySpace(context: common.Context, sourceBytes: number): Promise<void> {
+    try {
+      const freeBytes = await statfs.getFreeSize(context.filesDir);
+      const required = Math.max(32 * 1024 * 1024, sourceBytes * 2 + 16 * 1024 * 1024);
+      if (freeBytes < required) {
+        throw new Error(`存储空间不足：至少需要 ${(required / 1024 / 1024).toFixed(0)} MB 临时空间`);
+      }
+    } catch (error) {
+      if ((error as Error).message.indexOf('存储空间不足') >= 0) throw error as Error;
+      // 平台不提供容量查询时仍由后续原子复制报告真实 I/O 错误，不能误报空间不足。
+    }
+  }
+
+  private static removeManagedFile(path: string | undefined): void {
+    if (path === undefined || path === '') return;
+    try {
+      if (fileIo.accessSync(path)) fileIo.unlinkSync(path);
+    } catch (_error) {}
   }
 
   /**
-   * 所有普通图片先生成最长边 2048px 的持久化 PNG 再交给 ArkUI Image。这样首帧
+   * 所有普通图片先生成最长边 3072px 的持久化 PNG 再交给 ArkUI Image。这样首帧
    * 不会先异步解码原片/显示传感器方向，随后才切成 EXIF 方向；原片仍完整保留在
    * asset.uri 中用于导出。需要旋转的图片若代理生成失败，导入应明确失败，不能再
    * 静默回退到方向错误的原文件。
@@ -250,7 +339,7 @@ export class ImportService {
       return undefined;
     }
     const longest = Math.max(descriptor.width, descriptor.height);
-    const scale = Math.min(1, 2048 / longest);
+    const scale = Math.min(1, 3072 / longest);
     const targetWidth = Math.max(1, Math.round(descriptor.width * scale));
     const targetHeight = Math.max(1, Math.round(descriptor.height * scale));
     const swapsAxes = descriptor.orientation >= 5 && descriptor.orientation <= 8;
@@ -327,6 +416,24 @@ export class ImportService {
         }
       }
     }
+  }
+
+  /**
+   * 早期项目可能只保存了 2048px 代理，在 2.8K Pad 上会先天发虚。仅当现有代理短于
+   * 当前 3072px 规范时重建；原片和编辑配方均不改动，失败也不会破坏旧代理。
+   */
+  static async upgradeDisplayProxyIfNeeded(
+    context: common.Context,
+    sourceUri: string,
+    displayUri: string
+  ): Promise<string | undefined> {
+    const source = await ImportService.readDimensions(sourceUri);
+    if (source.width <= 0 || source.height <= 0) return undefined;
+    const expectedLongest = Math.min(3072, Math.max(source.width, source.height));
+    let current: ImportImageDimensions = { width: 0, height: 0, orientation: 1 };
+    if (displayUri.trim() !== '') current = await ImportService.readDimensions(displayUri);
+    if (Math.max(current.width, current.height) + 8 >= expectedLongest) return undefined;
+    return ImportService.createOrientedDisplayProxy(context, sourceUri, source);
   }
 
   /** 把缓存中的 RAW 中性预览复制进项目素材目录，避免缓存清理后项目封面/编辑画面失效。 */
@@ -419,6 +526,55 @@ export class ImportService {
     }
   }
 
+  private static async readHeader(uri: string): Promise<ImportHeader> {
+    let opened: fileIo.File | undefined = undefined;
+    try {
+      opened = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      const buffer = new ArrayBuffer(12);
+      const length = fileIo.readSync(opened.fd, buffer);
+      return { bytes: new Uint8Array(buffer), length };
+    } catch (_error) {
+      throw new Error('所选文件已无法读取，请重新选择并确认访问权限');
+    } finally {
+      if (opened !== undefined) {
+        try { fileIo.closeSync(opened); } catch (_error) {}
+      }
+    }
+  }
+
+  private static async detectTransparency(uri: string): Promise<boolean> {
+    let opened: fileIo.File | undefined = undefined;
+    let source: image.ImageSource | undefined = undefined;
+    let pixelMap: image.PixelMap | undefined = undefined;
+    try {
+      opened = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      source = image.createImageSource(opened.fd);
+      const info = await source.getImageInfo(0);
+      const longest = Math.max(info.size.width, info.size.height);
+      const scale = Math.min(1, 256 / Math.max(1, longest));
+      const width = Math.max(1, Math.round(info.size.width * scale));
+      const height = Math.max(1, Math.round(info.size.height * scale));
+      pixelMap = await source.createPixelMap({
+        desiredSize: { width, height },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: false
+      });
+      const buffer = new ArrayBuffer(width * height * 4);
+      await pixelMap.readPixelsToBuffer(buffer);
+      const pixels = new Uint8Array(buffer);
+      for (let offset = 3; offset < pixels.length; offset += 4) {
+        if (pixels[offset] < 255) return true;
+      }
+      return false;
+    } catch (_error) {
+      return false;
+    } finally {
+      if (pixelMap !== undefined) try { await pixelMap.release(); } catch (_error) {}
+      if (source !== undefined) try { await source.release(); } catch (_error) {}
+      if (opened !== undefined) try { fileIo.closeSync(opened); } catch (_error) {}
+    }
+  }
+
   private static async readImageOrientation(source: image.ImageSource): Promise<number> {
     try {
       const value = (await source.getImageProperty(image.PropertyKey.ORIENTATION)).trim().toLowerCase();
@@ -476,12 +632,19 @@ export class ImportService {
         sizeBytes: stat.size,
         modifiedTimeSeconds: stat.mtime
       };
-    } catch (error) {
-      // Picker 返回的 URI 在部分运行环境只能临时访问；失败时仍保留 URI 供后续恢复尝试。
-      return {
-        sizeBytes: 0,
-        modifiedTimeSeconds: 0
-      };
+    } catch (_error) {
+      let opened: fileIo.File | undefined = undefined;
+      try {
+        opened = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+        const stat = await fileIo.stat(opened.fd);
+        return { sizeBytes: stat.size, modifiedTimeSeconds: stat.mtime };
+      } catch (_fallbackError) {
+        return { sizeBytes: 0, modifiedTimeSeconds: 0 };
+      } finally {
+        if (opened !== undefined) {
+          try { fileIo.closeSync(opened); } catch (_closeError) {}
+        }
+      }
     }
   }
 

@@ -59,19 +59,29 @@ export class CanvasExportPageController {
       bridge.chrome.editorStatusMessage = `导出失败：${(error as Error).message}`;
       return;
     }
-    if (!bridge.gate(bridge.state.exportFormat, plan.gateWidth, plan.gateHeight)) {
+    if (!bridge.gate(draft.format, plan.gateWidth, plan.gateHeight)) {
       return;
     }
 
     const exportStartedAt = Date.now();
     bridge.state.isExporting = true;
+    bridge.state.exportCancelRequested = false;
+    bridge.state.exportProgress = 0;
+    bridge.state.exportProgressMessage = '正在准备导出';
+    bridge.state.showExportDeliveryDialog = false;
     try {
       const outcome = await EditorCanvasExportController.execute(
         context,
         session,
         session.document.projectName,
         plan,
-        (progress: CanvasExportProgress): void => { bridge.chrome.editorStatusMessage = progress.message; }
+        (progress: CanvasExportProgress): void => {
+          bridge.chrome.editorStatusMessage = progress.message;
+          bridge.state.exportProgressMessage = progress.message;
+          bridge.state.exportProgress = progress.total <= 0 ? 0 :
+            Math.max(0, Math.min(100, Math.round(progress.completed / progress.total * 100)));
+        },
+        (): boolean => bridge.state.exportCancelRequested
       );
       if (outcome === undefined) {
         bridge.chrome.editorStatusMessage = '已取消导出';
@@ -82,7 +92,12 @@ export class CanvasExportPageController {
       bridge.state.lastExportPath = result.path;
       bridge.state.lastExportFormat = result.format;
       bridge.state.exportDeliveryMessage = outcome.deliveryMessage;
-      bridge.state.showExportDeliveryDialog = true;
+      bridge.state.showExportDialog = false;
+      // 系统文件选择器回到应用时可能仍有一个收尾的 Back 事件；延后一帧展示完成态，
+      // 避免刚挂载的弹窗被这次系统返回误关。
+      setTimeout((): void => {
+        bridge.state.showExportDeliveryDialog = true;
+      }, 120);
       const properties: Record<string, AnalyticsPropertyValue> = {};
       properties['format'] = resolveAnalyticsMediaFormat(result.format);
       properties['width'] = result.width;
@@ -93,6 +108,11 @@ export class CanvasExportPageController {
       properties['durationMs'] = Math.max(0, Date.now() - exportStartedAt);
       bridge.track('export_success', properties);
     } catch (error) {
+      if ((error as Error).message === '已取消导出') {
+        bridge.chrome.editorStatusMessage = '已取消导出，项目和原始照片未受影响';
+        bridge.state.exportProgressMessage = bridge.chrome.editorStatusMessage;
+        return;
+      }
       bridge.chrome.editorStatusMessage = CanvasExportService.formatError(error as Error);
       bridge.openFailure('成片导出失败',
         `项目：${session.document.projectName}\n格式：${bridge.state.exportFormat}\n尺寸：${
@@ -108,6 +128,7 @@ export class CanvasExportPageController {
       bridge.track('export_failed', properties);
     } finally {
       bridge.state.isExporting = false;
+      bridge.state.exportCancelRequested = false;
     }
   }
 
@@ -122,8 +143,25 @@ export class CanvasExportPageController {
     bridge.state.exportKeepMetadata = draft.keepMetadata;
     bridge.state.exportColorProfile = draft.colorProfile;
     bridge.state.exportOutputSharpening = draft.outputSharpening;
-    bridge.state.showExportDialog = false;
     void this.export(bridge, draft);
+  }
+
+  cancel(bridge: CanvasExportPageBridge): void {
+    if (!bridge.state.isExporting || bridge.state.exportCancelRequested) return;
+    bridge.state.exportCancelRequested = true;
+    bridge.state.exportProgressMessage = '正在安全取消并清理临时文件';
+  }
+
+  async viewLast(bridge: CanvasExportPageBridge): Promise<string> {
+    const context = bridge.getContext();
+    if (context === undefined || bridge.state.lastExportPath === '') {
+      throw new Error('导出文件尚未准备完成');
+    }
+    return ExportDeliveryService.viewImage(
+      context as common.UIAbilityContext,
+      bridge.state.lastExportPath,
+      bridge.state.lastExportFormat
+    );
   }
 
   async shareLast(bridge: CanvasExportPageBridge): Promise<string> {

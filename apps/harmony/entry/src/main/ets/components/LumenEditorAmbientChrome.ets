@@ -40,7 +40,7 @@ export struct LumenEditorChromeRevealGrip {
   }
 }
 
-/** 画布左下角的短状态提示，保持单行且不侵占可编辑区域。 */
+/** 画布左下角的短状态提示；使用中性深色玻璃胶囊，避免状态色干扰照片判断。 */
 @Component
 export struct LumenEditorFloatingStatus {
   @Prop isDarkMode: boolean;
@@ -54,12 +54,38 @@ export struct LumenEditorFloatingStatus {
   build() {
     Text(this.message)
       .fontSize(11)
-      .fontColor(this.themeTokens().textSecondary)
+      .fontColor('#FFFFFF')
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 12, right: 12, top: 7, bottom: 7 })
       .borderRadius(15)
-      .backgroundColor(this.themeTokens().overlayBg)
+      .backgroundColor('#B32C2C2E')
+      .border({ width: 1, color: '#33FFFFFF' })
+      .shadow({ radius: 8, color: this.themeTokens().shadow, offsetX: 0, offsetY: 3 })
       .position({ x: 16, y: Math.max(16, this.viewportHeight - 48) })
+  }
+}
+
+/** 检查器收起后保留在右缘的明确入口，避免用户只能靠重复点击底部工具猜测恢复方式。 */
+@Component
+export struct LumenEditorInspectorRevealButton {
+  @Prop isDarkMode: boolean;
+  @Prop label: string = '调整';
+  @Prop viewportWidth: number;
+  onReveal: () => void = () => {};
+
+  private themeTokens(): LumenThemeTokens {
+    return resolveLumenTheme(this.isDarkMode);
+  }
+
+  build() {
+    Button(`‹  展开${this.label}`, { type: ButtonType.Normal, stateEffect: true })
+      .width(112).height(42).fontSize(12).fontWeight(FontWeight.Medium)
+      .fontColor(this.themeTokens().textPrimary)
+      .backgroundColor(this.themeTokens().panelElevated)
+      .border({ width: 1, color: this.themeTokens().border })
+      .borderRadius(12).shadow({ radius: 8, color: this.themeTokens().shadow, offsetX: 0, offsetY: 3 })
+      .position({ x: Math.max(8, this.viewportWidth - 120), y: 74 }).zIndex(29)
+      .onClick(() => this.onReveal())
   }
 }

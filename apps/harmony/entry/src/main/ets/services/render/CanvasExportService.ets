@@ -136,6 +136,7 @@ interface CanvasRenderState {
   totalLayers: number;
   processedLayers: number;
   renderedLayerCount: number;
+  isCancelled: () => boolean;
 }
 
 const LOGICAL_WIDTH = 900;
@@ -175,9 +176,11 @@ export class CanvasExportService {
     session: EditorSession,
     destinationUri: string,
     settings?: CanvasExportSettings,
-    onProgress?: CanvasExportProgressHandler
+    onProgress?: CanvasExportProgressHandler,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<CanvasExportResult> {
     const startedAt = Date.now();
+    CanvasExportService.assertNotCancelled(isCancelled);
     CanvasExportService.validateDestination(destinationUri);
     CanvasExportService.emitProgress(onProgress, {
       stage: '准备',
@@ -212,6 +215,7 @@ export class CanvasExportService {
     const imageLayers = visibleLayers.filter((layer: EditorLayer) => layer.assetUri !== '');
     CanvasExportService.assertDestinationIsNotSource(session.document.layers, destinationUri);
     const maskCache = await CanvasExportService.preloadEnabledMasks(visibleLayers);
+    CanvasExportService.assertNotCancelled(isCancelled);
     const baseDimensions = await CanvasExportService.resolveDocumentDimensions(session, imageLayers);
     const normalized = CanvasExportService.normalizeSettings(settings, baseDimensions);
     const metadataValues = normalized.metadataPolicy === '保留基础信息' && imageLayers.length > 0
@@ -225,7 +229,8 @@ export class CanvasExportService {
         normalized,
         metadataValues,
         startedAt,
-        onProgress
+        onProgress,
+        isCancelled
       );
     }
 
@@ -251,7 +256,8 @@ export class CanvasExportService {
       outputPixels,
       normalized.width,
       normalized.height,
-      [0, 0, 0, 0]
+      [0, 0, 0, 0],
+      isCancelled
     );
 
     const documentRect = CanvasExportService.fitRect(
@@ -267,7 +273,8 @@ export class CanvasExportService {
       onProgress,
       totalLayers: visibleLayers.length,
       processedLayers: 0,
-      renderedLayerCount: 0
+      renderedLayerCount: 0,
+      isCancelled
     };
     await CanvasExportService.renderLayerNodes(
       outputPixels,
@@ -287,7 +294,8 @@ export class CanvasExportService {
         outputPixels,
         normalized.width,
         normalized.height,
-        CanvasExportService.parseColor(normalized.backgroundColor)
+        CanvasExportService.parseColor(normalized.backgroundColor),
+        isCancelled
       );
     }
 
@@ -303,7 +311,8 @@ export class CanvasExportService {
         normalized.width,
         normalized.height,
         normalized.outputSharpening,
-        onProgress
+        onProgress,
+        isCancelled
       );
     }
 
@@ -321,6 +330,7 @@ export class CanvasExportService {
       true,
       onProgress
     );
+    CanvasExportService.assertNotCancelled(isCancelled);
     const bytesWritten = await CanvasExportService.readOutputSize(destinationUri);
     CanvasExportService.emitProgress(onProgress, {
       stage: '完成',
@@ -376,13 +386,15 @@ export class CanvasExportService {
     settings: NormalizedExportSettings,
     metadataValues: MetadataValue[],
     startedAt: number,
-    onProgress?: CanvasExportProgressHandler
+    onProgress?: CanvasExportProgressHandler,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<CanvasExportResult> {
     const handle = CanvasExportService.openSource(layer.assetUri);
     let targetFile: fileIo.File | undefined = undefined;
     let packer: image.ImagePacker | undefined = undefined;
     let outputPixelMap: image.PixelMap | undefined = undefined;
     try {
+      CanvasExportService.assertNotCancelled(isCancelled);
       CanvasExportService.emitProgress(onProgress, {
         stage: '编码',
         completed: 0,
@@ -394,6 +406,7 @@ export class CanvasExportService {
         desiredColorSpace: ImageColorProfileService.manager(settings.colorProfile),
         editable: false
       });
+      CanvasExportService.assertNotCancelled(isCancelled);
       ImageColorProfileService.assertPixelMapProfile(outputPixelMap, settings.colorProfile);
       targetFile = CanvasExportService.openDestination(destinationUri);
       packer = image.createImagePacker();
@@ -402,6 +415,7 @@ export class CanvasExportService {
         quality: settings.quality,
         needsPackProperties: false
       });
+      CanvasExportService.assertNotCancelled(isCancelled);
       fileIo.fsyncSync(targetFile.fd);
       const metadataResult = await CanvasExportService.writeMetadata(
         targetFile.fd,
@@ -443,6 +457,7 @@ export class CanvasExportService {
       };
     } catch (error) {
       const message = (error as Error).message;
+      if (message === '已取消导出') throw error as Error;
       throw new CanvasExportError('ENCODE_FAILED', message === '' ? '无法编码原始图片' : message);
     } finally {
       if (packer !== undefined) {
@@ -586,6 +601,7 @@ export class CanvasExportService {
   ): Promise<void> {
     let clippingBaseAlpha: Uint8Array | undefined = undefined;
     for (let index = 0; index < nodes.length; index += 1) {
+      CanvasExportService.assertNotCancelled(state.isCancelled);
       const node = nodes[index];
       const layer = state.layers[node.layerIndex];
       if (!layer.visible) {
@@ -612,7 +628,8 @@ export class CanvasExportService {
           layer,
           groupMask,
           layer.maskInverted === true,
-          layer.maskDensity
+          layer.maskDensity,
+          state.isCancelled
         );
         clippingBaseAlpha = CanvasExportService.fullCanvasLayerAlpha(
           groupPixels,
@@ -635,7 +652,8 @@ export class CanvasExportService {
           layer,
           CanvasExportService.maskForLayer(layer, state.maskCache),
           layer.maskInverted === true,
-          layer.maskDensity
+          layer.maskDensity,
+          state.isCancelled
         );
         CanvasExportService.markLayerProcessed(state, `已应用调整图层“${layer.name}”`);
         continue;
@@ -651,7 +669,8 @@ export class CanvasExportService {
           layer.opacity,
           backgroundMask,
           layer.maskInverted === true,
-          layer.maskDensity
+          layer.maskDensity,
+          state.isCancelled
         );
         clippingBaseAlpha = CanvasExportService.backgroundLayerAlpha(
           width,
@@ -686,8 +705,17 @@ export class CanvasExportService {
         state.documentRect,
         state.maskCache
       );
+      CanvasExportService.assertNotCancelled(state.isCancelled);
       decoded = CanvasExportService.applyGeometry(decoded, layer);
-      await CanvasExportService.applyToneAdjustments(decoded.pixels, decoded.width, decoded.height, layer);
+      CanvasExportService.emitProgress(state.onProgress, {
+        stage: '合成',
+        completed: state.processedLayers,
+        total: state.totalLayers,
+        message: `正在合成 ${layer.name}`
+      });
+      await CanvasExportService.applyToneAdjustments(
+        decoded.pixels, decoded.width, decoded.height, layer, state.isCancelled
+      );
       const layerAlpha: Uint8Array = await CanvasExportService.compositeLayer(
         target,
         width,
@@ -695,7 +723,8 @@ export class CanvasExportService {
         state.documentRect,
         decoded,
         layer,
-        layer.clipToBelow === true ? clippingBaseAlpha : undefined
+        layer.clipToBelow === true ? clippingBaseAlpha : undefined,
+        state.isCancelled
       );
       if (layer.clipToBelow !== true) {
         clippingBaseAlpha = layerAlpha;
@@ -723,7 +752,8 @@ export class CanvasExportService {
     layer: EditorLayer,
     mask?: DecodedMask,
     maskInverted: boolean = false,
-    maskDensity: number = 1
+    maskDensity: number = 1,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
@@ -750,6 +780,7 @@ export class CanvasExportService {
       }
       if ((y + 1) % ROWS_PER_YIELD === 0) {
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
   }
@@ -761,7 +792,8 @@ export class CanvasExportService {
     layer: EditorLayer,
     mask?: DecodedMask,
     maskInverted: boolean = false,
-    maskDensity: number = 1
+    maskDensity: number = 1,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
     const glow = layer.glow === undefined ? 0 : layer.glow;
     const bloom = layer.highlightBloom === undefined ? 0 : layer.highlightBloom;
@@ -776,7 +808,7 @@ export class CanvasExportService {
     } catch (_error) {
       throw new CanvasExportError('IMAGE_TOO_LARGE', `内存不足，无法应用调整图层“${layer.name}”`);
     }
-    await CanvasExportService.applyToneAdjustments(adjusted, width, height, layer);
+    await CanvasExportService.applyToneAdjustments(adjusted, width, height, layer, isCancelled);
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
@@ -811,6 +843,7 @@ export class CanvasExportService {
       }
       if ((y + 1) % ROWS_PER_YIELD === 0) {
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
   }
@@ -891,7 +924,8 @@ export class CanvasExportService {
     documentRect: LogicalRect,
     decoded: DecodedLayer,
     layer: EditorLayer,
-    clippingBaseAlpha?: Uint8Array
+    clippingBaseAlpha?: Uint8Array,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<Uint8Array> {
     const layerAlpha = new Uint8Array(outputWidth * outputHeight);
     const angle = layer.rotation * Math.PI / 180;
@@ -1006,6 +1040,7 @@ export class CanvasExportService {
       }
       if ((outputY + 1) % ROWS_PER_YIELD === 0) {
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
     return layerAlpha;
@@ -1249,24 +1284,35 @@ export class CanvasExportService {
     pixels: Uint8Array,
     width: number,
     height: number,
-    layer: EditorLayer
+    layer: EditorLayer,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
-    await AdjustmentPipelineService.applyToPixels(pixels, width, height, layer);
+    await AdjustmentPipelineService.applyToPixels(
+      pixels,
+      width,
+      height,
+      layer,
+      (): void => CanvasExportService.assertNotCancelled(isCancelled)
+    );
+    CanvasExportService.assertNotCancelled(isCancelled);
     const smoothing = normalizeLandscapeEffectStrength(
       layer.gradientSmoothing === undefined ? 0 : layer.gradientSmoothing
     );
     if (smoothing > 0.01) {
       await CanvasExportService.applyGradientSmoothing(pixels, width, height, smoothing);
+      CanvasExportService.assertNotCancelled(isCancelled);
     }
     const glow = normalizeLandscapeEffectStrength(layer.glow === undefined ? 0 : layer.glow);
     if (glow > 0.01) {
       await CanvasExportService.applySoftGlow(pixels, width, height, glow);
+      CanvasExportService.assertNotCancelled(isCancelled);
     }
     const bloom = normalizeLandscapeEffectStrength(
       layer.highlightBloom === undefined ? 0 : layer.highlightBloom
     );
     if (bloom > 0.01) {
       await CanvasExportService.applyHighlightBloom(pixels, width, height, bloom);
+      CanvasExportService.assertNotCancelled(isCancelled);
     }
   }
 
@@ -1398,7 +1444,8 @@ export class CanvasExportService {
     pixels: Uint8Array,
     width: number,
     height: number,
-    rgba: number[]
+    rgba: number[],
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
@@ -1410,6 +1457,7 @@ export class CanvasExportService {
       }
       if ((y + 1) % ROWS_PER_YIELD === 0) {
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
   }
@@ -1422,7 +1470,8 @@ export class CanvasExportService {
     opacity: number,
     mask?: DecodedMask,
     maskInverted: boolean = false,
-    maskDensity: number = 1
+    maskDensity: number = 1,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
     const rgba = CanvasExportService.parseColor(color);
     for (let y = 0; y < height; y += 1) {
@@ -1452,6 +1501,7 @@ export class CanvasExportService {
       }
       if ((y + 1) % ROWS_PER_YIELD === 0) {
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
   }
@@ -1460,7 +1510,8 @@ export class CanvasExportService {
     pixels: Uint8Array,
     width: number,
     height: number,
-    background: number[]
+    background: number[],
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
@@ -1477,6 +1528,7 @@ export class CanvasExportService {
       }
       if ((y + 1) % ROWS_PER_YIELD === 0) {
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
   }
@@ -1490,7 +1542,8 @@ export class CanvasExportService {
     width: number,
     height: number,
     amountPercent: number,
-    onProgress?: CanvasExportProgressHandler
+    onProgress?: CanvasExportProgressHandler,
+    isCancelled: () => boolean = (): boolean => false
   ): Promise<void> {
     if (amountPercent <= 0 || width <= 0 || height <= 0) {
       return;
@@ -1526,6 +1579,7 @@ export class CanvasExportService {
           message: `正在应用输出锐化：${y + 1} / ${height} 行`
         });
         await CanvasExportService.yieldToUi();
+        CanvasExportService.assertNotCancelled(isCancelled);
       }
     }
   }
@@ -2029,18 +2083,15 @@ export class CanvasExportService {
     onProgress: CanvasExportProgressHandler | undefined,
     progress: CanvasExportProgress
   ): void {
-    if (onProgress === undefined) {
-      return;
-    }
-    try {
-      onProgress(progress);
-    } catch (_error) {
-    }
+    if (onProgress === undefined) return;
+    onProgress(progress);
+  }
+
+  private static assertNotCancelled(isCancelled: () => boolean): void {
+    if (isCancelled()) throw new Error('已取消导出');
   }
 
   private static async yieldToUi(): Promise<void> {
-    return new Promise<void>((resolve: () => void) => {
-      setTimeout(resolve, 0);
-    });
+    return new Promise<void>((resolve: () => void) => { setTimeout(resolve, 1); });
   }
 }

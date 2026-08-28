@@ -13,21 +13,36 @@ import {
   applyAdjustmentGlobalTone,
   applyThreeWayColorGrading,
   createAdjustmentGlobalToneKernel,
-  createAdjustmentCurveLut,
+  createAdjustmentCurveLutFloat,
+  createLinearToSrgbLut,
+  createSrgbToLinearByteLut,
   isAdjustmentCurveIdentity,
   isAdjustmentRgbCurvesNeutral,
-  isThreeWayColorGradingNeutral
+  isThreeWayColorGradingNeutral,
+  sampleAdjustmentCurveLut
 } from './AdjustmentColorMath';
 import {
   AdjustmentSpatialKernel,
   createAdjustmentSpatialKernel,
   resolveAdjustmentSpatialChannel
 } from './AdjustmentSpatialMath';
+import {
+  AdjustmentPriorityRegion,
+  AdjustmentTile,
+  createAdjustmentTilePlan
+} from './AdjustmentTileMath';
+import { NativeAdjustmentRenderService } from './NativeAdjustmentRenderService';
+import { LuminanceHistogram } from './HistogramMath';
 
 const ROWS_PER_YIELD: number = 8;
 const EPSILON: number = 0.0001;
 
 export type AdjustmentPipelineCheckpoint = () => void;
+
+export interface AdjustmentPipelineExecutionOptions {
+  tileSize?: number;
+  priorityRegion?: AdjustmentPriorityRegion;
+}
 
 /**
  * 非破坏性精调的统一像素管线。
@@ -111,9 +126,8 @@ export class AdjustmentPipelineService {
   }
 
   /**
-   * API 23 Pad 上 Image 的 contrast/saturate/colorFilter 在连续更新时会重建
-   * GPU 资源并短暂输出白帧。所有会改变像素颜色的参数因此统一走后台像素
-   * 管线；画布保留最后一张有效帧，直到下一张预览完成后再替换。
+   * 这些参数在提交后必须经过统一像素管线生成精确帧。拖动期间由画布上的单一
+   * GPU 代理实时反馈，不能同时排队生成中间 PNG；松手后才允许后台精确化。
    */
   static requiresRasterPreview(layer: EditorLayer): boolean {
     return !AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer) ||
@@ -122,23 +136,32 @@ export class AdjustmentPipelineService {
 
   private static isBaseAdjustmentsNeutral(layer: EditorLayer): boolean {
     const adjustments = AdjustmentPipelineService.fromLayer(layer);
+    return !AdjustmentPipelineService.hasGlobalAdjustments(layer) &&
+      !AdjustmentPipelineService.hasSpatialAdjustments(adjustments);
+  }
+
+  private static hasGlobalAdjustments(layer: EditorLayer): boolean {
+    const adjustments = AdjustmentPipelineService.fromLayer(layer);
     if (Math.abs(adjustments.exposure) >= EPSILON || Math.abs(adjustments.contrast) >= EPSILON ||
       Math.abs(adjustments.highlights) >= EPSILON || Math.abs(adjustments.shadows) >= EPSILON ||
       Math.abs(adjustments.whites) >= EPSILON || Math.abs(adjustments.blacks) >= EPSILON ||
       Math.abs(adjustments.temperature) >= EPSILON || Math.abs(adjustments.tint) >= EPSILON ||
       Math.abs(adjustments.vibrance) >= EPSILON || Math.abs(adjustments.saturation) >= EPSILON ||
-      Math.abs(adjustments.texture) >= EPSILON || Math.abs(adjustments.clarity) >= EPSILON ||
-      Math.abs(adjustments.dehaze) >= EPSILON || Math.abs(adjustments.sharpening) >= EPSILON ||
-      Math.abs(adjustments.noiseReduction) >= EPSILON || Math.abs(adjustments.vignette) >= EPSILON ||
+      Math.abs(adjustments.dehaze) >= EPSILON || Math.abs(adjustments.vignette) >= EPSILON ||
       Math.abs(layer.brightness === undefined ? 0 : layer.brightness) >= EPSILON) {
-      return false;
+      return true;
     }
     if (!AdjustmentPipelineService.isLinearCurve(adjustments.toneCurve) ||
       !isAdjustmentRgbCurvesNeutral(adjustments.rgbCurves) ||
       !isThreeWayColorGradingNeutral(adjustments.colorGrading)) {
-      return false;
+      return true;
     }
-    return AdjustmentPipelineService.isNeutralHsl(adjustments.hsl);
+    return !AdjustmentPipelineService.isNeutralHsl(adjustments.hsl);
+  }
+
+  private static hasSpatialAdjustments(adjustments: LayerAdjustments): boolean {
+    return Math.abs(adjustments.texture) >= EPSILON || Math.abs(adjustments.clarity) >= EPSILON ||
+      adjustments.sharpening >= EPSILON || adjustments.noiseReduction >= EPSILON;
   }
 
   static async applyToPixels(
@@ -147,51 +170,89 @@ export class AdjustmentPipelineService {
     height: number,
     layer: EditorLayer,
     checkpoint?: AdjustmentPipelineCheckpoint,
-    yieldBetweenRows: boolean = true
+    yieldBetweenRows: boolean = true,
+    options?: AdjustmentPipelineExecutionOptions
   ): Promise<void> {
     if (width < 1 || height < 1 || pixels.length !== width * height * 4) {
       throw new Error('精调像素缓冲区尺寸无效');
     }
-    const baseNeutral = AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer);
-    const lutEnabled = CubeLutRenderService.isEnabled(layer.lut);
-    if (baseNeutral && !lutEnabled) {
+    if (AdjustmentPipelineService.isNeutral(layer)) {
       return;
     }
 
     AdjustmentPipelineService.runCheckpoint(checkpoint);
+    await AdjustmentPipelineService.applyGlobalStage(
+      pixels, width, height, layer, checkpoint, yieldBetweenRows, options
+    );
+    await AdjustmentPipelineService.applyAfterGlobalStage(
+      pixels, width, height, layer, checkpoint, yieldBetweenRows
+    );
+  }
 
-    if (!baseNeutral) {
-      const adjustments = AdjustmentPipelineService.fromLayer(layer);
-      const legacyBrightness = AdjustmentPipelineService.clampFinite(
-        layer.brightness === undefined ? 0 : layer.brightness,
-        -100,
-        100,
-        0
-      );
-      await AdjustmentPipelineService.applyGlobalAdjustments(
-        pixels,
-        width,
-        height,
-        adjustments,
-        legacyBrightness,
-        checkpoint,
-        yieldBetweenRows
-      );
-      if (Math.abs(adjustments.texture) >= EPSILON || Math.abs(adjustments.clarity) >= EPSILON ||
-        adjustments.sharpening >= EPSILON || adjustments.noiseReduction >= EPSILON) {
-        await AdjustmentPipelineService.applySpatialAdjustments(
-          pixels,
-          width,
-          height,
-          adjustments,
-          checkpoint,
-          yieldBetweenRows
-        );
-      }
+  /** 可缓存的第一阶段：线性光全局调整、HSL、分级与高精度曲线。 */
+  static async applyGlobalStage(pixels: Uint8Array, width: number, height: number,
+    layer: EditorLayer, checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true,
+    options?: AdjustmentPipelineExecutionOptions): Promise<LuminanceHistogram | undefined> {
+    if (!AdjustmentPipelineService.hasGlobalAdjustments(layer)) return undefined;
+    const adjustments = AdjustmentPipelineService.fromLayer(layer);
+    const legacyBrightness = AdjustmentPipelineService.clampFinite(
+      layer.brightness === undefined ? 0 : layer.brightness, -100, 100, 0
+    );
+    if (AdjustmentPipelineService.supportsNativeBasicGlobalStage(adjustments)) {
+      AdjustmentPipelineService.runCheckpoint(checkpoint);
+      const histogram = NativeAdjustmentRenderService.applyBasic(pixels, width, height, layer, adjustments);
+      AdjustmentPipelineService.runCheckpoint(checkpoint);
+      return histogram;
     }
-    if (lutEnabled) {
+    await AdjustmentPipelineService.applyGlobalAdjustments(
+      pixels, width, height, adjustments, legacyBrightness, checkpoint, yieldBetweenRows, options
+    );
+    return undefined;
+  }
+
+  private static supportsNativeBasicGlobalStage(adjustments: LayerAdjustments): boolean {
+    return Math.abs(adjustments.dehaze) < EPSILON && Math.abs(adjustments.vignette) < EPSILON &&
+      AdjustmentPipelineService.isLinearCurve(adjustments.toneCurve) &&
+      isAdjustmentRgbCurvesNeutral(adjustments.rgbCurves) &&
+      isThreeWayColorGradingNeutral(adjustments.colorGrading) &&
+      AdjustmentPipelineService.isNeutralHsl(adjustments.hsl);
+  }
+
+  /** 缓存命中后只执行空间滤镜和 LUT，避免重复计算未变化的上游节点。 */
+  static async applyAfterGlobalStage(pixels: Uint8Array, width: number, height: number,
+    layer: EditorLayer, checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true): Promise<void> {
+    const adjustments = AdjustmentPipelineService.fromLayer(layer);
+    if (AdjustmentPipelineService.hasSpatialAdjustments(adjustments)) {
+      await AdjustmentPipelineService.applySpatialAdjustments(
+        pixels, width, height, adjustments, checkpoint, yieldBetweenRows
+      );
+    }
+    if (CubeLutRenderService.isEnabled(layer.lut)) {
       await CubeLutRenderService.applyToPixels(pixels, width, height, layer.lut, checkpoint);
     }
+  }
+
+  static hasAfterGlobalAdjustments(layer: EditorLayer): boolean {
+    return AdjustmentPipelineService.hasSpatialAdjustments(
+      AdjustmentPipelineService.fromLayer(layer)
+    ) || CubeLutRenderService.isEnabled(layer.lut);
+  }
+
+  /** 只含第一阶段参数，用于精确预览的 dirty-from-stage 缓存键。 */
+  static globalStageSignature(layer: EditorLayer): string {
+    const adjustments = AdjustmentPipelineService.fromLayer(layer);
+    return JSON.stringify({
+      exposure: adjustments.exposure, brightness: layer.brightness,
+      contrast: adjustments.contrast, highlights: adjustments.highlights,
+      shadows: adjustments.shadows, whites: adjustments.whites, blacks: adjustments.blacks,
+      temperature: adjustments.temperature, tint: adjustments.tint,
+      vibrance: adjustments.vibrance, saturation: adjustments.saturation,
+      dehaze: adjustments.dehaze, vignette: adjustments.vignette,
+      toneCurve: adjustments.toneCurve, rgbCurves: adjustments.rgbCurves,
+      colorGrading: adjustments.colorGrading, hsl: adjustments.hsl
+    });
   }
 
   private static defaultHslChannel(): HslChannelAdjustment {
@@ -372,7 +433,8 @@ export class AdjustmentPipelineService {
     adjustments: LayerAdjustments,
     legacyBrightness: number,
     checkpoint?: AdjustmentPipelineCheckpoint,
-    yieldBetweenRows: boolean = true
+    yieldBetweenRows: boolean = true,
+    options?: AdjustmentPipelineExecutionOptions
   ): Promise<void> {
     const globalToneKernel = createAdjustmentGlobalToneKernel({
       exposure: adjustments.exposure,
@@ -388,10 +450,10 @@ export class AdjustmentPipelineService {
       dehaze: adjustments.dehaze,
       brightness: legacyBrightness
     });
-    const curve = createAdjustmentCurveLut(adjustments.toneCurve);
-    const redCurve = createAdjustmentCurveLut(adjustments.rgbCurves.red);
-    const greenCurve = createAdjustmentCurveLut(adjustments.rgbCurves.green);
-    const blueCurve = createAdjustmentCurveLut(adjustments.rgbCurves.blue);
+    const curve = createAdjustmentCurveLutFloat(adjustments.toneCurve);
+    const redCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.red);
+    const greenCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.green);
+    const blueCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.blue);
     const hasHsl = !AdjustmentPipelineService.isNeutralHsl(adjustments.hsl);
     const hasColorGrading = !isThreeWayColorGradingNeutral(adjustments.colorGrading);
     const hslResult: number[] = [0, 0, 0];
@@ -400,18 +462,29 @@ export class AdjustmentPipelineService {
     const gradingWeights: number[] = [0, 0, 0];
     const gradingHueVector: number[] = [0, 0, 0];
     const globalToneResult: number[] = [0, 0, 0];
+    const srgbToLinear = createSrgbToLinearByteLut();
+    const linearToSrgb = createLinearToSrgbLut();
 
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
+    const tiles: AdjustmentTile[] = createAdjustmentTilePlan(
+      width, height, options === undefined || options.tileSize === undefined ? 128 : options.tileSize,
+      options === undefined ? undefined : options.priorityRegion
+    );
+    for (let tileIndex = 0; tileIndex < tiles.length; tileIndex += 1) {
+      const tile = tiles[tileIndex];
+      const endY = tile.y + tile.height;
+      const endX = tile.x + tile.width;
+      for (let y = tile.y; y < endY; y += 1) {
+        for (let x = tile.x; x < endX; x += 1) {
         const offset = (y * width + x) * 4;
-        let red = pixels[offset] / 255;
-        let green = pixels[offset + 1] / 255;
-        let blue = pixels[offset + 2] / 255;
+        let red = srgbToLinear[pixels[offset]];
+        let green = srgbToLinear[pixels[offset + 1]];
+        let blue = srgbToLinear[pixels[offset + 2]];
 
         applyAdjustmentGlobalTone(red, green, blue, globalToneKernel, globalToneResult);
-        red = globalToneResult[0];
-        green = globalToneResult[1];
-        blue = globalToneResult[2];
+        // 曝光、白平衡和全局明暗在场景线性光中完成；进入 HSL/曲线前回到感知编码空间。
+        red = sampleAdjustmentCurveLut(linearToSrgb, globalToneResult[0]);
+        green = sampleAdjustmentCurveLut(linearToSrgb, globalToneResult[1]);
+        blue = sampleAdjustmentCurveLut(linearToSrgb, globalToneResult[2]);
 
         if (hasHsl) {
           AdjustmentPipelineService.applyHsl(red, green, blue, adjustments.hsl, hslResult, hslMix);
@@ -429,12 +502,9 @@ export class AdjustmentPipelineService {
           blue = gradingResult[2];
         }
 
-        red = curve[AdjustmentPipelineService.clampChannel(red * 255)] / 255;
-        green = curve[AdjustmentPipelineService.clampChannel(green * 255)] / 255;
-        blue = curve[AdjustmentPipelineService.clampChannel(blue * 255)] / 255;
-        red = redCurve[AdjustmentPipelineService.clampChannel(red * 255)] / 255;
-        green = greenCurve[AdjustmentPipelineService.clampChannel(green * 255)] / 255;
-        blue = blueCurve[AdjustmentPipelineService.clampChannel(blue * 255)] / 255;
+        red = sampleAdjustmentCurveLut(redCurve, sampleAdjustmentCurveLut(curve, red));
+        green = sampleAdjustmentCurveLut(greenCurve, sampleAdjustmentCurveLut(curve, green));
+        blue = sampleAdjustmentCurveLut(blueCurve, sampleAdjustmentCurveLut(curve, blue));
 
         if (Math.abs(adjustments.vignette) >= EPSILON) {
           const normalizedX = width <= 1 ? 0 : (x / (width - 1) - 0.5) * 2;
@@ -450,12 +520,11 @@ export class AdjustmentPipelineService {
         pixels[offset] = AdjustmentPipelineService.clampChannel(red * 255);
         pixels[offset + 1] = AdjustmentPipelineService.clampChannel(green * 255);
         pixels[offset + 2] = AdjustmentPipelineService.clampChannel(blue * 255);
-      }
-      if ((y + 1) % ROWS_PER_YIELD === 0) {
-        AdjustmentPipelineService.runCheckpoint(checkpoint);
-        if (yieldBetweenRows) {
-          await AdjustmentPipelineService.yieldToUi();
         }
+      }
+      AdjustmentPipelineService.runCheckpoint(checkpoint);
+      if (yieldBetweenRows) {
+        await AdjustmentPipelineService.yieldToUi();
       }
     }
   }

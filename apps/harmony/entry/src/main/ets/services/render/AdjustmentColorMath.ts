@@ -55,6 +55,7 @@ export interface AdjustmentGlobalToneKernel {
 }
 
 const COLOR_EPSILON = 0.0001;
+const HIGH_PRECISION_CURVE_SIZE = 4096;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
@@ -62,6 +63,40 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 function clampByte(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+/** sRGB 编码值转场景线性光。预览与导出共用，避免曝光/白平衡在 Gamma 空间运算。 */
+export function srgbToLinearChannel(value: number): number {
+  const encoded = clamp(value, 0, 1);
+  if (encoded <= 0.04045) return encoded / 12.92;
+  return Math.pow((encoded + 0.055) / 1.055, 2.4);
+}
+
+/** 场景线性光转回 sRGB 编码值；只在管线输出边界裁切。 */
+export function linearToSrgbChannel(value: number): number {
+  const linear = Math.max(0, value);
+  if (linear <= 0.0031308) return clamp(linear * 12.92, 0, 1);
+  return clamp(1.055 * Math.pow(linear, 1 / 2.4) - 0.055, 0, 1);
+}
+
+/** 输入帧为 RGBA8888，256 项表可把每像素三次幂运算降为直接索引。 */
+export function createSrgbToLinearByteLut(): Float32Array {
+  const result = new Float32Array(256);
+  for (let index = 0; index < result.length; index += 1) {
+    result[index] = srgbToLinearChannel(index / 255);
+  }
+  return result;
+}
+
+/** 线性工作值回到显示编码空间时使用 12-bit 表和插值，避免每通道执行 Math.pow。 */
+export function createLinearToSrgbLut(size: number = HIGH_PRECISION_CURVE_SIZE): Float32Array {
+  const safeSize = Number.isInteger(size) && size >= 256 && size <= 65536
+    ? size : HIGH_PRECISION_CURVE_SIZE;
+  const result = new Float32Array(safeSize);
+  for (let index = 0; index < result.length; index += 1) {
+    result[index] = linearToSrgbChannel(index / (result.length - 1));
+  }
+  return result;
 }
 
 function luminance(red: number, green: number, blue: number): number {
@@ -105,12 +140,13 @@ export function applyAdjustmentGlobalTone(
   blue *= kernel.exposureGain * kernel.brightnessGain;
 
   let pixelLuminance = clamp(luminance(red, green, blue), 0, 1);
-  const shadowMask = Math.pow(1 - pixelLuminance, 2);
-  const highlightMask = Math.pow(pixelLuminance, 2);
+  const inverseLuminance = 1 - pixelLuminance;
+  const shadowMask = inverseLuminance * inverseLuminance;
+  const highlightMask = pixelLuminance * pixelLuminance;
   const toneShift = kernel.shadows * 0.38 * shadowMask +
     kernel.highlights * 0.34 * highlightMask +
-    kernel.blacks * 0.28 * Math.pow(1 - pixelLuminance, 3) +
-    kernel.whites * 0.28 * Math.pow(pixelLuminance, 3);
+    kernel.blacks * 0.28 * inverseLuminance * shadowMask +
+    kernel.whites * 0.28 * pixelLuminance * highlightMask;
   red += toneShift;
   green += toneShift;
   blue += toneShift;
@@ -141,7 +177,7 @@ export function applyAdjustmentGlobalTone(
  * 构建 8-bit 曲线查找表。输入点会在函数内部复制、排序和去重，调用方的数据不会被修改。
  * 端点缺失时使用恒等端点，因而旧项目里的稀疏曲线仍可稳定渲染。
  */
-export function createAdjustmentCurveLut(points: AdjustmentCurvePointValue[]): Uint8Array {
+function normalizedCurvePoints(points: AdjustmentCurvePointValue[]): AdjustmentCurvePointValue[] {
   const copied: AdjustmentCurvePointValue[] = [];
   if (points !== undefined) {
     for (let index = 0; index < points.length; index += 1) {
@@ -169,6 +205,11 @@ export function createAdjustmentCurveLut(points: AdjustmentCurvePointValue[]): U
   if (normalized[normalized.length - 1].input < 1 - COLOR_EPSILON) {
     normalized.push({ input: 1, output: 1 });
   }
+  return normalized;
+}
+
+export function createAdjustmentCurveLut(points: AdjustmentCurvePointValue[]): Uint8Array {
+  const normalized = normalizedCurvePoints(points);
 
   const result = new Uint8Array(256);
   let segment = 0;
@@ -184,6 +225,39 @@ export function createAdjustmentCurveLut(points: AdjustmentCurvePointValue[]): U
     result[index] = clampByte((left.output + (right.output - left.output) * mix) * 255);
   }
   return result;
+}
+
+/**
+ * 12-bit 索引、Float32 输出的曲线表。编辑链路只在最终 RGBA8888 边界量化一次，
+ * 不再在主曲线和 RGB 曲线之间反复压回 8-bit。
+ */
+export function createAdjustmentCurveLutFloat(points: AdjustmentCurvePointValue[],
+  size: number = HIGH_PRECISION_CURVE_SIZE): Float32Array {
+  const safeSize = Number.isInteger(size) && size >= 256 && size <= 65536
+    ? size : HIGH_PRECISION_CURVE_SIZE;
+  const normalized = normalizedCurvePoints(points);
+  const result = new Float32Array(safeSize);
+  let segment = 0;
+  for (let index = 0; index < safeSize; index += 1) {
+    const input = safeSize <= 1 ? 0 : index / (safeSize - 1);
+    while (segment < normalized.length - 2 && input > normalized[segment + 1].input) segment += 1;
+    const left = normalized[segment];
+    const right = normalized[Math.min(normalized.length - 1, segment + 1)];
+    const width = right.input - left.input;
+    const mix = width <= COLOR_EPSILON ? 0 : clamp((input - left.input) / width, 0, 1);
+    result[index] = clamp(left.output + (right.output - left.output) * mix, 0, 1);
+  }
+  return result;
+}
+
+/** 对高精度曲线表做线性插值，避免相邻索引形成阶梯。 */
+export function sampleAdjustmentCurveLut(lut: Float32Array, value: number): number {
+  if (lut.length === 0) return clamp(value, 0, 1);
+  const position = clamp(value, 0, 1) * (lut.length - 1);
+  const left = Math.floor(position);
+  const right = Math.min(lut.length - 1, left + 1);
+  const mix = position - left;
+  return lut[left] + (lut[right] - lut[left]) * mix;
 }
 
 export function isAdjustmentCurveIdentity(points: AdjustmentCurvePointValue[]): boolean {

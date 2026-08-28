@@ -13,6 +13,7 @@ export type LumenAdjustmentControlId =
   'geometry-red-scale' | 'geometry-blue-scale' | 'geometry-vignette-amount' |
   'geometry-vignette-falloff' | 'geometry-horizon' | 'geometry-vertical-perspective' |
   'geometry-horizontal-perspective' | 'geometry-scale' | 'geometry-crop' |
+  'geometry-crop-left' | 'geometry-crop-top' | 'geometry-crop-right' | 'geometry-crop-bottom' |
   'layer-crop' | 'layer-x' | 'layer-y' | 'layer-scale' | 'layer-rotation';
 
 /**
@@ -69,6 +70,10 @@ export interface LumenEditorAdjustmentValues {
   geometryHorizontalPerspective: number;
   geometryScale: number;
   geometryCrop: number;
+  geometryCropLeft: number;
+  geometryCropTop: number;
+  geometryCropRight: number;
+  geometryCropBottom: number;
   layerCrop: number;
   layerX: number;
   layerY: number;
@@ -89,6 +94,7 @@ const EMPTY_VALUES: LumenEditorAdjustmentValues = {
   geometryRedScale: 1, geometryBlueScale: 1, geometryVignetteAmount: 0, geometryVignetteFalloff: 2,
   geometryHorizon: 0, geometryVerticalPerspective: 0, geometryHorizontalPerspective: 0,
   geometryScale: 100, geometryCrop: 0,
+  geometryCropLeft: 0, geometryCropTop: 0, geometryCropRight: 0, geometryCropBottom: 0,
   layerCrop: 0, layerX: 0, layerY: 0, layerScale: 100, layerRotation: 0
 };
 
@@ -101,41 +107,230 @@ export struct LumenEditorAdjustmentPanel {
   @Prop gradingZone: string = 'midtones';
   @Prop locked: boolean = false;
   @Prop isAdjustmentLayer: boolean = false;
+  @Prop available: boolean = true;
+  @Prop basicOnly: boolean = false;
+  @Prop valueRevision: number = 0;
+  @Prop externalValueRevision: number = 0;
+  // 裁切面板使用独立标量，避免部分 ArkUI 设备不观察 values 嵌套对象字段变化。
+  @Prop cropLeftValue: number = 0;
+  @Prop cropTopValue: number = 0;
+  @Prop cropRightValue: number = 0;
+  @Prop cropBottomValue: number = 0;
+  @Prop cropRotationValue: number = 0;
+  @Prop histogramBins: number[] = [];
+  @Prop histogramRedBins: number[] = [];
+  @Prop histogramGreenBins: number[] = [];
+  @Prop histogramBlueBins: number[] = [];
+  @Prop histogramRedMean: number = 0;
+  @Prop histogramGreenMean: number = 0;
+  @Prop histogramBlueMean: number = 0;
+  @Prop histogramBusy: boolean = false;
+  @Prop shadowClippingRatio: number = 0;
+  @Prop highlightClippingRatio: number = 0;
+  @Prop showShadowClippingWarning: boolean = false;
+  @Prop showHighlightClippingWarning: boolean = false;
   @Prop previewUnadjusted: boolean = false;
   @Prop clipEnabled: boolean = false;
   @Prop clipBaseName: string = '无可用下方图层';
   @Prop canClip: boolean = false;
   @Prop blendModeLabel: string = '正常';
+  // ArkUI 不会稳定观察普通 values 对象的内部字段。基础滑轨改用独立标量
+  // @Prop，否则从色温切到色调时，上一个滑轨会回显初次构建时的旧值。
+  @Prop exposureValue: number = 0;
+  @Prop brightnessValue: number = 0;
+  @Prop contrastValue: number = 0;
+  @Prop highlightsValue: number = 0;
+  @Prop shadowsValue: number = 0;
+  @Prop whitesValue: number = 0;
+  @Prop blacksValue: number = 0;
+  @Prop temperatureValue: number = 0;
+  @Prop tintValue: number = 0;
+  @Prop vibranceValue: number = 0;
+  @Prop saturationValue: number = 0;
   @Prop values: LumenEditorAdjustmentValues = EMPTY_VALUES;
+  @State private liveControlId: string = '';
+  @State private liveControlValue: number = 0;
+  @State private liveExternalRevision: number = 0;
+  // @Builder 的 number 形参是构建时快照。保留本轮已提交的每个控件值，
+  // 使用户从色温切到色调时不会回退到面板初次构建的 0。
+  @State private localControlIds: string[] = [];
+  @State private localControlValues: number[] = [];
+  @State private localValuesRevision: number = 0;
+  @State private exactControlId: string = '';
+  @State private exactControlText: string = '';
+  @State private exactValueHint: string = '';
   onSelectSection: (section: string) => void = (_section: string): void => {};
   onSelectCurveChannel: (channel: string) => void = (_channel: string): void => {};
   onSelectHslChannel: (channel: string) => void = (_channel: string): void => {};
   onSelectGradingZone: (zone: string) => void = (_zone: string): void => {};
   onValueChange: (id: LumenAdjustmentControlId, value: number) => void =
     (_id: LumenAdjustmentControlId, _value: number): void => {};
+  onLiveValueChange: (id: LumenAdjustmentControlId, value: number,
+    baseValue: number, begin: boolean) => void =
+    (_id: LumenAdjustmentControlId, _value: number, _baseValue: number, _begin: boolean): void => {};
   onCommit: (id: LumenAdjustmentControlId, rasterPreviewOnCommit: boolean) => void =
     (_id: LumenAdjustmentControlId, _rasterPreviewOnCommit: boolean): void => {};
   onInteractivePreview: () => void = (): void => {};
   onPreviewUnadjusted: (visible: boolean) => void = (_visible: boolean): void => {};
+  onToggleShadowClippingWarning: () => void = (): void => {};
+  onToggleHighlightClippingWarning: () => void = (): void => {};
   onOpenLut: () => void = (): void => {};
   onClearLut: () => void = (): void => {};
   onToggleClip: () => void = (): void => {};
   onCycleBlendMode: () => void = (): void => {};
+  onResetSection: () => void = (): void => {};
+  onResetAll: () => void = (): void => {};
+  onApplyCropRatio: (width: number, height: number) => void =
+    (_width: number, _height: number): void => {};
+  onApplyCrop: () => void = (): void => {};
+  onCancelCrop: () => void = (): void => {};
 
   private tokens(): LumenThemeTokens {
     return resolveLumenTheme(this.isDarkMode);
+  }
+
+  private formattedValue(id: LumenAdjustmentControlId, value: number,
+    decimals: number, suffix: string): string {
+    // valueRevision 是独立标量，用于让 ArkUI 在嵌套 values 对象更新时重新投影数值标签。
+    // 部分设备会让 Slider 自身先移动，但不会仅因 @Prop 对象内部字段改变而刷新旁边 Text。
+    if (this.valueRevision < 0) return '';
+    const displayed = this.cachedControlValue(id, value);
+    return `${displayed.toFixed(decimals)}${suffix}`;
+  }
+
+  private beginExactEdit(id: LumenAdjustmentControlId, value: number, decimals: number): void {
+    if (this.locked) return;
+    const displayed = this.cachedControlValue(id, value);
+    this.exactControlId = id;
+    this.exactControlText = displayed.toFixed(decimals);
+    this.exactValueHint = '';
+  }
+
+  private displayedSliderValue(id: LumenAdjustmentControlId, value: number): number {
+    return this.cachedControlValue(id, value);
+  }
+
+  private cachedControlValue(id: LumenAdjustmentControlId, fallback: number): number {
+    if (this.liveControlId === id && this.liveExternalRevision === this.externalValueRevision) {
+      return this.liveControlValue;
+    }
+    if (this.localValuesRevision !== this.externalValueRevision) return fallback;
+    const index = this.localControlIds.indexOf(id);
+    return index >= 0 && index < this.localControlValues.length ? this.localControlValues[index] : fallback;
+  }
+
+  private supportsGpuLive(id: LumenAdjustmentControlId): boolean {
+    return id === 'exposure' || id === 'brightness' || id === 'contrast' ||
+      id === 'highlights' || id === 'shadows' || id === 'whites' || id === 'blacks' ||
+      id === 'temperature' || id === 'tint' || id === 'vibrance' || id === 'saturation';
+  }
+
+  private commitExactEdit(label: string, id: LumenAdjustmentControlId, minimum: number,
+    maximum: number, step: number, decimals: number, baseValue: number,
+    rasterPreviewOnCommit: boolean): void {
+    if (this.exactControlId !== id) return;
+    const parsed = Number(this.exactControlText.trim());
+    if (!Number.isFinite(parsed) || this.exactControlText.trim() === '') {
+      this.exactValueHint = `${label}：请输入有效数值`;
+      this.exactControlId = '';
+      return;
+    }
+    const bounded = Math.max(minimum, Math.min(maximum, parsed));
+    const snapped = step > 0 ? minimum + Math.round((bounded - minimum) / step) * step : bounded;
+    const nextValue = Number(snapped.toFixed(decimals));
+    this.publishLiveValue(id, nextValue);
+    this.rememberControlValue(id, nextValue);
+    if (this.supportsGpuLive(id)) this.onLiveValueChange(id, nextValue, baseValue, true);
+    this.onValueChange(id, nextValue);
+    this.onCommit(id, rasterPreviewOnCommit);
+    this.exactValueHint = Math.abs(parsed - nextValue) > 0.000001
+      ? `${label}已限制到 ${nextValue.toFixed(decimals)}` : '';
+    this.exactControlId = '';
+    this.exactControlText = '';
+  }
+
+  private resetControl(id: LumenAdjustmentControlId, currentValue: number, resetValue: number,
+    rasterPreviewOnCommit: boolean): void {
+    if (this.locked) return;
+    this.publishLiveValue(id, resetValue);
+    this.rememberControlValue(id, resetValue);
+    if (this.supportsGpuLive(id)) this.onLiveValueChange(id, resetValue, currentValue, true);
+    this.onValueChange(id, resetValue);
+    this.onCommit(id, rasterPreviewOnCommit);
+    this.exactValueHint = '已重置当前参数';
+  }
+
+  private publishLiveValue(id: LumenAdjustmentControlId, value: number): void {
+    this.liveControlId = id;
+    this.liveControlValue = value;
+    this.liveExternalRevision = this.externalValueRevision;
+  }
+
+  /** 只在 End / Click 记忆已提交值；Moving 期间改数组会重建同级 Slider 并导致触点串轨。 */
+  private rememberControlValue(id: LumenAdjustmentControlId, value: number): void {
+    let ids: string[] = this.localValuesRevision === this.externalValueRevision ? this.localControlIds.slice() : [];
+    let values: number[] = this.localValuesRevision === this.externalValueRevision ?
+      this.localControlValues.slice() : [];
+    const index = ids.indexOf(id);
+    if (index < 0) {
+      ids.push(id);
+      values.push(value);
+    } else {
+      values[index] = value;
+    }
+    this.localControlIds = ids;
+    this.localControlValues = values;
+    this.localValuesRevision = this.externalValueRevision;
+  }
+
+  /** 相邻区间做轻量平滑，视觉上形成连续的亮度山形，而不是相互割裂的柱子。 */
+  private smoothedHistogramBins(sourceBins: number[]): number[] {
+    const result: number[] = [];
+    for (let index = 0; index < sourceBins.length; index += 1) {
+      const previous = index > 0 ? sourceBins[index - 1] : sourceBins[index];
+      const current = sourceBins[index];
+      const next = index + 1 < sourceBins.length ? sourceBins[index + 1] : current;
+      result.push(Math.max(0, Math.min(1, previous * 0.22 + current * 0.56 + next * 0.22)));
+    }
+    return result;
+  }
+
+  private histogramSilhouettePath(sourceBins: number[]): string {
+    const bins = this.smoothedHistogramBins(sourceBins);
+    if (bins.length === 0) return '';
+    const width = this.getUIContext().vp2px(280);
+    const height = this.getUIContext().vp2px(94);
+    let path = `M 0 ${height}`;
+    for (let index = 0; index < bins.length; index += 1) {
+      const x = bins.length === 1 ? width / 2 : index * width / (bins.length - 1);
+      const y = height - this.getUIContext().vp2px(3) - bins[index] *
+        (height - this.getUIContext().vp2px(8));
+      path += ` L ${x.toFixed(2)} ${y.toFixed(2)}`;
+    }
+    return `${path} L ${width} ${height} Z`;
+  }
+
+  private histogramGridPath(): string {
+    const width = this.getUIContext().vp2px(280);
+    const height = this.getUIContext().vp2px(94);
+    return `M ${width * 0.25} 0 L ${width * 0.25} ${height} ` +
+      `M ${width * 0.5} 0 L ${width * 0.5} ${height} ` +
+      `M ${width * 0.75} 0 L ${width * 0.75} ${height}`;
   }
 
   @Builder
   private sectionTab(label: string, value: string) {
     Button(label)
       .layoutWeight(1)
-      .height(34)
+      .height(48)
       .fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.section === value ? this.tokens().iconActive : this.tokens().textTertiary)
       .borderRadius(10)
       .backgroundColor(this.section === value ? this.tokens().layerRowActive : Color.Transparent)
-      .onClick(() => this.onSelectSection(value))
+      .onClick(() => {
+        this.liveControlId = '';
+        this.onSelectSection(value);
+      })
   }
 
   @Builder
@@ -161,35 +356,65 @@ export struct LumenEditorAdjustmentPanel {
     minimum: number, maximum: number, suffix: string = '', step: number = 1,
     decimals: number = 0, resetValue: number = 0, rasterPreviewOnCommit: boolean = true,
     interactiveRasterPreview: boolean = false) {
-    Column({ space: 6 }) {
+    Column({ space: 3 }) {
       Row() {
         Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
-        Blank()
-        Text(`${value.toFixed(decimals)}${suffix}`)
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.tokens().textPrimary)
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(4)
-          .backgroundColor(this.tokens().control)
           .gesture(TapGesture({ fingers: 1, count: 2 }).onAction(() => {
-            if (!this.locked) {
-              this.onValueChange(id, resetValue);
-              this.onCommit(id, rasterPreviewOnCommit);
-            }
+            this.resetControl(id, value, resetValue, rasterPreviewOnCommit);
           }))
+        Blank()
+        if (this.exactControlId === id) {
+          TextInput({ text: this.exactControlText })
+            .width(68).height(34).fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.tokens().textPrimary).textAlign(TextAlign.End)
+            .padding({ left: 6, right: 6 }).borderRadius(9)
+            .backgroundColor(this.tokens().panelStrong)
+            .border({ width: 1, color: this.tokens().accent })
+            .onChange((text: string) => { this.exactControlText = text; })
+            .onSubmit(() => this.commitExactEdit(
+              label, id, minimum, maximum, step, decimals, value, rasterPreviewOnCommit
+            ))
+            .onBlur(() => this.commitExactEdit(
+              label, id, minimum, maximum, step, decimals, value, rasterPreviewOnCommit
+            ))
+        } else {
+          Button(this.formattedValue(id, value, decimals, suffix), {
+            type: ButtonType.Normal, stateEffect: true
+          })
+            .width(68).height(32).fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.tokens().textSecondary).fontWeight(FontWeight.Medium)
+            .padding({ left: 6, right: 6 })
+            .borderRadius(9).backgroundColor(Color.Transparent)
+            .enabled(!this.locked)
+            .onClick(() => this.beginExactEdit(id, value, decimals))
+        }
       }
       .width('100%')
-      Slider({ value, min: minimum, max: maximum, step })
+      Slider({ value: this.displayedSliderValue(id, value), min: minimum, max: maximum, step })
+        .height(28)
         .enabled(!this.locked)
         .selectedColor(this.tokens().accent)
         .trackColor(this.tokens().control)
         .blockColor(this.tokens().textPrimary)
         .onChange((nextValue: number, mode: SliderChangeMode) => {
-          this.onValueChange(id, nextValue);
+          this.publishLiveValue(id, nextValue);
           if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+            this.rememberControlValue(id, nextValue);
+          }
+          if (!this.supportsGpuLive(id)) {
+            this.onValueChange(id, nextValue);
+            if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+              this.onCommit(id, rasterPreviewOnCommit);
+            } else if (interactiveRasterPreview && rasterPreviewOnCommit) {
+              this.onInteractivePreview();
+            }
+          } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+            // Click 没有独立 Begin 回调，先建立一次轻量交互现场；End 则沿用拖动开始时的基线。
+            if (mode === SliderChangeMode.Click) this.onLiveValueChange(id, nextValue, value, true);
+            this.onValueChange(id, nextValue);
             this.onCommit(id, rasterPreviewOnCommit);
-          } else if (interactiveRasterPreview) {
-            this.onInteractivePreview();
+          } else {
+            this.onLiveValueChange(id, nextValue, value, mode === SliderChangeMode.Begin);
           }
         })
     }
@@ -198,39 +423,36 @@ export struct LumenEditorAdjustmentPanel {
 
   @Builder
   private toneControls() {
-    Button('按住看未调色')
-      .width('100%').height(38).fontSize(LUMEN_METRICS.fontSm)
-      .fontColor(this.previewUnadjusted ? this.tokens().iconActive : this.tokens().textSecondary)
-      .borderRadius(10)
-      .backgroundColor(this.previewUnadjusted ? this.tokens().layerRowActive : this.tokens().control)
-      .onTouch((event: TouchEvent) => this.onPreviewUnadjusted(event.type === TouchType.Down))
-    this.precisionSlider('曝光', 'exposure', this.values.exposure, -3, 3, ' EV', 0.1, 1)
-    this.precisionSlider('亮度', 'brightness', this.values.brightness, -100, 100)
-    this.precisionSlider('对比度', 'contrast', this.values.contrast, -80, 100)
-    this.precisionSlider('高光', 'highlights', this.values.highlights, -100, 100)
-    this.precisionSlider('阴影', 'shadows', this.values.shadows, -100, 100)
-    this.precisionSlider('白色色阶', 'whites', this.values.whites, -100, 100)
-    this.precisionSlider('黑色色阶', 'blacks', this.values.blacks, -100, 100)
-    Text('主曲线 / RGB 通道曲线').width('100%').fontSize(LUMEN_METRICS.fontSm)
-      .fontColor(this.tokens().textSecondary)
-    Row({ space: 6 }) {
-      this.choiceButton('主', 'master', this.curveChannel, this.onSelectCurveChannel)
-      this.choiceButton('R', 'red', this.curveChannel, this.onSelectCurveChannel)
-      this.choiceButton('G', 'green', this.curveChannel, this.onSelectCurveChannel)
-      this.choiceButton('B', 'blue', this.curveChannel, this.onSelectCurveChannel)
-    }.width('100%')
-    this.precisionSlider('暗部', 'curve-shadow', this.values.curveShadow, 0, 100, '%', 1, 0, 25, true, true)
-    this.precisionSlider('中间调', 'curve-midpoint', this.values.curveMidpoint, 0, 100, '%', 1, 0, 50, true, true)
-    this.precisionSlider('亮部', 'curve-highlight', this.values.curveHighlight, 0, 100, '%', 1, 0, 75, true, true)
+    this.precisionSlider('曝光', 'exposure', this.exposureValue, -3, 3, ' EV', 0.1, 1)
+    this.precisionSlider('亮度', 'brightness', this.brightnessValue, -100, 100)
+    this.precisionSlider('对比度', 'contrast', this.contrastValue, -100, 100)
+    this.precisionSlider('高光', 'highlights', this.highlightsValue, -100, 100)
+    this.precisionSlider('阴影', 'shadows', this.shadowsValue, -100, 100)
+    this.precisionSlider('白色色阶', 'whites', this.whitesValue, -100, 100)
+    this.precisionSlider('黑色色阶', 'blacks', this.blacksValue, -100, 100)
+    if (!this.basicOnly) {
+      Text('主曲线 / RGB 通道曲线').width('100%').fontSize(LUMEN_METRICS.fontSm)
+        .fontColor(this.tokens().textSecondary)
+      Row({ space: 6 }) {
+        this.choiceButton('主', 'master', this.curveChannel, this.onSelectCurveChannel)
+        this.choiceButton('R', 'red', this.curveChannel, this.onSelectCurveChannel)
+        this.choiceButton('G', 'green', this.curveChannel, this.onSelectCurveChannel)
+        this.choiceButton('B', 'blue', this.curveChannel, this.onSelectCurveChannel)
+      }.width('100%')
+      this.precisionSlider('暗部', 'curve-shadow', this.values.curveShadow, 0, 100, '%', 1, 0, 25, true, true)
+      this.precisionSlider('中间调', 'curve-midpoint', this.values.curveMidpoint, 0, 100, '%', 1, 0, 50, true, true)
+      this.precisionSlider('亮部', 'curve-highlight', this.values.curveHighlight, 0, 100, '%', 1, 0, 75, true, true)
+    }
   }
 
   @Builder
   private colorControls() {
-    this.precisionSlider('色温', 'temperature', this.values.temperature, -100, 100)
-    this.precisionSlider('色调', 'tint', this.values.tint, -100, 100)
-    this.precisionSlider('自然饱和度', 'vibrance', this.values.vibrance, -100, 100)
-    this.precisionSlider('饱和度', 'saturation', this.values.saturation, -100, 100)
-    Row({ space: 8 }) {
+    this.precisionSlider('色温', 'temperature', this.temperatureValue, -100, 100)
+    this.precisionSlider('色调', 'tint', this.tintValue, -100, 100)
+    this.precisionSlider('自然饱和度', 'vibrance', this.vibranceValue, -100, 100)
+    this.precisionSlider('饱和度', 'saturation', this.saturationValue, -100, 100)
+    if (!this.basicOnly) {
+      Row({ space: 8 }) {
       Column({ space: 2 }) {
         Text('3D LUT').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Text(this.values.lutApplied ? this.values.lutName : '未应用')
@@ -275,7 +497,8 @@ export struct LumenEditorAdjustmentPanel {
     this.precisionSlider('分级饱和度', 'grading-saturation', this.values.gradingSaturation, 0, 100, '', 1, 0, 0, true, true)
     this.precisionSlider('分级明度', 'grading-luminance', this.values.gradingLuminance, -100, 100, '', 1, 0, 0, true, true)
     this.precisionSlider('区域平衡', 'grading-balance', this.values.gradingBalance, -100, 100, '', 1, 0, 0, true, true)
-    this.precisionSlider('区域混合', 'grading-blending', this.values.gradingBlending, 0, 100, '%', 1, 0, 50, true, true)
+      this.precisionSlider('区域混合', 'grading-blending', this.values.gradingBlending, 0, 100, '%', 1, 0, 50, true, true)
+    }
   }
 
   @Builder
@@ -296,15 +519,67 @@ export struct LumenEditorAdjustmentPanel {
       .fontColor(this.clipEnabled ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(this.clipEnabled ? this.tokens().accent : this.tokens().control)
       .borderRadius(10).enabled(this.canClip || this.clipEnabled).onClick(() => this.onToggleClip())
-    this.precisionSlider('图层不透明度', 'layer-opacity', this.values.layerOpacity, 0, 100, '%', 1, 0, 100, false)
+    this.precisionSlider('图层不透明度', 'layer-opacity', this.values.layerOpacity, 0, 100, '%', 1, 0, 100, false, false)
     Button(`混合模式 · ${this.blendModeLabel}`)
       .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
       .backgroundColor(this.tokens().control).borderRadius(10).onClick(() => this.onCycleBlendMode())
   }
 
   @Builder
+  private cropRatioButton(label: string, width: number, height: number) {
+    Button(label)
+      .height(48)
+      .padding({ left: 12, right: 12 })
+      .fontSize(LUMEN_METRICS.fontSm)
+      .fontColor(this.tokens().textPrimary)
+      .backgroundColor(this.tokens().control)
+      .borderRadius(10)
+      .onClick(() => this.onApplyCropRatio(width, height))
+  }
+
+  @Builder
   private geometryControls() {
-    Text('镜头校正').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+    if (this.basicOnly) {
+      Text('独立调整四边实现自由裁切，也可选常用比例。双击参数名可复位。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      Scroll() {
+        Row({ space: 6 }) {
+          this.cropRatioButton('原图', 0, 0)
+          this.cropRatioButton('1:1', 1, 1)
+          this.cropRatioButton('4:3', 4, 3)
+          this.cropRatioButton('3:2', 3, 2)
+          this.cropRatioButton('16:9', 16, 9)
+        }
+      }.width('100%').height(48).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+      this.precisionSlider('左边', 'geometry-crop-left', this.cropLeftValue, 0, 45, '%')
+      this.precisionSlider('上边', 'geometry-crop-top', this.cropTopValue, 0, 45, '%')
+      this.precisionSlider('右边', 'geometry-crop-right', this.cropRightValue, 0, 45, '%')
+      this.precisionSlider('下边', 'geometry-crop-bottom', this.cropBottomValue, 0, 45, '%')
+      this.precisionSlider('旋转', 'layer-rotation', this.cropRotationValue, -180, 180, '°')
+      Row({ space: 8 }) {
+        Button('左转 90°').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textPrimary).borderRadius(10).backgroundColor(this.tokens().control)
+          .onClick(() => {
+            this.onValueChange('layer-rotation', this.cropRotationValue - 90);
+            this.onCommit('layer-rotation', true);
+          })
+        Button('右转 90°').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textPrimary).borderRadius(10).backgroundColor(this.tokens().control)
+          .onClick(() => {
+            this.onValueChange('layer-rotation', this.cropRotationValue + 90);
+            this.onCommit('layer-rotation', true);
+          })
+      }.width('100%')
+      Row({ space: 8 }) {
+        Button('取消裁切').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
+          .borderRadius(10).onClick(() => this.onCancelCrop())
+        Button('应用裁切').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().accentText).backgroundColor(this.tokens().accent)
+          .borderRadius(10).onClick(() => this.onApplyCrop())
+      }.width('100%')
+    } else {
+      Text('镜头校正').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary)
     this.precisionSlider('桶形 / 枕形 k1', 'geometry-k1', this.values.geometryK1, -1, 1, '', 0.01, 2)
     this.precisionSlider('高阶畸变 k2', 'geometry-k2', this.values.geometryK2, -1, 1, '', 0.01, 2)
@@ -328,28 +603,127 @@ export struct LumenEditorAdjustmentPanel {
     this.precisionSlider('水平位置', 'layer-x', this.values.layerX, -900, 900)
     this.precisionSlider('垂直位置', 'layer-y', this.values.layerY, -600, 600)
     this.precisionSlider('缩放', 'layer-scale', this.values.layerScale, 20, 300, '%', 1, 0, 100)
-    this.precisionSlider('旋转', 'layer-rotation', this.values.layerRotation, -180, 180, '°')
+      this.precisionSlider('旋转', 'layer-rotation', this.values.layerRotation, -180, 180, '°')
+    }
+  }
+
+  @Builder
+  private histogram() {
+    Column({ space: 7 }) {
+      Row() {
+        Text('RGB 直方图').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+          .fontColor(this.tokens().textPrimary)
+        Blank()
+        if (this.histogramBusy) {
+          Text('更新中').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+        }
+      }.width('100%')
+      if (this.histogramBins.length > 0) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Shape() {
+            Path().commands(this.histogramGridPath())
+              .fill(Color.Transparent).stroke('#28FFFFFF').strokeWidth(0.8)
+            Path()
+              .commands(this.histogramSilhouettePath(this.histogramRedBins))
+              .fill('#55FF5D6C').stroke('#E6FF5D6C').strokeWidth(1)
+            Path()
+              .commands(this.histogramSilhouettePath(this.histogramGreenBins))
+              .fill('#554EDB78').stroke('#E64EDB78').strokeWidth(1)
+            Path()
+              .commands(this.histogramSilhouettePath(this.histogramBlueBins))
+              .fill('#5557A5FF').stroke('#E657A5FF').strokeWidth(1)
+            Path()
+              .commands(this.histogramSilhouettePath(this.histogramBins))
+              .fill('#12FFFFFF').stroke('#D9FFFFFF').strokeWidth(1.2)
+          }.width(280).height(94).viewPort({ x: 0, y: 0, width: 280, height: 94 })
+        }
+        .width('100%').height(94).clip(true)
+        .borderRadius(10).backgroundColor('#FF252529')
+        Row({ space: 12 }) {
+          Text(`R ${(this.histogramRedMean * 100).toFixed(1)}%`).fontSize(10).fontColor('#FFFF6573')
+          Text(`G ${(this.histogramGreenMean * 100).toFixed(1)}%`).fontSize(10).fontColor('#FF57D77B')
+          Text(`B ${(this.histogramBlueMean * 100).toFixed(1)}%`).fontSize(10).fontColor('#FF67ADFF')
+        }.width('100%').justifyContent(FlexAlign.Center)
+      } else {
+        if (this.exactValueHint !== '') {
+          Text(this.exactValueHint).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.tokens().textSecondary).padding(8).borderRadius(8)
+            .backgroundColor(this.tokens().panelMuted)
+        }
+        Row() {
+          Text(this.histogramBusy ? '正在读取当前预览…' : '当前预览暂无直方图')
+            .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+        }.width('100%').height(94).justifyContent(FlexAlign.Center)
+          .backgroundColor(this.tokens().workspace).borderRadius(10)
+      }
+      Row({ space: 8 }) {
+        Text(`阴影裁切 ${(this.shadowClippingRatio * 100).toFixed(1)}%`)
+          .fontSize(10).fontColor(this.shadowClippingRatio > 0.001 ? this.tokens().warning : this.tokens().textTertiary)
+        Text(`高光裁切 ${(this.highlightClippingRatio * 100).toFixed(1)}%`)
+          .fontSize(10).fontColor(this.highlightClippingRatio > 0.001 ? this.tokens().warning : this.tokens().textTertiary)
+      }.width('100%')
+      Row({ space: 8 }) {
+        Button(this.showShadowClippingWarning ? '阴影警告：开' : '阴影警告：关')
+          .layoutWeight(1).height(48).fontSize(11)
+          .fontColor(this.showShadowClippingWarning ? '#FFFFFF' : this.tokens().textSecondary)
+          .borderRadius(9).backgroundColor(this.showShadowClippingWarning ? '#315E9B' : this.tokens().control)
+          .onClick(() => this.onToggleShadowClippingWarning())
+        Button(this.showHighlightClippingWarning ? '高光警告：开' : '高光警告：关')
+          .layoutWeight(1).height(48).fontSize(11)
+          .fontColor(this.showHighlightClippingWarning ? '#FFFFFF' : this.tokens().textSecondary)
+          .borderRadius(9).backgroundColor(this.showHighlightClippingWarning ? '#9B3B45' : this.tokens().control)
+          .onClick(() => this.onToggleHighlightClippingWarning())
+      }.width('100%')
+    }.width('100%').padding(10).borderRadius(12).backgroundColor(this.tokens().panelMuted)
   }
 
   build() {
-    Column({ space: LUMEN_METRICS.spaceMd }) {
-      Row() {
-        this.sectionTab('光线', 'tone')
-        this.sectionTab('色彩', 'color')
-        this.sectionTab('细节', 'effects')
-        if (!this.isAdjustmentLayer) {
-          this.sectionTab('几何', 'geometry')
+    Column({ space: 9 }) {
+      if (!this.available) {
+        Column({ space: 8 }) {
+          Text('当前对象不可调整')
+            .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary)
+          Text('请选择一张照片或调整图层后再继续。')
+            .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         }
-      }
-      .width('100%').height(38).padding(2).borderRadius(12).backgroundColor(this.tokens().control)
-      if (this.section === 'tone') {
-        this.toneControls()
-      } else if (this.section === 'color') {
-        this.colorControls()
-      } else if (this.section === 'effects') {
-        this.effectsControls()
+        .width('100%').padding(14).borderRadius(12).backgroundColor(this.tokens().panelMuted)
+        .alignItems(HorizontalAlign.Start)
       } else {
-        this.geometryControls()
+        if (this.section !== 'geometry') {
+          this.histogram()
+          Row() {
+            this.sectionTab('光线', 'tone')
+            this.sectionTab('色彩', 'color')
+            if (!this.basicOnly) this.sectionTab('细节', 'effects')
+            if (!this.basicOnly && !this.isAdjustmentLayer) this.sectionTab('几何', 'geometry')
+          }
+          .width('100%').height(52).padding(2).borderRadius(12).backgroundColor(this.tokens().control)
+        }
+        if (this.section === 'tone') {
+          this.toneControls()
+        } else if (this.section === 'color') {
+          this.colorControls()
+        } else if (this.section === 'effects') {
+          this.effectsControls()
+        } else {
+          this.geometryControls()
+        }
+        if (this.section === 'geometry') {
+          Button('重置裁切与旋转')
+            .width('100%').height(48).fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control)
+            .borderRadius(10).onClick(() => this.onResetSection())
+        } else {
+          Row({ space: 8 }) {
+            Button('重置本组').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+              .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control)
+              .borderRadius(10).onClick(() => this.onResetSection())
+            Button('重置所有').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+              .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().panelStrong)
+              .borderRadius(10).onClick(() => this.onResetAll())
+          }.width('100%')
+        }
       }
     }
     .width('100%')

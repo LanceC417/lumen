@@ -15,4 +15,5 @@ export interface ImportedAsset {
   isOriginalPhoto: boolean;
   pixelWidth?: number;
   pixelHeight?: number;
+  hasTransparency?: boolean;
 }

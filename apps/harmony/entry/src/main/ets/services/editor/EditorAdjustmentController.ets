@@ -142,6 +142,10 @@ export class EditorAdjustmentController {
     );
   }
 
+  static resetAll(session: EditorSession, layerId: string): EditorSession {
+    return EditorSessionService.resetAllLayerAdjustments(session, layerId);
+  }
+
   private static identityCurve(): ToneCurvePoint[] {
     return [{ input: 0, output: 0 }, { input: 1, output: 1 }];
   }

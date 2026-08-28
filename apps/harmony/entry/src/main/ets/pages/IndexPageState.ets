@@ -8,6 +8,7 @@ import { FeedbackAttachmentUpload, FeedbackType } from '../contracts/LumenContra
 import { AdjustmentPreset } from '../models/AdjustmentPreset';
 import { BatchExportQueue } from '../models/BatchExportContracts';
 import { CubeLutDescriptor } from '../models/CubeLut';
+import { EditorCanvasInteractiveState } from '../models/EditorCanvasInteractiveState';
 import { FontChoice } from '../models/FontContracts';
 import { RawProbeResult } from '../models/ImageProbeContracts';
 import { ImportedAsset } from '../models/ImportedAsset';
@@ -40,6 +41,7 @@ import { FontRepositoryService } from '../services/editor/FontRepositoryService'
 import { LayerParameterSyncService } from '../services/editor/LayerParameterSyncService';
 import { CanvasExportFormat } from '../services/render/CanvasExportService';
 import { OutputColorProfile } from '../services/render/ColorProfileMath';
+import { EditorCanvasPreviewPhase } from '../services/render/EditorPreviewCoordinator';
 import { defaultTimelapseKeyframes } from '../services/workflow/TimelapseKeyframeMath';
 import {
   AdjustmentPreviewEntry,
@@ -105,6 +107,9 @@ export class ExportPageState {
   exportColorProfile: OutputColorProfile = 'sRGB';
   exportOutputSharpening: number = 0;
   isExporting: boolean = false;
+  exportProgress: number = 0;
+  exportProgressMessage: string = '';
+  exportCancelRequested: boolean = false;
   showExportDeliveryDialog: boolean = false;
   lastExportPath: string = '';
   lastExportFormat: CanvasExportFormat = 'JPEG';
@@ -228,9 +233,18 @@ export class ProjectPageState {
   projectSummaries: ProjectMetadata[] = [];
   projectSearchQuery: string = '';
   pendingDeleteProjectId: string = '';
+  undoDeleteProjectId: string = '';
+  undoDeleteProjectName: string = '';
+  recoveryProjectId: string = '';
+  recoveryProjectName: string = '';
+  recoveryOccurredAt: string = '';
   projectDeleteBusy: boolean = false;
   importMessage: string = '尚未导入文件';
   activeImportAction: string = '';
+  importStage: string = '';
+  importCanCancel: boolean = false;
+  importCanChooseWait: boolean = false;
+  importCancelRequested: boolean = false;
   rawProbeResult: RawProbeResult = EMPTY_RAW_RESULT;
   rawProbeMessage: string = '导入素材后可读取照片信息';
   rawProbeRevision: number = 0;
@@ -241,6 +255,7 @@ export class ProjectPageState {
 @Observed
 export class EditorChromePageState {
   editorStatusMessage: string = '编辑器已就绪';
+  projectSavePhase: 'saved' | 'saving' | 'dirty' | 'failed' = 'saved';
   editorLastPanOffsetX: number = 0;
   editorLastPanOffsetY: number = 0;
   canUndo: boolean = false;
@@ -248,14 +263,22 @@ export class EditorChromePageState {
   activePanInputType: 'touch' | 'stylus' = 'touch';
   viewportWidth: number = 1350;
   viewportHeight: number = 900;
-  editorChromeVisible: boolean = false;
+  editorChromeVisible: boolean = true;
   editorInspectorVisible: boolean = true;
   editorDockExpanded: boolean = false;
-  editorDockGroup: LumenEditorDockGroup = 'organize';
+  editorDockGroup: LumenEditorDockGroup = 'adjust';
   editorAdjustSection: string = 'tone';
   editorHslChannel: string = 'blue';
   editorCurveChannel: string = 'master';
   editorColorGradingZone: string = 'midtones';
+  editorAdjustmentUiNonce: number = 0;
+  editorCropLeftPercent: number = 0;
+  editorCropTopPercent: number = 0;
+  editorCropRightPercent: number = 0;
+  editorCropBottomPercent: number = 0;
+  editorCropRotationDegrees: number = 0;
+  showShadowClippingWarning: boolean = false;
+  showHighlightClippingWarning: boolean = false;
   showAdjustmentPresetDialog: boolean = false;
   adjustmentPresets: AdjustmentPreset[] = [];
   adjustmentPresetName: string = '';
@@ -389,7 +412,30 @@ export class BatchExportPageState {
 @Observed
 export class EditorPreviewPageState {
   previewUnadjustedColor: boolean = false;
+  // 高频滑轨只写入这一组轻量展示状态。正式 EditorSession、历史和磁盘保存均在松手后提交，
+  // 避免每个触控采样重建整份项目文档并反向牵制受控 Slider。
+  interactiveAdjustmentActive: boolean = false;
+  interactiveAdjustmentSettling: boolean = false;
+  interactiveAdjustmentLayerId: string = '';
+  interactiveAdjustmentControlId: string = '';
+  interactiveAdjustmentBaseValue: number = 0;
+  interactiveAdjustmentValue: number = 0;
+  canvasInteractiveState: EditorCanvasInteractiveState = new EditorCanvasInteractiveState();
   adjustmentPreviews: AdjustmentPreviewEntry[] = [];
   canvasCompositePreviewUri: string = '';
   canvasCompositePreviewStale: boolean = true;
+  canvasPreviewPhase: EditorCanvasPreviewPhase = 'idle';
+  canvasPreviewMessage: string = '';
+  histogramBins: number[] = [];
+  histogramRedBins: number[] = [];
+  histogramGreenBins: number[] = [];
+  histogramBlueBins: number[] = [];
+  histogramRedMean: number = 0;
+  histogramGreenMean: number = 0;
+  histogramBlueMean: number = 0;
+  histogramBusy: boolean = false;
+  histogramShadowClipping: number = 0;
+  histogramHighlightClipping: number = 0;
+  histogramShadowWarningUri: string = '';
+  histogramHighlightWarningUri: string = '';
 }

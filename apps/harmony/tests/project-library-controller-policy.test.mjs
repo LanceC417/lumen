@@ -9,6 +9,9 @@ const pageController = readFileSync(new URL(
   '../entry/src/main/ets/pages/ProjectPageController.ets', import.meta.url
 ), 'utf8');
 const page = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+const presentationRepair = readFileSync(new URL(
+  '../entry/src/main/ets/services/editor/CanvasPresentationRepairMath.ts', import.meta.url
+), 'utf8');
 
 describe('项目库控制器职责与保存顺序', () => {
   test('项目正文先标记已保存，再同步写入撤销历史', () => {
@@ -23,6 +26,13 @@ describe('项目库控制器职责与保存顺序', () => {
   test('恢复会话和历史快照都经过画布布局迁移', () => {
     assert.match(controller, /normalizeCanvasLayout\(storedSession\)/);
     assert.match(controller, /normalizeCanvasLayout\(storedHistory\.snapshots\[index\]\)/);
+  });
+
+  test('单照片旧版误触位移会回正，复杂项目不会被推断性改写', () => {
+    assert.match(presentationRepair, /photos\.length !== 1/);
+    assert.match(presentationRepair, /layer\.x = 0; layer\.y = 0/);
+    assert.match(controller, /presentationRepaired/);
+    assert.match(pageController, /void this\.save\(bridge, true\)/);
   });
 
   test('页面控制器集中编排项目库操作', () => {

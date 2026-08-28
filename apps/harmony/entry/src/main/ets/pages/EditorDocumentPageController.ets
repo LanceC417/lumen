@@ -1,10 +1,15 @@
 import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { image } from '@kit.ImageKit';
 import { EditorLayer, EditorSession } from '../models/EditorSession';
 import { ContinuationService } from '../services/continuation/ContinuationService';
 import {
   EditorHistoryController,
   EditorHistoryRestore
 } from '../services/editor/EditorHistoryController';
+import { EditorSessionService } from '../services/editor/EditorSessionService';
+import { resolveEditorCanvasInteractiveTransition } from '../services/editor/EditorCanvasPresentationMath';
+import { AdjustmentPipelineService } from '../services/render/AdjustmentPipelineService';
 import {
   AdjustmentPreviewResult,
   AdjustmentPreviewService
@@ -13,6 +18,11 @@ import {
   EditorPreviewCoordinator,
   EditorPreviewCoordinatorBridge
 } from '../services/render/EditorPreviewCoordinator';
+import { EditorHistogramService } from '../services/render/EditorHistogramService';
+import {
+  InteractiveHistogramSnapshot,
+  transformInteractiveHistogram
+} from '../services/render/InteractiveHistogramMath';
 import {
   AdjustmentPreviewEntry,
   MAX_EDITOR_HISTORY_STEPS
@@ -29,6 +39,7 @@ export interface EditorDocumentPageBridge {
   setSession: (session: EditorSession) => void;
   getContext: () => common.Context | undefined;
   getDeviceType: () => 'pc' | 'pad' | 'unknown';
+  autoSaveSuppressed: () => boolean;
   saveSilently: () => Promise<void>;
 }
 
@@ -42,12 +53,33 @@ export class EditorDocumentPageController {
   private history: EditorHistoryController = new EditorHistoryController(MAX_EDITOR_HISTORY_STEPS);
   private previewCoordinator: EditorPreviewCoordinator = new EditorPreviewCoordinator();
   private autoSaveTimer: number = -1;
+  private histogramVersion: number = 0;
+  private histogramTimer: number = -1;
+  private pendingHistogramBridge: EditorDocumentPageBridge | undefined = undefined;
+  private pendingHistogramSession: EditorSession | undefined = undefined;
+  private interactiveHistogramBase: InteractiveHistogramSnapshot | undefined = undefined;
+  private interactiveHistogramTimer: number = -1;
+  private interactiveSettleTimer: number = -1;
 
-  dispose(): void {
+  dispose(bridge?: EditorDocumentPageBridge): void {
     if (this.autoSaveTimer >= 0) {
       clearTimeout(this.autoSaveTimer);
       this.autoSaveTimer = -1;
     }
+    if (this.histogramTimer >= 0) {
+      clearTimeout(this.histogramTimer);
+      this.histogramTimer = -1;
+    }
+    this.pendingHistogramBridge = undefined;
+    this.pendingHistogramSession = undefined;
+    if (this.interactiveHistogramTimer >= 0) clearTimeout(this.interactiveHistogramTimer);
+    if (this.interactiveSettleTimer >= 0) clearTimeout(this.interactiveSettleTimer);
+    this.interactiveHistogramTimer = -1;
+    this.interactiveSettleTimer = -1;
+    this.interactiveHistogramBase = undefined;
+    this.histogramVersion += 1;
+    this.previewCoordinator.dispose();
+    if (bridge !== undefined) this.releaseAllAdjustmentPreviews(bridge);
   }
 
   undo(bridge: EditorDocumentPageBridge): void {
@@ -95,29 +127,188 @@ export class EditorDocumentPageController {
 
   update(bridge: EditorDocumentPageBridge, nextSession: EditorSession, recordHistory: boolean = true): void {
     const currentSession = bridge.getSession();
+    const projectChanged = currentSession.document.projectId !== nextSession.document.projectId;
+    const selectedSourceChanged = currentSession.selectedLayerId !== nextSession.selectedLayerId;
     const viewportOnly = !recordHistory && nextSession.document === currentSession.document &&
       nextSession.selectedLayerId === currentSession.selectedLayerId &&
       nextSession.activeTool === currentSession.activeTool &&
       nextSession.activePanel === currentSession.activePanel;
+    const uncommittedPixelChange = !recordHistory && nextSession.document !== currentSession.document &&
+      nextSession.selectedLayerId !== '' && nextSession.selectedLayerId === currentSession.selectedLayerId;
+    if (projectChanged) {
+      this.previewCoordinator.cancelAllAdjustments();
+      this.releaseAllAdjustmentPreviews(bridge);
+    }
     bridge.setSession(nextSession);
+    bridge.chrome.projectSavePhase = nextSession.dirty ? 'dirty' : 'saved';
     // 双指缩放和平移只更新查看状态，不能重建历史、重置自动保存或启动像素任务。
     if (viewportOnly) return;
     ContinuationService.publishActiveSession(nextSession);
     if (recordHistory) this.pushHistory(bridge, nextSession);
     this.updateHistoryState(bridge);
-    if (nextSession.dirty) this.scheduleAutoSave(bridge);
+    if (nextSession.dirty && !bridge.autoSaveSuppressed()) this.scheduleAutoSave(bridge);
     if (this.hasStructuredLayers(nextSession)) {
       this.requestCanvasPreview(bridge, nextSession);
     } else {
       this.previewCoordinator.cancelCanvas(this.previewBridge(bridge));
+      // 高频拖动由 interactiveAdjustment 状态提供 GPU 和轻量桶映射反馈；正式会话提交时仍处于
+      // settling，不能再并行启动逐像素直方图，否则会与松手后的精确帧争抢 UI 线程。
+      if (selectedSourceChanged || bridge.preview.histogramBins.length === 0) {
+        this.cancelScheduledHistogram();
+        this.requestHistogramForSession(bridge, nextSession, true);
+      } else if (nextSession.document !== currentSession.document &&
+        !bridge.preview.interactiveAdjustmentActive) {
+        this.scheduleHistogramForSession(bridge, nextSession, uncommittedPixelChange ? 64 : 0);
+      }
     }
+  }
+
+  /** 高频滑轨入口：只发布一个标量和约 10Hz 的 64 桶近似直方图，不碰 EditorSession。 */
+  previewInteractiveAdjustment(bridge: EditorDocumentPageBridge, controlId: string,
+    baseValue: number, value: number, begin: boolean): void {
+    const session = bridge.getSession();
+    const selected = EditorPreviewCoordinator.selectedDisplayLayer(session);
+    if (selected === undefined) return;
+    const selectedLayerId = selected.id;
+    if (begin || !bridge.preview.interactiveAdjustmentActive ||
+      bridge.preview.interactiveAdjustmentLayerId !== selectedLayerId ||
+      bridge.preview.interactiveAdjustmentControlId !== controlId) {
+      // 只有真正开始一轮新手势时才抢占旧精确任务。不能在通用 update() 中取消：
+      // 自动保存也会发布一份等价会话，曾因此在松手约 1 秒后误杀刚启动的最终帧。
+      this.previewCoordinator.cancelAdjustment(selectedLayerId);
+      this.clearInteractiveAdjustment(bridge);
+      this.interactiveHistogramBase = this.histogramSnapshot(bridge.preview);
+      bridge.preview.interactiveAdjustmentActive = true;
+      bridge.preview.interactiveAdjustmentSettling = false;
+      bridge.preview.interactiveAdjustmentLayerId = selectedLayerId;
+      bridge.preview.interactiveAdjustmentControlId = controlId;
+      bridge.preview.interactiveAdjustmentBaseValue = baseValue;
+    }
+    bridge.preview.interactiveAdjustmentValue = value;
+    let hasExactFrame = false;
+    for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
+      const entry = bridge.preview.adjustmentPreviews[index];
+      if (entry.layerId === selectedLayerId && entry.sourceUri === selected.assetUri) {
+        hasExactFrame = true;
+        break;
+      }
+    }
+    const effects = resolveEditorCanvasInteractiveTransition(
+      AdjustmentPipelineService.fromLayer(selected),
+      selected.brightness === undefined ? 0 : selected.brightness,
+      controlId, baseValue, value, hasExactFrame
+    );
+    const live = bridge.preview.canvasInteractiveState;
+    live.layerId = selectedLayerId;
+    live.brightness = effects.brightness;
+    live.contrast = effects.contrast;
+    live.saturation = effects.saturation;
+    live.blur = effects.blur;
+    live.colorMatrix = effects.colorMatrix;
+    live.active = true;
+    this.scheduleInteractiveHistogram(bridge);
+  }
+
+  /** 松手后保留“旧精确帧 + GPU 增量”，直到新精确帧真正发布，避免中间闪回代理图。 */
+  settleInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
+    if (!bridge.preview.interactiveAdjustmentActive) return;
+    const selected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
+    if (selected !== undefined && !EditorPreviewCoordinator.needsRasterPreview(selected)) {
+      this.clearInteractiveAdjustment(bridge);
+      this.publishAdjustmentPreviewRemoval(bridge, selected.id, true);
+      this.requestHistogramForSession(bridge, bridge.getSession(), true);
+      return;
+    }
+    bridge.preview.interactiveAdjustmentSettling = true;
+    // ArkUI 会在当前输入事件结束后发布新的 @State 会话。把最终任务放到下一事件周期，
+    // 避免 End 回调同栈读取到旧图层并重复生成上一帧；Coordinator 会继续合并重复请求。
+    setTimeout(() => {
+      if (bridge.preview.interactiveAdjustmentActive &&
+        bridge.preview.interactiveAdjustmentSettling) {
+        this.requestAdjustmentPreview(bridge, 0);
+      }
+    }, 0);
+    if (this.interactiveSettleTimer >= 0) clearTimeout(this.interactiveSettleTimer);
+    this.interactiveSettleTimer = setTimeout(() => {
+      this.interactiveSettleTimer = -1;
+      if (!bridge.preview.interactiveAdjustmentActive ||
+        !bridge.preview.interactiveAdjustmentSettling) return;
+      // 慢设备上绝不能因精确帧尚未完成而撤销已经可见的 GPU 反馈，否则画面会闪回旧值。
+      // 这里只更新说明并继续等待：再次 request 会把仍在途的任务标成 pendingFinal，完成后重复渲染。
+      bridge.chrome.editorStatusMessage = '调整已实时显示，正在精确化预览';
+    }, 8000);
+  }
+
+  private scheduleInteractiveHistogram(bridge: EditorDocumentPageBridge): void {
+    if (this.interactiveHistogramTimer >= 0 || this.interactiveHistogramBase === undefined) return;
+    this.interactiveHistogramTimer = setTimeout(() => {
+      this.interactiveHistogramTimer = -1;
+      const base = this.interactiveHistogramBase;
+      if (base === undefined || !bridge.preview.interactiveAdjustmentActive) return;
+      const result = transformInteractiveHistogram(
+        base,
+        bridge.preview.interactiveAdjustmentControlId,
+        bridge.preview.interactiveAdjustmentBaseValue,
+        bridge.preview.interactiveAdjustmentValue
+      );
+      bridge.preview.histogramBins = result.bins;
+      bridge.preview.histogramRedBins = result.redBins;
+      bridge.preview.histogramGreenBins = result.greenBins;
+      bridge.preview.histogramBlueBins = result.blueBins;
+      bridge.preview.histogramRedMean = result.redMean;
+      bridge.preview.histogramGreenMean = result.greenMean;
+      bridge.preview.histogramBlueMean = result.blueMean;
+      bridge.preview.histogramShadowClipping = result.shadowClippingRatio;
+      bridge.preview.histogramHighlightClipping = result.highlightClippingRatio;
+    }, 100);
+  }
+
+  private histogramSnapshot(preview: EditorPreviewPageState): InteractiveHistogramSnapshot {
+    return {
+      bins: preview.histogramBins.slice(),
+      redBins: preview.histogramRedBins.slice(),
+      greenBins: preview.histogramGreenBins.slice(),
+      blueBins: preview.histogramBlueBins.slice(),
+      redMean: preview.histogramRedMean,
+      greenMean: preview.histogramGreenMean,
+      blueMean: preview.histogramBlueMean,
+      shadowClippingRatio: preview.histogramShadowClipping,
+      highlightClippingRatio: preview.histogramHighlightClipping
+    };
+  }
+
+  private clearInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
+    if (this.interactiveHistogramTimer >= 0) clearTimeout(this.interactiveHistogramTimer);
+    if (this.interactiveSettleTimer >= 0) clearTimeout(this.interactiveSettleTimer);
+    this.interactiveHistogramTimer = -1;
+    this.interactiveSettleTimer = -1;
+    this.interactiveHistogramBase = undefined;
+    bridge.preview.interactiveAdjustmentActive = false;
+    bridge.preview.interactiveAdjustmentSettling = false;
+    bridge.preview.interactiveAdjustmentLayerId = '';
+    bridge.preview.interactiveAdjustmentControlId = '';
+    bridge.preview.interactiveAdjustmentBaseValue = 0;
+    bridge.preview.interactiveAdjustmentValue = 0;
+    const live = bridge.preview.canvasInteractiveState;
+    live.active = false;
+    live.layerId = '';
+    live.brightness = 1;
+    live.contrast = 1;
+    live.saturation = 1;
+    live.blur = 0;
+    live.colorMatrix = [
+      1, 0, 0, 0, 0,
+      0, 1, 0, 0, 0,
+      0, 0, 1, 0, 0,
+      0, 0, 0, 1, 0
+    ];
   }
 
   private scheduleAutoSave(bridge: EditorDocumentPageBridge): void {
     if (this.autoSaveTimer >= 0) clearTimeout(this.autoSaveTimer);
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = -1;
-      if (bridge.getSession().dirty) void bridge.saveSilently();
+      if (bridge.getSession().dirty && !bridge.autoSaveSuppressed()) void bridge.saveSilently();
     }, 1200);
   }
 
@@ -127,12 +318,20 @@ export class EditorDocumentPageController {
       bridge.chrome.editorStatusMessage = '历史记录索引越界';
       return;
     }
-    bridge.setSession(restore.session);
-    ContinuationService.publishActiveSession(restore.session);
+    // 历史快照中的 dirty 只记录它当时是否已保存，不能代表当前磁盘仍是该版本。
+    // 任意撤销/重做都会改变当前文档，必须重新标脏并覆盖持久项目，否则重启会回到撤销前画面。
+    const restoredSession = EditorSessionService.cloneSession(restore.session);
+    this.clearInteractiveAdjustment(bridge);
+    restoredSession.dirty = true;
+    bridge.setSession(restoredSession);
+    bridge.chrome.projectSavePhase = 'dirty';
+    ContinuationService.publishActiveSession(restoredSession);
     bridge.chrome.editorStatusMessage = `已回到历史记录 ${restore.index + 1}/${restore.total}`;
     this.updateHistoryState(bridge);
+    if (!bridge.autoSaveSuppressed()) this.scheduleAutoSave(bridge);
     this.requestAdjustmentPreview(bridge, 0);
-    this.requestCanvasPreview(bridge, restore.session, 0, true);
+    this.requestCanvasPreview(bridge, restoredSession, 0, true);
+    this.requestHistogramForSession(bridge, restoredSession, true);
   }
 
   private previewBridge(bridge: EditorDocumentPageBridge): EditorPreviewCoordinatorBridge {
@@ -141,15 +340,21 @@ export class EditorDocumentPageController {
       getHostContext: (): common.Context | undefined => bridge.getContext(),
       getDeviceType: (): 'pc' | 'pad' | 'unknown' => bridge.getDeviceType(),
       onCanvasStale: (): void => { bridge.preview.canvasCompositePreviewStale = true; },
+      onCanvasStateChanged: (phase, message): void => {
+        bridge.preview.canvasPreviewPhase = phase;
+        bridge.preview.canvasPreviewMessage = message;
+      },
       onCanvasPublished: (uri: string): void => {
         bridge.preview.canvasCompositePreviewUri = uri;
         bridge.preview.canvasCompositePreviewStale = false;
+        this.requestHistogram(bridge, uri);
       },
       onAdjustmentPublished: (result: AdjustmentPreviewResult, signature: string): void => {
         this.publishAdjustmentPreview(bridge, result, signature);
       },
       onAdjustmentRemoved: (layerId: string, removeFile: boolean): void => {
         this.publishAdjustmentPreviewRemoval(bridge, layerId, removeFile);
+        this.requestHistogramForSession(bridge, bridge.getSession());
       },
       onStatusMessage: (message: string): void => { bridge.chrome.editorStatusMessage = message; }
     };
@@ -176,6 +381,10 @@ export class EditorDocumentPageController {
     this.previewCoordinator.requestCanvas(session, this.previewBridge(bridge), delay, force);
   }
 
+  cancelCanvasPreview(bridge: EditorDocumentPageBridge): void {
+    this.previewCoordinator.cancelCanvas(this.previewBridge(bridge), 'cancelled');
+  }
+
   requestAdjustmentPreview(bridge: EditorDocumentPageBridge, delay: number = 120): void {
     this.previewCoordinator.requestFinalAdjustment(this.previewBridge(bridge), delay);
   }
@@ -184,29 +393,173 @@ export class EditorDocumentPageController {
     this.previewCoordinator.requestInteractiveAdjustment(this.previewBridge(bridge));
   }
 
+  private cancelScheduledHistogram(): void {
+    if (this.histogramTimer >= 0) {
+      clearTimeout(this.histogramTimer);
+      this.histogramTimer = -1;
+    }
+    this.pendingHistogramBridge = undefined;
+    this.pendingHistogramSession = undefined;
+  }
+
+  private scheduleHistogramForSession(bridge: EditorDocumentPageBridge, session: EditorSession,
+    delay: number): void {
+    this.pendingHistogramBridge = bridge;
+    this.pendingHistogramSession = session;
+    if (this.histogramTimer >= 0) return;
+    this.histogramTimer = setTimeout(() => {
+      this.histogramTimer = -1;
+      const pendingBridge = this.pendingHistogramBridge;
+      const pendingSession = this.pendingHistogramSession;
+      this.pendingHistogramBridge = undefined;
+      this.pendingHistogramSession = undefined;
+      if (pendingBridge !== undefined && pendingSession !== undefined) {
+        this.requestHistogramForSession(pendingBridge, pendingSession, false);
+      }
+    }, Math.max(0, delay));
+  }
+
+  private requestHistogramForSession(bridge: EditorDocumentPageBridge, session: EditorSession,
+    updateWarnings: boolean = true): void {
+    const selected = EditorPreviewCoordinator.selectedDisplayLayer(session);
+    if (selected === undefined || selected.type === 'RAW') {
+      this.clearWarningOverlays(bridge);
+      this.clearHistogramData(bridge);
+      bridge.preview.histogramBusy = false;
+      return;
+    }
+    const displayUri = selected.displayAssetUri === undefined ? '' : selected.displayAssetUri.trim();
+    this.requestHistogram(
+      bridge,
+      displayUri === '' ? selected.assetUri : displayUri,
+      selected,
+      updateWarnings
+    );
+  }
+
+  private requestHistogram(bridge: EditorDocumentPageBridge, uri: string,
+    layer?: EditorLayer, updateWarnings: boolean = true): void {
+    if (uri.trim() === '') return;
+    this.histogramVersion += 1;
+    const version = this.histogramVersion;
+    bridge.preview.histogramBusy = true;
+    const context = updateWarnings ? bridge.getContext() : undefined;
+    void EditorHistogramService.create(uri, context, layer).then((result) => {
+      if (version !== this.histogramVersion) {
+        this.replaceWarningOverlay(result.shadowWarningUri, '');
+        this.replaceWarningOverlay(result.highlightWarningUri, '');
+        return;
+      }
+      if (updateWarnings) {
+        this.replaceWarningOverlay(bridge.preview.histogramShadowWarningUri, result.shadowWarningUri);
+        this.replaceWarningOverlay(bridge.preview.histogramHighlightWarningUri, result.highlightWarningUri);
+      }
+      bridge.preview.histogramBins = result.bins;
+      bridge.preview.histogramRedBins = result.redBins;
+      bridge.preview.histogramGreenBins = result.greenBins;
+      bridge.preview.histogramBlueBins = result.blueBins;
+      bridge.preview.histogramRedMean = result.redMean;
+      bridge.preview.histogramGreenMean = result.greenMean;
+      bridge.preview.histogramBlueMean = result.blueMean;
+      bridge.preview.histogramShadowClipping = result.shadowClippingRatio;
+      bridge.preview.histogramHighlightClipping = result.highlightClippingRatio;
+      if (updateWarnings) {
+        bridge.preview.histogramShadowWarningUri = result.shadowWarningUri;
+        bridge.preview.histogramHighlightWarningUri = result.highlightWarningUri;
+      }
+      bridge.preview.histogramBusy = false;
+    }).catch((_error: Error) => {
+      if (version !== this.histogramVersion) return;
+      // 实时采样失败时保留上一份有效图形；完整刷新失败才清空，避免拖动中闪白。
+      if (updateWarnings) {
+        this.clearWarningOverlays(bridge);
+        this.clearHistogramData(bridge);
+      }
+      bridge.preview.histogramBusy = false;
+    });
+  }
+
+  private clearHistogramData(bridge: EditorDocumentPageBridge): void {
+    bridge.preview.histogramBins = [];
+    bridge.preview.histogramRedBins = [];
+    bridge.preview.histogramGreenBins = [];
+    bridge.preview.histogramBlueBins = [];
+    bridge.preview.histogramRedMean = 0;
+    bridge.preview.histogramGreenMean = 0;
+    bridge.preview.histogramBlueMean = 0;
+    bridge.preview.histogramShadowClipping = 0;
+    bridge.preview.histogramHighlightClipping = 0;
+  }
+
+  private clearWarningOverlays(bridge: EditorDocumentPageBridge): void {
+    this.replaceWarningOverlay(bridge.preview.histogramShadowWarningUri, '');
+    this.replaceWarningOverlay(bridge.preview.histogramHighlightWarningUri, '');
+    bridge.preview.histogramShadowWarningUri = '';
+    bridge.preview.histogramHighlightWarningUri = '';
+  }
+
+  private replaceWarningOverlay(previous: string, next: string): void {
+    if (previous === '' || previous === next) return;
+    try {
+      if (fileIo.accessSync(previous)) fileIo.unlinkSync(previous);
+    } catch (_error) {}
+  }
+
   private publishAdjustmentPreview(bridge: EditorDocumentPageBridge, result: AdjustmentPreviewResult,
     signature: string): void {
     const retained: AdjustmentPreviewEntry[] = [];
     for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
-      if (bridge.preview.adjustmentPreviews[index].layerId !== result.layerId) {
-        retained.push(bridge.preview.adjustmentPreviews[index]);
+      const entry = bridge.preview.adjustmentPreviews[index];
+      if (entry.layerId !== result.layerId) {
+        retained.push(entry);
+      } else if (entry.pixelMap !== undefined && entry.pixelMap !== result.pixelMap) {
+        EditorDocumentPageController.releasePixelMapLater(entry.pixelMap);
       }
     }
-    if (!result.usedOriginalSource && result.uri !== result.sourceUri) {
+    if (!result.usedOriginalSource && (result.pixelMap !== undefined || result.uri !== result.sourceUri)) {
       retained.push({
         layerId: result.layerId,
         sourceUri: result.sourceUri,
         uri: result.uri,
+        pixelMap: result.pixelMap,
+        frameKey: result.frameKey,
         version: result.version,
-        signature
+        signature,
+        histogram: result.histogram
       });
     }
     bridge.preview.adjustmentPreviews = retained;
-    if (!result.usedOriginalSource) {
+    if (bridge.preview.interactiveAdjustmentActive &&
+      bridge.preview.interactiveAdjustmentLayerId === result.layerId) {
+      this.clearInteractiveAdjustment(bridge);
+      bridge.chrome.editorStatusMessage = '';
+    }
+    if (!result.usedOriginalSource && result.uri !== '') {
       const context = bridge.getContext();
       if (context !== undefined) {
         AdjustmentPreviewService.retainPublishedPreview(context, result.layerId, result.uri);
       }
+    }
+    // 中性结果返回的是无损原片，但画布仍显示已经定向的显示代理；直方图必须与画面同源。
+    if (result.usedOriginalSource) {
+      this.requestHistogramForSession(bridge, bridge.getSession(), true);
+    } else if (result.histogram !== undefined) {
+      this.histogramVersion += 1;
+      bridge.preview.histogramBins = result.histogram.bins;
+      bridge.preview.histogramRedBins = result.histogram.redBins;
+      bridge.preview.histogramGreenBins = result.histogram.greenBins;
+      bridge.preview.histogramBlueBins = result.histogram.blueBins;
+      bridge.preview.histogramRedMean = result.histogram.redMean;
+      bridge.preview.histogramGreenMean = result.histogram.greenMean;
+      bridge.preview.histogramBlueMean = result.histogram.blueMean;
+      bridge.preview.histogramShadowClipping = result.histogram.shadowClippingRatio;
+      bridge.preview.histogramHighlightClipping = result.histogram.highlightClippingRatio;
+      bridge.preview.histogramBusy = false;
+      if (bridge.chrome.showShadowClippingWarning || bridge.chrome.showHighlightClippingWarning) {
+        this.requestHistogramForSession(bridge, bridge.getSession(), true);
+      }
+    } else {
+      this.requestHistogram(bridge, result.uri);
     }
   }
 
@@ -220,8 +573,11 @@ export class EditorDocumentPageController {
     removeFile: boolean): void {
     const retained: AdjustmentPreviewEntry[] = [];
     for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
-      if (bridge.preview.adjustmentPreviews[index].layerId !== layerId) {
-        retained.push(bridge.preview.adjustmentPreviews[index]);
+      const entry = bridge.preview.adjustmentPreviews[index];
+      if (entry.layerId !== layerId) {
+        retained.push(entry);
+      } else if (entry.pixelMap !== undefined) {
+        EditorDocumentPageController.releasePixelMapLater(entry.pixelMap);
       }
     }
     bridge.preview.adjustmentPreviews = retained;
@@ -229,5 +585,19 @@ export class EditorDocumentPageController {
       const context = bridge.getContext();
       if (context !== undefined) AdjustmentPreviewService.invalidateLayer(context, layerId);
     }
+  }
+
+  private static releasePixelMapLater(pixelMap: image.PixelMap): void {
+    setTimeout(() => {
+      try { void pixelMap.release(); } catch (_error) {}
+    }, 480);
+  }
+
+  private releaseAllAdjustmentPreviews(bridge: EditorDocumentPageBridge): void {
+    for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
+      const pixelMap = bridge.preview.adjustmentPreviews[index].pixelMap;
+      if (pixelMap !== undefined) EditorDocumentPageController.releasePixelMapLater(pixelMap);
+    }
+    bridge.preview.adjustmentPreviews = [];
   }
 }

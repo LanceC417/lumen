@@ -4,13 +4,13 @@ import {
   LumenHomeWorkflowPresentation
 } from '../components/LumenHomeComponents';
 import { ProjectMetadata } from '../models/ProjectStorage';
-import { WORKFLOW_CARDS } from './IndexPageContracts';
 import { EditorPageQuery } from './EditorPageQuery';
 
 export interface HomePageBridge {
   projects: () => ProjectMetadata[];
   formatProjectDate: (updatedAt: string) => string;
   duplicateProject: (projectId: string) => void;
+  renameProject: (projectId: string, name: string) => void;
   requestDeleteProject: (projectId: string) => void;
   openRecent: () => void;
   importFile: () => void;
@@ -39,29 +39,17 @@ export class HomePageController {
         projectName: project.name,
         layerCount: project.layerCount,
         updatedLabel: bridge.formatProjectDate(project.updatedAt),
-        menuItems: [
-          { value: '制作副本', action: (): void => bridge.duplicateProject(project.projectId) },
-          { value: '删除项目', action: (): void => bridge.requestDeleteProject(project.projectId) }
-        ]
+        onRename: (name: string): void => bridge.renameProject(project.projectId, name),
+        onDuplicate: (): void => bridge.duplicateProject(project.projectId),
+        onDelete: (): void => bridge.requestDeleteProject(project.projectId)
       });
     }
     return result;
   }
 
   workflows(): LumenHomeWorkflowPresentation[] {
-    const result: LumenHomeWorkflowPresentation[] = [];
-    for (let index = 0; index < WORKFLOW_CARDS.length; index += 1) {
-      const item = WORKFLOW_CARDS[index];
-      result.push({
-        kind: item.kind,
-        iconName: item.icon,
-        title: item.title,
-        inputLabel: item.input,
-        resultLabel: item.result,
-        routeOnly: item.kind === 'deep-space-info'
-      });
-    }
-    return result;
+    // S0 公开版只交付单张照片编辑；未完成验收的专项工作流不进入产品入口。
+    return [];
   }
 
   handle(bridge: HomePageBridge, id: LumenHomeActionId): void {

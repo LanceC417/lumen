@@ -3,6 +3,7 @@ import test, { describe } from 'node:test';
 import {
   clampDesktopZoom,
   fitEditorCanvasScale,
+  resolveEditorCanvasFrame,
   resolveEditorDockWidth,
   resolveEditorInspectorWidth,
   resolveResponsiveModalDimension,
@@ -17,6 +18,16 @@ assert.equal(clampDesktopZoom(2), 2);
 assert.equal(clampDesktopZoom(12), 4);
 assert.equal(fitEditorCanvasScale(1350, 900), 1.5);
 assert.equal(fitEditorCanvasScale(900, 500), 5 / 6);
+assert.deepEqual(resolveEditorCanvasFrame(1400, 920, 340, true), {
+  fitScale: 1024 / 900,
+  centerOffsetX: -176,
+  centerOffsetY: -6
+});
+assert.deepEqual(resolveEditorCanvasFrame(1400, 920, 340, false), {
+  fitScale: 764 / 600,
+  centerOffsetX: 0,
+  centerOffsetY: -6
+});
 assert.equal(resolveEditorInspectorWidth(1350), 330.75);
 assert.equal(resolveEditorInspectorWidth(800), 288);
 assert.equal(resolveEditorDockWidth(900, false), 480);

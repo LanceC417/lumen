@@ -36,6 +36,55 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, Number.isFinite(value) ? value : minimum));
 }
 
+function identityLiveEffects(): EditorCanvasLiveEffects {
+  return {
+    brightness: 1,
+    contrast: 1,
+    saturation: 1,
+    blur: 0,
+    colorMatrix: IDENTITY_COLOR_MATRIX.slice()
+  };
+}
+
+function absoluteLiveEffects(
+  adjustments: EditorCanvasAdjustmentInput,
+  legacyBrightness: number
+): EditorCanvasLiveEffects {
+  // 与最终像素管线使用相同的指数曝光/对比度标尺，避免松手精确化时大幅跳变。
+  const toneGain = 1 + adjustments.shadows * 0.0014 + adjustments.highlights * 0.0011 +
+    adjustments.whites * 0.0009 + adjustments.blacks * 0.0007;
+  const luminanceGain = Math.pow(2, clamp(adjustments.exposure, -5, 5)) *
+    Math.max(0.05, 1 + legacyBrightness / 100) * Math.max(0.2, toneGain);
+  const contrast = Math.pow(2, adjustments.contrast / 100) * (1 + adjustments.clarity / 420 +
+    adjustments.texture / 650 + adjustments.dehaze / 300 +
+    (adjustments.whites - adjustments.blacks) / 900 + adjustments.sharpening / 850);
+  const saturation = Math.max(0, 1 + adjustments.saturation / 100) *
+    Math.max(0, 1 + adjustments.vibrance * 0.0065 + adjustments.dehaze * 0.0016);
+  const blur = adjustments.noiseReduction / 85 +
+    Math.max(0, 0 - adjustments.texture) / 260 +
+    Math.max(0, 0 - adjustments.clarity) / 300;
+  const redGain = clamp(luminanceGain *
+    (1 + adjustments.temperature * 0.0022 + adjustments.tint * 0.0007), 0.025, 8);
+  const greenGain = clamp(luminanceGain * (1 - adjustments.tint * 0.0014), 0.025, 8);
+  const blueGain = clamp(luminanceGain *
+    (1 - adjustments.temperature * 0.0022 + adjustments.tint * 0.0007), 0.025, 8);
+
+  return {
+    // ArkUI brightness 并非 CSS 乘法：本机 SDK 明确规定 brightness(2) 会把组件变成全白。
+    // 曝光、旧亮度和色温统一放入可乘法的 4x5 ColorFilter，对应最终像素管线的通道增益。
+    brightness: 1,
+    contrast: clamp(contrast, 0.3, 3),
+    saturation: clamp(saturation, 0, 2.5),
+    blur: clamp(blur, 0, 1.4),
+    colorMatrix: [
+      redGain, 0, 0, 0, 0,
+      0, greenGain, 0, 0, 0,
+      0, 0, blueGain, 0, 0,
+      0, 0, 0, 1, 0
+    ]
+  };
+}
+
 /**
  * 计算滑轨拖动期间的 GPU 近似效果。精确 PNG 已就绪或用户按住“查看原图”时，
  * 必须返回完全中性的参数，避免近似效果和精确结果重复叠加。
@@ -45,43 +94,77 @@ export function resolveEditorCanvasLiveEffects(
   legacyBrightness: number,
   neutral: boolean
 ): EditorCanvasLiveEffects {
-  if (neutral) {
-    return {
-      brightness: 1,
-      contrast: 1,
-      saturation: 1,
-      blur: 0,
-      colorMatrix: IDENTITY_COLOR_MATRIX.slice()
-    };
-  }
+  if (neutral) return identityLiveEffects();
+  return absoluteLiveEffects(adjustments, legacyBrightness);
+}
 
-  const brightness = 1 + adjustments.exposure * 0.2 + legacyBrightness * 0.0035 +
-    adjustments.shadows * 0.0014 + adjustments.highlights * 0.0011 +
-    adjustments.whites * 0.0009 + adjustments.blacks * 0.0007;
-  const contrast = 1 + adjustments.contrast / 180 + adjustments.clarity / 420 +
-    adjustments.texture / 650 + adjustments.dehaze / 300 +
-    (adjustments.whites - adjustments.blacks) / 900 + adjustments.sharpening / 850;
-  const saturation = 1 + (adjustments.saturation + adjustments.vibrance * 0.65 +
-    adjustments.dehaze * 0.16) / 140;
-  const blur = adjustments.noiseReduction / 85 +
-    Math.max(0, 0 - adjustments.texture) / 260 +
-    Math.max(0, 0 - adjustments.clarity) / 300;
-  const redGain = clamp(1 + adjustments.temperature * 0.0018 + adjustments.tint * 0.0007, 0.72, 1.28);
-  const greenGain = clamp(1 - adjustments.tint * 0.0015, 0.72, 1.28);
-  const blueGain = clamp(1 - adjustments.temperature * 0.0018 + adjustments.tint * 0.0007, 0.72, 1.28);
-
+/**
+ * 已有精确帧作为拖动底图时只叠加“新值相对已提交值”的 GPU 增量。
+ * Begin 阶段新旧值相同会严格返回单位矩阵，因此按下滑块不会先闪回原始代理。
+ */
+export function resolveEditorCanvasLiveEffectDelta(
+  baseAdjustments: EditorCanvasAdjustmentInput,
+  baseBrightness: number,
+  nextAdjustments: EditorCanvasAdjustmentInput,
+  nextBrightness: number
+): EditorCanvasLiveEffects {
+  const base = absoluteLiveEffects(baseAdjustments, baseBrightness);
+  const next = absoluteLiveEffects(nextAdjustments, nextBrightness);
+  const safeRatio = (numerator: number, denominator: number, minimum: number, maximum: number): number =>
+    clamp(numerator / Math.max(0.0001, denominator), minimum, maximum);
   return {
-    brightness: clamp(brightness, 0.28, 2.1),
-    contrast: clamp(contrast, 0.4, 2.15),
-    saturation: clamp(saturation, 0, 2.35),
-    blur: clamp(blur, 0, 1.4),
+    brightness: 1,
+    contrast: safeRatio(next.contrast, base.contrast, 0.3, 3),
+    saturation: safeRatio(next.saturation, base.saturation, 0, 2.5),
+    blur: clamp(next.blur - base.blur, 0, 1.4),
     colorMatrix: [
-      redGain, 0, 0, 0, 0,
-      0, greenGain, 0, 0, 0,
-      0, 0, blueGain, 0, 0,
+      safeRatio(next.colorMatrix[0], base.colorMatrix[0], 0.025, 8), 0, 0, 0, 0,
+      0, safeRatio(next.colorMatrix[6], base.colorMatrix[6], 0.025, 8), 0, 0, 0,
+      0, 0, safeRatio(next.colorMatrix[12], base.colorMatrix[12], 0.025, 8), 0, 0,
       0, 0, 0, 1, 0
     ]
   };
+}
+
+function applyInteractiveControl(
+  adjustments: EditorCanvasAdjustmentInput,
+  brightness: number,
+  controlId: string,
+  value: number
+): number {
+  if (controlId === 'exposure') adjustments.exposure = value;
+  else if (controlId === 'brightness') return value;
+  else if (controlId === 'contrast') adjustments.contrast = value;
+  else if (controlId === 'highlights') adjustments.highlights = value;
+  else if (controlId === 'shadows') adjustments.shadows = value;
+  else if (controlId === 'whites') adjustments.whites = value;
+  else if (controlId === 'blacks') adjustments.blacks = value;
+  else if (controlId === 'temperature') adjustments.temperature = value;
+  else if (controlId === 'tint') adjustments.tint = value;
+  else if (controlId === 'vibrance') adjustments.vibrance = value;
+  else if (controlId === 'saturation') adjustments.saturation = value;
+  return brightness;
+}
+
+/**
+ * 把一个滑轨样本投影成常驻 Image 节点需要的 GPU 参数。
+ * 已有精确帧时输出相对增量；只有原始显示代理时输出包含全部已提交参数的绝对效果。
+ */
+export function resolveEditorCanvasInteractiveTransition(
+  committed: EditorCanvasAdjustmentInput,
+  committedBrightness: number,
+  controlId: string,
+  baseValue: number,
+  nextValue: number,
+  hasExactFrame: boolean
+): EditorCanvasLiveEffects {
+  const base: EditorCanvasAdjustmentInput = { ...committed };
+  const next: EditorCanvasAdjustmentInput = { ...committed };
+  const baseBrightness = applyInteractiveControl(base, committedBrightness, controlId, baseValue);
+  const nextBrightness = applyInteractiveControl(next, committedBrightness, controlId, nextValue);
+  return hasExactFrame
+    ? resolveEditorCanvasLiveEffectDelta(base, baseBrightness, next, nextBrightness)
+    : resolveEditorCanvasLiveEffects(next, nextBrightness, false);
 }
 
 /** 图层混合模式的中文名称也属于展示规则，集中后菜单、图层行和检查器不会漂移。 */

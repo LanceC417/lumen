@@ -350,7 +350,9 @@ export class ProjectRepositoryService {
 
   private static atomicWrite(path: string, content: string): void {
     const temporaryPath = ProjectRepositoryService.createAvailableTemporaryPath(path);
+    const previousPath = `${path}.previous`;
     let file: fileIo.File | undefined = undefined;
+    let previousPreserved: boolean = false;
     try {
       const openMode = fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC;
       file = fileIo.openSync(temporaryPath, openMode);
@@ -363,8 +365,21 @@ export class ProjectRepositoryService {
       fileIo.closeSync(file);
       file = undefined;
 
-      // 临时文件与目标文件位于同一目录；mode 0 按 CoreFileKit 定义覆盖同名目标。
-      fileIo.moveFileSync(temporaryPath, path, 0);
+      // 在替换正式文件前保留最近一个可用版本。新文件移动失败时立即恢复旧版本，
+      // 避免进程中断后只剩一个无法读取的项目入口。
+      if (fileIo.accessSync(path)) {
+        if (fileIo.accessSync(previousPath)) fileIo.unlinkSync(previousPath);
+        fileIo.moveFileSync(path, previousPath, 0);
+        previousPreserved = true;
+      }
+      try {
+        fileIo.moveFileSync(temporaryPath, path, 0);
+      } catch (moveError) {
+        if (previousPreserved && fileIo.accessSync(previousPath) && !fileIo.accessSync(path)) {
+          fileIo.moveFileSync(previousPath, path, 0);
+        }
+        throw moveError as Error;
+      }
     } catch (error) {
       if (file !== undefined) {
         try {

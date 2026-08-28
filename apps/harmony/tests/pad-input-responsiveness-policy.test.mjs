@@ -32,9 +32,13 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   const adjustmentPanel = source('../entry/src/main/ets/components/LumenEditorAdjustmentPanel.ets');
   const bottomDock = source('../entry/src/main/ets/components/LumenEditorBottomDock.ets');
   const canvasLayer = source('../entry/src/main/ets/components/LumenEditorCanvasLayer.ets');
+  const canvasViewModel = source('../entry/src/main/ets/pages/EditorCanvasPageViewModel.ets');
+  const canvasInteraction = source('../entry/src/main/ets/pages/EditorCanvasInteractionController.ets');
   const projectPageController = source('../entry/src/main/ets/pages/ProjectPageController.ets');
   const importPageController = source('../entry/src/main/ets/pages/ImportPageController.ets');
   const documentController = source('../entry/src/main/ets/pages/EditorDocumentPageController.ets');
+  const adjustmentController = source('../entry/src/main/ets/pages/EditorAdjustmentPageController.ets');
+  const adjustmentPipeline = source('../entry/src/main/ets/services/render/AdjustmentPipelineService.ets');
   const startup = methodBody(page, 'private onFirstAppear(): void', 'private openOnboardingGuide(): void');
   assert.match(startup, /this\.projectPageController\.refresh\(this\.projectPageBridge\(\), true\);/,
     'cold start must publish the lightweight project library before a project is opened');
@@ -49,6 +53,9 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   const previewCoordinator = source(
     '../entry/src/main/ets/services/render/EditorPreviewCoordinator.ets'
   );
+  const renderPolicy = source(
+    '../entry/src/main/ets/services/render/AdjustmentRenderPolicy.ts'
+  );
   const previewRequest = methodBody(
     previewCoordinator,
     'requestFinalAdjustment',
@@ -60,32 +67,41 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'a commit arriving during an active render must collapse into one latest final request');
   assert.doesNotMatch(previewRequest, /AdjustmentPreviewService\.cancel\(runningToken\)/,
     'slider commits must not create a cancel-and-restart TaskPool backlog');
-  assert.match(previewRequest, /bridge\.getDeviceType\(\) === 'pad' \? Math\.max\(80, delay\)/,
-    'Pad final frames must start promptly after input settles');
+  assert.match(previewRequest, /resolveAdjustmentRenderProfile\(bridge\.getDeviceType\(\), 'settled'\)/,
+    'settled preview timing must come from the shared render policy');
+  assert.match(renderPolicy, /device === 'pad' \? 2048 : 3200/,
+    'Pad final frames must match the visible canvas while keeping TaskPool latency bounded');
 
   const previewRenderer = methodBody(
     previewCoordinator,
     'private async renderAdjustment',
     'private static selectedLayer'
   );
-  assert.match(previewRenderer, /bridge\.getDeviceType\(\) === 'pad' \? 2048 : 2560/,
-    'committed Pad previews must not replace the canvas with a visibly upscaled 540px frame');
+  assert.match(previewRenderer, /resolveAdjustmentRenderProfile\([\s\S]*?'interactive' : 'settled'/,
+    'interactive and settled renders must use one explicit policy surface');
 
   const geometryPreviewRequest = methodBody(
     previewCoordinator,
     'requestInteractiveAdjustment',
     'cancelAdjustment'
   );
-  assert.match(geometryPreviewRequest, /renderAdjustment\(bridge, 720\)/,
-    'geometry dragging must use a bounded interactive frame');
-  assert.match(geometryPreviewRequest, /}, 140\);/,
+  assert.match(geometryPreviewRequest, /renderAdjustment\(bridge, profile\.longestEdge\)/,
+    'dragging must use a bounded but visibly sharp interactive frame');
+  assert.match(geometryPreviewRequest, /}, profile\.debounceMs\);/,
     'geometry work must be coalesced instead of starting for every slider sample');
+  assert.match(renderPolicy, /device === 'pad' \? 1280 : 1600/,
+    'the shared policy must keep Pad interactive work below the settled frame size');
   assert.match(geometryPreviewRequest, /pendingInteractive = true/,
     'geometry input arriving during an active preview must retain only the latest frame');
   assert.match(geometryPreviewRequest, /AdjustmentPreviewService\.cancel\(runningToken\)/,
     'a geometry gesture must preempt an obsolete 2048px final task instead of waiting behind it');
   assert.match(geometryPreviewRequest, /adjustmentLongestEdges/,
     'preemption must distinguish a final task from an already bounded interactive task');
+  const cancelAdjustment = methodBody(previewCoordinator, 'cancelAdjustment', 'private async renderCanvas');
+  assert.match(cancelAdjustment, /clearTimeout\(this\.adjustmentTimer\)/,
+    'starting a new live gesture must cancel a not-yet-started final frame');
+  assert.match(cancelAdjustment, /AdjustmentPreviewService\.cancel\(token\)/,
+    'starting a new live gesture must cancel an obsolete running worker');
 
   const compositeRequest = methodBody(
     previewCoordinator,
@@ -116,7 +132,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'the adjustment worker must be submitted through TaskPool');
   assert.match(adjustmentPreviewService, /GeometryPipelineService\.transformRgba\(/,
     'geometry resampling must run inside the concurrent preview worker');
-  assert.match(adjustmentPreviewService, /},\s*false\s*\);/,
+  assert.match(adjustmentPreviewService,
+    /applyAfterGlobalStage\([\s\S]{0,160}checkpoint, false/,
     'the worker must not post per-eight-row timer yields back into its event loop');
   const previewRenderBody = methodBody(
     adjustmentPreviewService,
@@ -127,35 +144,78 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'the UI-side render coordinator must not run geometry resampling synchronously');
   assert.match(adjustmentPreviewService, /taskpool\.cancel\(token\.activeTask\)/,
     'superseded preview work must be cancellable while it is running');
+  assert.match(previewRenderer,
+    /if \(token\.cancelled \|\| this\.adjustmentTokens\.get\(layerId\) !== token\) \{[\s\S]{0,160}releaseResult\(result\)/,
+    'actively cancelled or replaced preview work must release its native frame without publishing an error');
+  assert.match(adjustmentPreviewService,
+    /normalizedMessage\.indexOf\('task has been canceled'\)[\s\S]*?new AdjustmentPreviewError\('CANCELLED'/,
+    'TaskPool platform cancellation messages must normalize to expected cancellation');
   assert.match(adjustmentPreviewService, /decodedPreviewCache/,
     'repeated adjustments must reuse the already oriented and resized base frame');
   assert.match(adjustmentPreviewService, /decodeCachedOrientedRgba/,
     'every committed adjustment must go through the bounded base-frame cache');
+  assert.match(adjustmentPreviewService, /globalStageCache/,
+    'detail-only changes must reuse the unchanged geometry and global-tone stage');
+  assert.match(adjustmentPreviewService, /createPreviewPixelMap\(/,
+    'the completed exact frame must be published as an already-decoded in-memory PixelMap');
+  assert.doesNotMatch(previewRenderBody, /packToFile|writePng|renameSync|moveFileSync/,
+    'the exact preview path must not encode, rename or reload a temporary PNG');
+  assert.match(adjustmentPreviewService, /createLuminanceHistogram\(pixels, histogramBinCount\)/,
+    'the exact RGB histogram must be calculated from the same completed worker frame');
+  assert.match(adjustmentPipeline, /NativeAdjustmentRenderService\.applyBasic\(/,
+    'the public basic controls must use the compiled pixel kernel instead of a multi-second JS loop');
 
   assert.match(canvasLayer, /Image\(this\.basePreviewUri\)/,
-    'the base image must stay mounted while a precise PNG preview changes');
-  assert.match(canvasLayer, /Image\(this\.exactPreviewUri\)/,
-    'the precise adjustment PNG must stay mounted as a separate overlay');
-  assert.match(canvasLayer, /\.brightness\(this\.liveBrightness\)/,
+    'the base image must stay mounted while an in-memory precise frame changes');
+  assert.match(canvasLayer, /Image\(this\.exactPreviewSource\(\)\)/,
+    'the precise adjustment PixelMap must stay mounted as a separate overlay');
+  assert.match(canvasLayer, /ForEach\(this\.state\.presentations/,
+    'canvas layers must use a stable keyed collection that can replace a newly published exact source');
+  assert.doesNotMatch(canvasLayer, /Repeat<LumenEditorCanvasPresentation>/,
+    'async exact-image publication must not retain a stale decoded Repeat node on device');
+  assert.match(canvasLayer, /@ObjectLink interactiveState: EditorCanvasInteractiveState/,
+    'the retained image node must observe high-frequency GPU scalars without relying on a keyed rebuild');
+  assert.match(canvasLayer, /item\.exactPreviewFrameKey/,
+    'a newly published precise source must refresh the image node once after input settles');
+  assert.doesNotMatch(canvasLayer,
+    /\.key\([\s\S]{0,420}liveBrightness|\.key\([\s\S]{0,420}liveColorMatrix/,
+    'GPU parameters must update child props instead of unmounting the image node every frame');
+  assert.match(canvasLayer, /\.brightness\(this\.displayedBrightness\(\)\)/,
     'continuous tone input must have an immediate GPU-backed brightness response');
-  assert.match(canvasLayer, /\.contrast\(this\.liveContrast\)/,
+  assert.match(canvasLayer, /\.contrast\(this\.displayedContrast\(\)\)/,
     'continuous detail and contrast input must have an immediate GPU-backed response');
-  assert.match(canvasLayer, /\.saturate\(this\.liveSaturation\)/,
+  assert.match(canvasLayer, /\.saturate\(this\.displayedSaturation\(\)\)/,
     'saturation and vibrance must respond while the slider is moving');
   assert.match(canvasLayer, /\.colorFilter\(this\.liveFilter\(\)\)/,
     'temperature and tint must respond while the slider is moving');
-  assert.match(canvasLayer, /\.syncLoad\(true\)/,
-    'the retained base and exact image nodes must avoid asynchronous blank replacement frames');
+  assert.match(canvasLayer, /Image\(this\.basePreviewUri\)[\s\S]{0,260}\.syncLoad\(true\)/,
+    'the immutable display proxy may be synchronously prepared once when the project opens');
+  assert.match(canvasLayer, /Image\(this\.exactPreviewSource\(\)\)[\s\S]{0,260}\.syncLoad\(false\)/,
+    'the already-decoded exact PixelMap must replace live feedback without synchronous file I/O');
+  assert.doesNotMatch(canvasLayer, /\.animation\(\{ duration: 100/,
+    'an exact-frame swap must not introduce an opacity flash');
   assert.doesNotMatch(canvasLayer, /border\(\{ width: this\.isEditorLayerSelected/,
     'canvas images must not draw a mismatched 900x600 blue selection rectangle');
 
   const precisionSlider = methodBody(adjustmentPanel, 'private precisionSlider(', 'private toneControls()');
-  assert.match(precisionSlider, /else if \(interactiveRasterPreview\)/,
-    'only controls without a GPU approximation may opt into coalesced raster work while moving');
+  assert.match(precisionSlider, /interactiveRasterPreview: boolean = false/,
+    'basic tone and color sliders must not enqueue an intermediate raster frame while moving');
+  assert.match(precisionSlider, /else if \(interactiveRasterPreview && rasterPreviewOnCommit\)/,
+    'pixel-changing controls must opt into coalesced raster work while moving');
   assert.match(precisionSlider, /this\.onInteractivePreview\(\)/,
     'interactive raster controls must forward their latest-only preview request to the page coordinator');
   assert.match(precisionSlider, /SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click/,
     'an exact frame must be committed when a slider gesture ends');
+  assert.match(precisionSlider, /this\.supportsGpuLive\(id\)[\s\S]*?this\.onLiveValueChange/,
+    'tone and color Moving samples must publish a lightweight live scalar instead of a project session');
+  assert.match(canvasViewModel, /entry\.signature === signature/,
+    'an obsolete precise frame must never replace the current live parameter response');
+  assert.match(canvasViewModel, /latestAdjustmentPreview[\s\S]*?resolveEditorCanvasLiveEffectDelta/,
+    'dragging must retain the previous exact frame and apply only a relative GPU delta');
+  assert.match(documentController, /canvasInteractiveState[\s\S]{0,520}live\.active = true/,
+    'moving samples must publish into an observed canvas state owned outside the retained image node');
+  assert.match(canvasViewModel, /const awaitingAdjustmentPreview = false/,
+    'background precision work must not cover continuous GPU feedback with a permanent loading badge');
   for (const label of ['暗部', '中间调', '亮部', 'LUT 强度', '色相', '色段饱和度',
     '色段明度', '分级色相', '分级饱和度', '分级明度', '区域平衡', '区域混合', '暗角']) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -167,6 +227,14 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'the page coordinator must not own raw pinch gesture nodes after canvas extraction');
   assert.equal((canvasLayer.match(/PinchGesture\(/g) ?? []).length, 1,
     'only the extracted canvas surface may own the two-finger pinch gesture');
+  assert.equal((canvasLayer.match(/PanGesture\(\{ fingers: 1, direction: PanDirection\.All \}\)/g) ?? []).length, 1,
+    'single-finger browsing must pan only the canvas viewport, never an image layer');
+  assert.doesNotMatch(canvasLayer, /priorityGesture\([\s\S]{0,180}PanGesture/,
+    'image nodes must not steal the browsing gesture to persist accidental layer transforms');
+  assert.match(canvasInteraction, /viewportPublishTimer/,
+    'high-frequency viewport samples must be coalesced before publishing ArkUI session state');
+  assert.match(canvasInteraction, /setTimeout\(\(\): void => \{[\s\S]{0,180}commitTransientViewport/,
+    'viewport updates must publish on a bounded frame cadence');
   assert.doesNotMatch(page, /startLayerPinch|updateLayerPinch|finishLayerPinch/,
     'layer and canvas pinch handlers must not mutate different state during one gesture');
 
@@ -175,12 +243,63 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'update(bridge: EditorDocumentPageBridge, nextSession: EditorSession',
     'private scheduleAutoSave'
   );
+  assert.doesNotMatch(sessionUpdate, /uncommittedPixelChange[\s\S]{0,360}cancelAdjustment/,
+    'autosave and equivalent session publications must not cancel a running committed precision task');
+  assert.match(documentController,
+    /previewInteractiveAdjustment[\s\S]{0,900}this\.previewCoordinator\.cancelAdjustment\(selectedLayerId\)/,
+    'only a genuine new slider gesture may preempt the previous committed precision task');
+  assert.match(documentController,
+    /调整已实时显示，正在精确化预览/,
+    'a slow precise frame must retain the live image instead of flashing back to the old frame');
+  assert.doesNotMatch(documentController,
+    /调整已实时显示，正在精确化预览[\s\S]{0,180}requestAdjustmentPreview/,
+    'the slow-frame notice must not enqueue a duplicate final render while one is already running');
+  assert.match(documentController,
+    /interactiveAdjustmentLayerId === result\.layerId[\s\S]{0,180}editorStatusMessage = ''/,
+    'the precise publication must clear the temporary precision notice');
+  assert.match(documentController, /releaseAllAdjustmentPreviews/,
+    'project switches and page teardown must release retained native PixelMaps');
+  assert.match(adjustmentController,
+    /commit\([\s\S]{0,420}setTimeout\(\(\) => bridge\.requestFinalPreview\(\), 0\)/,
+    'a committed slider value must be visible in @State before the final renderer snapshots the session');
+  assert.match(adjustmentController,
+    /resetSection[\s\S]{0,560}setTimeout\(\(\) => bridge\.requestFinalPreview\(0\), 0\)/,
+    'section reset must render the reset session rather than the previous values');
+  assert.match(adjustmentController,
+    /resetAll[\s\S]{0,420}setTimeout\(\(\) => bridge\.requestFinalPreview\(0\), 0\)/,
+    'reset all must remove the old precision frame after @State publishes neutral values');
+  assert.match(previewRequest,
+    /!EditorPreviewCoordinator\.needsRasterPreview\(selectedLayer\)[\s\S]{0,420}cancelAdjustment\(selectedLayer\.id\)[\s\S]{0,120}onAdjustmentRemoved/,
+    'a neutral reset must cancel obsolete precision work and reveal the immutable display proxy immediately');
   const viewportReturn = sessionUpdate.indexOf('if (viewportOnly)');
   const continuationPublish = sessionUpdate.indexOf('ContinuationService.publishActiveSession');
   assert.ok(viewportReturn >= 0 && continuationPublish > viewportReturn,
     'viewport-only input must return before serializing the project into continuation storage');
+  assert.match(sessionUpdate, /!bridge\.preview\.interactiveAdjustmentActive/,
+    'a settling GPU gesture must not start a competing per-pixel histogram task');
+  assert.match(documentController,
+    /previewInteractiveAdjustment[\s\S]*?scheduleInteractiveHistogram[\s\S]*?}, 100\);/,
+    'the RGB histogram must follow live values through a bounded 10Hz lightweight path');
+  assert.match(documentController,
+    /EditorHistogramService\.create\(uri, context, layer\)/,
+    'live histogram analysis must receive the same current adjustment layer as the canvas');
+  assert.match(documentController,
+    /if \(result\.usedOriginalSource\)[\s\S]*?requestHistogramForSession/,
+    'neutral reset must analyze the displayed proxy instead of silently switching to a different source');
+  const histogramService = source('../entry/src/main/ets/services/render/EditorHistogramService.ets');
+  assert.match(histogramService,
+    /AdjustmentPipelineService\.applyToPixels\([\s\S]*?pixels, decoded\.width, decoded\.height, layer/,
+    'the live histogram sample must use the shared non-destructive pixel pipeline');
+  assert.match(histogramService, /decodedSource/,
+    'histogram updates must reuse a bounded decoded base sample instead of decoding on every touch event');
+  const interactiveHistogram = source(
+    '../entry/src/main/ets/services/render/InteractiveHistogramMath.ts'
+  );
+  assert.match(interactiveHistogram, /remapBins/,
+    'moving sliders must remap the last 64-bin result instead of touching image pixels');
+  assert.doesNotMatch(interactiveHistogram, /Uint8Array|applyToPixels|createPixelMap/,
+    'the touch-time histogram path must not decode or run the pixel pipeline');
 
-  const adjustmentPipeline = source('../entry/src/main/ets/services/render/AdjustmentPipelineService.ets');
   const rasterPolicy = methodBody(
     adjustmentPipeline,
     'static requiresRasterPreview(layer: EditorLayer): boolean',
@@ -210,6 +329,10 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'portrait imports must create an EXIF-normalized display proxy');
   assert.match(importService, /applyImageOrientation\(pixelMap, descriptor\.orientation\)/,
     'the display proxy must apply all EXIF orientation transforms to pixels');
+  assert.match(importService, /Math\.min\(1, 3072 \/ longest\)/,
+    'the stable Pad display proxy must remain sharp at full-screen and moderate zoom');
+  assert.match(importService, /upgradeDisplayProxyIfNeeded/,
+    'legacy 2048px projects must be upgraded to the current Pad preview contract');
   assert.doesNotMatch(importService, /descriptor\.orientation === 1 \|\|/,
     'all normal images must use a stable Pad display proxy instead of decoding the original on first paint');
 

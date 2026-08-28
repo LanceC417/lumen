@@ -1,9 +1,11 @@
+import { image } from '@kit.ImageKit';
 import { EditorLayer } from '../models/EditorSession';
 import { ImportedAsset } from '../models/ImportedAsset';
 import { RawProbeResult } from '../models/ImageProbeContracts';
 import { LandscapeWorkflowKind } from '../models/LandscapeWorkflow';
 import { LayerMaskDescriptor } from '../models/LayerMaskContracts';
 import { RemoteAccessSnapshot } from '../services/backend/RemoteAccessMath';
+import { LuminanceHistogram } from '../services/render/HistogramMath';
 
 /**
  * Index 页面的默认值和内部展示契约。
@@ -71,9 +73,12 @@ export interface AdjustmentPreviewEntry {
   layerId: string;
   sourceUri: string;
   uri: string;
+  pixelMap?: image.PixelMap;
+  frameKey: string;
   version: number;
   /** 精确帧只在参数签名仍匹配时覆盖实时代理，避免显示上一组参数。 */
   signature: string;
+  histogram?: LuminanceHistogram;
 }
 
 export interface LayerDisplayItem {

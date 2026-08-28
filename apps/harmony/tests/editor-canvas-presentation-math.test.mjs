@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   editorBlendModeLabel,
+  resolveEditorCanvasInteractiveTransition,
+  resolveEditorCanvasLiveEffectDelta,
   resolveEditorCanvasLiveEffects
 } from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
 
@@ -38,11 +40,23 @@ describe('画布实时展示计算', () => {
       temperature: 60,
       noiseReduction: 100
     }), 20, false);
-    assert.ok(result.brightness > 1);
+    assert.equal(result.brightness, 1, 'ArkUI brightness(2) 会直接变白，曝光不能走该修饰器');
     assert.ok(result.contrast > 1);
     assert.ok(result.saturation > 1);
     assert.ok(result.blur > 0 && result.blur <= 1.4);
     assert.ok(result.colorMatrix[0] > result.colorMatrix[12], '暖色温必须提高红色并压低蓝色');
+  });
+
+test('实时代理和最终像素管线使用同一指数曝光标尺', () => {
+    const plusOne = resolveEditorCanvasLiveEffects(adjustments({ exposure: 1 }), 0, false);
+    const plusTwo = resolveEditorCanvasLiveEffects(adjustments({ exposure: 2 }), 0, false);
+    const minusOne = resolveEditorCanvasLiveEffects(adjustments({ exposure: -1 }), 0, false);
+    assert.equal(plusOne.brightness, 1);
+    assert.equal(plusTwo.brightness, 1);
+    assert.equal(minusOne.brightness, 1);
+    assert.equal(plusOne.colorMatrix[0], 2);
+    assert.equal(plusTwo.colorMatrix[0], 4);
+    assert.equal(minusOne.colorMatrix[0], 0.5);
   });
 
   test('混合模式名称使用统一中文投影', () => {
@@ -50,4 +64,35 @@ describe('画布实时展示计算', () => {
     assert.equal(editorBlendModeLabel('soft-light'), '柔光');
     assert.equal(editorBlendModeLabel('unknown'), '正常');
   });
+});
+
+test('已有精确帧时 Begin 为单位增量，拖动只叠加相对曝光', () => {
+  const base = adjustments({ exposure: -0.5 });
+  const begin = resolveEditorCanvasLiveEffectDelta(base, 23, base, 23);
+  assert.deepEqual(begin.colorMatrix, [
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    0, 0, 0, 1, 0
+  ]);
+  assert.equal(begin.contrast, 1);
+  assert.equal(begin.saturation, 1);
+
+  const next = { ...base, exposure: 0.5 };
+  const moving = resolveEditorCanvasLiveEffectDelta(base, 23, next, 23);
+  assert.ok(Math.abs(moving.colorMatrix[0] - 2) < 1e-9);
+  assert.ok(Math.abs(moving.colorMatrix[6] - 2) < 1e-9);
+  assert.ok(Math.abs(moving.colorMatrix[12] - 2) < 1e-9);
+});
+
+test('常驻画布状态按精确帧存在与否选择相对或绝对 GPU 效果', () => {
+  const committed = adjustments({ exposure: -0.5 });
+  const relative = resolveEditorCanvasInteractiveTransition(
+    committed, 23, 'exposure', -0.5, 0.5, true
+  );
+  assert.ok(Math.abs(relative.colorMatrix[0] - 2) < 1e-9);
+  const absolute = resolveEditorCanvasInteractiveTransition(
+    committed, 23, 'exposure', -0.5, 0.5, false
+  );
+  assert.ok(Math.abs(absolute.colorMatrix[0] - Math.pow(2, 0.5) * 1.23) < 1e-9);
 });

@@ -4,10 +4,16 @@ import {
   applyThreeWayColorGrading,
   createAdjustmentGlobalToneKernel,
   createAdjustmentCurveLut,
+  createAdjustmentCurveLutFloat,
+  createLinearToSrgbLut,
+  createSrgbToLinearByteLut,
   isAdjustmentCurveIdentity,
   isAdjustmentRgbCurvesNeutral,
   isThreeWayColorGradingNeutral,
-  resolveThreeWayColorWeights
+  linearToSrgbChannel,
+  resolveThreeWayColorWeights,
+  sampleAdjustmentCurveLut,
+  srgbToLinearChannel
 } from '../entry/src/main/ets/services/render/AdjustmentColorMath.ts';
 import test, { describe } from 'node:test';
 
@@ -43,6 +49,23 @@ test('adjustment color math 模块行为保持稳定', () => {
   assert.equal(identityLut[128], 128);
   assert.equal(identityLut[255], 255);
   assert.equal(isAdjustmentCurveIdentity(identity), true);
+
+  for (const encoded of [0, 0.003, 0.04045, 0.18, 0.5, 0.9, 1]) {
+    const roundTrip = linearToSrgbChannel(srgbToLinearChannel(encoded));
+    assert.ok(Math.abs(roundTrip - encoded) < 1e-6,
+      `sRGB/linear round trip must preserve ${encoded}`);
+  }
+  const floatIdentity = createAdjustmentCurveLutFloat(identity);
+  assert.equal(floatIdentity.length, 4096, 'precision curve must use a 12-bit index');
+  assert.ok(Math.abs(sampleAdjustmentCurveLut(floatIdentity, 0.50013) - 0.50013) < 1e-6,
+    'float lookup interpolation must not introduce visible 8-bit stair steps');
+  const decodeLut = createSrgbToLinearByteLut();
+  const encodeLut = createLinearToSrgbLut();
+  for (const byte of [0, 1, 10, 64, 128, 220, 255]) {
+    const encoded = sampleAdjustmentCurveLut(encodeLut, decodeLut[byte]);
+    assert.ok(Math.abs(encoded - byte / 255) < 2e-5,
+      'fast conversion LUTs must remain visually equivalent to the transfer functions');
+  }
 
   const liftedRed = createAdjustmentCurveLut([
     { input: 1, output: 1 },

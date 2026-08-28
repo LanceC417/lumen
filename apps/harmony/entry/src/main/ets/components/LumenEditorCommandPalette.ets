@@ -37,21 +37,16 @@ export struct LumenEditorCommandPalette {
 
   private commands(): LumenCommandPresentation[] {
     return [
-      { id: 'import', label: '导入素材', shortcut: 'Ctrl/⌘ O', keywords: '打开 图片 raw 文件' },
+      { id: 'import', label: '打开照片', shortcut: 'Ctrl/⌘ O', keywords: '打开 jpeg png 文件' },
       { id: 'save', label: '保存项目', shortcut: 'Ctrl/⌘ S', keywords: '保存 工程' },
-      { id: 'export', label: '导出成品', shortcut: 'Ctrl/⌘ E', keywords: '导出 jpeg png tiff' },
+      { id: 'export', label: '导出照片', shortcut: 'Ctrl/⌘ E', keywords: '导出 jpeg png' },
       { id: 'fit-canvas', label: '适合画布', shortcut: 'Ctrl/⌘ 0', keywords: '缩放 重置' },
       {
         id: 'toggle-inspector',
         label: this.inspectorVisible ? '隐藏检查器' : '显示检查器',
         shortcut: 'Tab',
         keywords: '侧栏 面板'
-      },
-      { id: 'new-pixel-layer', label: '新建像素图层', shortcut: '', keywords: '图层 空白' },
-      { id: 'workflow-hdr', label: 'HDR / 曝光融合', shortcut: '', keywords: '风光 包围曝光' },
-      { id: 'workflow-panorama', label: '全景拼接', shortcut: '', keywords: '风光 panorama' },
-      { id: 'workflow-milky-way', label: '银河堆栈与缩星', shortcut: '', keywords: '星空 星野' },
-      { id: 'workflow-timelapse', label: '延时摄影', shortcut: '', keywords: '去闪 稳定 视频' }
+      }
     ];
   }
 
@@ -107,7 +102,7 @@ export struct LumenEditorCommandPalette {
       Column({ space: 8 }) {
         Row({ space: 8 }) {
           LumenIcon({ name: 'spot', iconSize: 18, color: resolveLumenTheme(this.isDarkMode).icon })
-          TextInput({ placeholder: '搜索操作或风光专项', text: this.query })
+          TextInput({ placeholder: '搜索操作', text: this.query })
             .layoutWeight(1)
             .height(40)
             .fontSize(LUMEN_METRICS.fontSm)

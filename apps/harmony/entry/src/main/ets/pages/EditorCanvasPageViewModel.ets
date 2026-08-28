@@ -2,8 +2,12 @@ import {
   LumenEditorCanvasPresentation,
   LumenEditorCanvasSurfaceState
 } from '../components/LumenEditorCanvasLayer';
-import { EditorLayer, EditorSession } from '../models/EditorSession';
-import { resolveEditorCanvasLiveEffects } from '../services/editor/EditorCanvasPresentationMath';
+import { EditorLayer, EditorSession, LayerAdjustments } from '../models/EditorSession';
+import {
+  EditorCanvasLiveEffects,
+  resolveEditorCanvasLiveEffectDelta,
+  resolveEditorCanvasLiveEffects
+} from '../services/editor/EditorCanvasPresentationMath';
 import {
   buildLayerHierarchy,
   collectEffectivelyVisibleLayerIndexes,
@@ -14,12 +18,21 @@ import { EditorPreviewCoordinator } from '../services/render/EditorPreviewCoordi
 import { AdjustmentPreviewEntry } from './IndexPageContracts';
 import {
   EditorChromePageState,
-  EditorPreviewPageState
+  EditorPreviewPageState,
+  ProjectPageState
 } from './IndexPageState';
 import { EditorPageQuery } from './EditorPageQuery';
 
 /** 编辑画布的只读展示投影，不执行文件、历史或渲染副作用。 */
 export class EditorCanvasPageViewModel {
+  private static hasTransparentContent(session: EditorSession): boolean {
+    for (let index = 0; index < session.document.layers.length; index += 1) {
+      const layer = session.document.layers[index];
+      if (layer.visible && layer.hasTransparency === true) return true;
+    }
+    return false;
+  }
+
   static adjustmentPreview(session: EditorSession, preview: EditorPreviewPageState,
     layer: EditorLayer): AdjustmentPreviewEntry | undefined {
     const current = EditorPageQuery.layer(session, layer.id);
@@ -34,6 +47,31 @@ export class EditorCanvasPageViewModel {
       }
     }
     return undefined;
+  }
+
+  private static latestAdjustmentPreview(preview: EditorPreviewPageState,
+    layer: EditorLayer): AdjustmentPreviewEntry | undefined {
+    for (let index = preview.adjustmentPreviews.length - 1; index >= 0; index -= 1) {
+      const entry = preview.adjustmentPreviews[index];
+      if (entry.layerId === layer.id && entry.sourceUri === layer.assetUri) return entry;
+    }
+    return undefined;
+  }
+
+  private static applyInteractiveValue(adjustments: LayerAdjustments, brightness: number,
+    controlId: string, value: number): number {
+    if (controlId === 'exposure') adjustments.exposure = value;
+    else if (controlId === 'brightness') return value;
+    else if (controlId === 'contrast') adjustments.contrast = value;
+    else if (controlId === 'highlights') adjustments.highlights = value;
+    else if (controlId === 'shadows') adjustments.shadows = value;
+    else if (controlId === 'whites') adjustments.whites = value;
+    else if (controlId === 'blacks') adjustments.blacks = value;
+    else if (controlId === 'temperature') adjustments.temperature = value;
+    else if (controlId === 'tint') adjustments.tint = value;
+    else if (controlId === 'vibrance') adjustments.vibrance = value;
+    else if (controlId === 'saturation') adjustments.saturation = value;
+    return brightness;
   }
 
   static selectedNeedsRasterPreview(session: EditorSession): boolean {
@@ -66,18 +104,50 @@ export class EditorCanvasPageViewModel {
       const current = EditorPageQuery.layer(session, layer.id);
       const source = current === undefined ? layer : current;
       const exactPreview = EditorCanvasPageViewModel.adjustmentPreview(session, preview, source);
-      const liveEffects = resolveEditorCanvasLiveEffects(
-        AdjustmentPipelineService.fromLayer(source),
-        source.brightness === undefined ? 0 : source.brightness,
-        preview.previewUnadjustedColor || exactPreview !== undefined
-      );
+      const interactive = preview.interactiveAdjustmentActive &&
+        preview.interactiveAdjustmentLayerId === source.id && !preview.previewUnadjustedColor;
+      const transitionPreview = interactive
+        ? EditorCanvasPageViewModel.latestAdjustmentPreview(preview, source) : undefined;
+      const displayedExactPreview = exactPreview === undefined ? transitionPreview : exactPreview;
+      const nextAdjustments = AdjustmentPipelineService.fromLayer(source);
+      let nextBrightness = source.brightness === undefined ? 0 : source.brightness;
+      let liveEffects: EditorCanvasLiveEffects;
+      if (interactive) {
+        nextBrightness = EditorCanvasPageViewModel.applyInteractiveValue(
+          nextAdjustments, nextBrightness,
+          preview.interactiveAdjustmentControlId, preview.interactiveAdjustmentValue
+        );
+        if (displayedExactPreview !== undefined) {
+          const baseAdjustments = AdjustmentPipelineService.fromLayer(source);
+          let baseBrightness = source.brightness === undefined ? 0 : source.brightness;
+          baseBrightness = EditorCanvasPageViewModel.applyInteractiveValue(
+            baseAdjustments, baseBrightness,
+            preview.interactiveAdjustmentControlId, preview.interactiveAdjustmentBaseValue
+          );
+          liveEffects = resolveEditorCanvasLiveEffectDelta(
+            baseAdjustments, baseBrightness, nextAdjustments, nextBrightness
+          );
+        } else {
+          liveEffects = resolveEditorCanvasLiveEffects(nextAdjustments, nextBrightness, false);
+        }
+      } else {
+        liveEffects = resolveEditorCanvasLiveEffects(
+          nextAdjustments,
+          nextBrightness,
+          preview.previewUnadjustedColor || exactPreview !== undefined
+        );
+      }
       const basePreviewUri = EditorCanvasPageViewModel.basePreviewUri(session, source);
       result.push({
         layer: source,
         basePreviewUri,
-        exactPreviewUri: exactPreview === undefined
-          ? basePreviewUri : EditorPageQuery.displayImageUri(exactPreview.uri),
-        showExactPreview: !preview.previewUnadjustedColor && exactPreview !== undefined,
+        exactPreviewUri: displayedExactPreview === undefined
+          ? basePreviewUri : EditorPageQuery.displayImageUri(displayedExactPreview.uri),
+        exactPreviewPixelMap: displayedExactPreview === undefined
+          ? undefined : displayedExactPreview.pixelMap,
+        exactPreviewFrameKey: displayedExactPreview === undefined
+          ? `base-${source.id}` : displayedExactPreview.frameKey,
+        showExactPreview: !preview.previewUnadjustedColor && displayedExactPreview !== undefined,
         liveBrightness: liveEffects.brightness,
         liveContrast: liveEffects.contrast,
         liveSaturation: liveEffects.saturation,
@@ -94,10 +164,13 @@ export class EditorCanvasPageViewModel {
     return result;
   }
 
-  static surfaceState(isDarkMode: boolean, session: EditorSession, chrome: EditorChromePageState,
-    preview: EditorPreviewPageState, fitScale: number,
+  static surfaceState(isDarkMode: boolean, session: EditorSession, project: ProjectPageState,
+    chrome: EditorChromePageState,
+    preview: EditorPreviewPageState, fitScale: number, centerOffsetX: number, centerOffsetY: number,
     hasWorkflowRecipe: boolean): LumenEditorCanvasSurfaceState {
     const structured = EditorPreviewCoordinator.hasStructuredLayers(session);
+    // 基础调节始终有原始显示代理和 GPU 实时反馈；精确化在后台完成，不阻塞画布。
+    const awaitingAdjustmentPreview = false;
     return {
       isDarkMode,
       presentations: EditorCanvasPageViewModel.presentations(session, preview),
@@ -105,13 +178,19 @@ export class EditorCanvasPageViewModel {
       showCompositePreview: preview.canvasCompositePreviewUri !== '' && !preview.previewUnadjustedColor &&
         (!preview.canvasCompositePreviewStale || structured),
       compositePreviewStale: preview.canvasCompositePreviewStale,
+      requiresCompositePreview: structured,
+      previewPhase: preview.canvasPreviewPhase,
+      previewMessage: preview.canvasPreviewMessage,
       awaitingCompositePreview: structured && !preview.previewUnadjustedColor &&
-        preview.canvasCompositePreviewUri === '',
+        (preview.canvasPreviewPhase === 'resolvingSource' || preview.canvasPreviewPhase === 'renderingPreview'),
+      awaitingAdjustmentPreview,
       hasImportedAsset: session.document.hasImportedAsset,
       documentWidth: session.document.width,
       documentHeight: session.document.height,
       colorProfile: session.document.colorProfile,
       fitScale,
+      centerOffsetX,
+      centerOffsetY,
       viewportZoom: session.viewport.zoom,
       viewportOffsetX: session.viewport.offsetX,
       viewportOffsetY: session.viewport.offsetY,
@@ -120,7 +199,20 @@ export class EditorCanvasPageViewModel {
       hasSelectedLayer: EditorPageQuery.hasSelectedLayer(session),
       hasWorkflowRecipe,
       canDeleteLayer: EditorPageQuery.hasSelectedLayer(session) &&
-        !EditorPageQuery.layerLocked(session, session.selectedLayerId) && session.document.layers.length > 1
+        !EditorPageQuery.layerLocked(session, session.selectedLayerId) && session.document.layers.length > 1,
+      showShadowClippingWarning: chrome.showShadowClippingWarning,
+      showHighlightClippingWarning: chrome.showHighlightClippingWarning,
+      shadowClippingRatio: preview.histogramShadowClipping,
+      highlightClippingRatio: preview.histogramHighlightClipping,
+      shadowClippingWarningUri: EditorPageQuery.displayImageUri(preview.histogramShadowWarningUri),
+      highlightClippingWarningUri: EditorPageQuery.displayImageUri(preview.histogramHighlightWarningUri),
+      importBusy: project.activeImportAction === 'file',
+      importStage: project.importStage,
+      importMessage: project.importMessage,
+      importCanCancel: project.importCanCancel,
+      importCanChooseWait: project.importCanChooseWait,
+      importCancelRequested: project.importCancelRequested,
+      hasTransparentContent: EditorCanvasPageViewModel.hasTransparentContent(session)
     };
   }
 

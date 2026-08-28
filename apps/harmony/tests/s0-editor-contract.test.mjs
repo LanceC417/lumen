@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test, { describe } from 'node:test';
+
+const panelSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/components/LumenEditorAdjustmentPanel.ets', import.meta.url),
+  'utf8'
+);
+const adjustmentControllerSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/pages/EditorAdjustmentPageController.ets', import.meta.url),
+  'utf8'
+);
+const documentControllerSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/pages/EditorDocumentPageController.ets', import.meta.url),
+  'utf8'
+);
+const pageSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url),
+  'utf8'
+);
+const canvasSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/components/LumenEditorCanvasLayer.ets', import.meta.url),
+  'utf8'
+);
+const controlsSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/components/LumenControls.ets', import.meta.url),
+  'utf8'
+);
+const ambientChromeSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/components/LumenEditorAmbientChrome.ets', import.meta.url),
+  'utf8'
+);
+const sessionServiceSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/services/editor/EditorSessionService.ets', import.meta.url),
+  'utf8'
+);
+
+describe('S0 editor interaction contract', () => {
+  test('参数值支持精确输入、范围限制与分组重置', () => {
+    assert.match(panelSource, /if \(this\.exactControlId === id\) \{[\s\S]*TextInput\(\{ text: this\.exactControlText \}\)/);
+    assert.match(panelSource, /Button\(this\.formattedValue\(id, value, decimals, suffix\)/);
+    assert.match(panelSource, /Math\.max\(minimum, Math\.min\(maximum, parsed\)\)/);
+    assert.match(panelSource, /onResetSection/);
+    assert.match(adjustmentControllerSource, /resetSection\(bridge: EditorAdjustmentPageBridge/);
+    assert.match(panelSource, /Button\('重置所有'\)/);
+    assert.match(adjustmentControllerSource, /resetAll\(bridge: EditorAdjustmentPageBridge/);
+    assert.match(sessionServiceSource,
+      /resetAllLayerAdjustments[\s\S]*?defaultAdjustments\(\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
+      'reset all must atomically clear hidden legacy effects and LUT as well as visible sliders');
+  });
+
+  test('基础滑轨通过独立标量同步，切换控件不会回显旧值', () => {
+    for (const field of ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites',
+      'blacks', 'temperature', 'tint', 'vibrance', 'saturation']) {
+      assert.match(panelSource, new RegExp(`@Prop ${field}Value: number`));
+      assert.match(pageSource, new RegExp(`${field}Value:`));
+    }
+    assert.match(panelSource,
+      /precisionSlider\('色温', 'temperature', this\.temperatureValue,[\s\S]*?precisionSlider\('色调', 'tint', this\.tintValue,/,
+      'temperature and tint must not share a stale nested values snapshot');
+    assert.doesNotMatch(pageSource, /ForEach\(\[this\.chromeState\.editorAdjustmentUiNonce\]/,
+      'a stable ForEach item builder would freeze every adjustment prop at its first snapshot');
+    assert.match(panelSource, /localControlIds:[\s\S]{0,180}localControlValues:[\s\S]{0,180}localValuesRevision:/);
+    assert.match(panelSource,
+      /cachedControlValue\(id:[\s\S]{0,360}this\.localControlIds\.indexOf\(id\)/,
+      'each touched control must retain its own displayed value for the current external revision');
+    assert.match(panelSource,
+      /rememberControlValue\(id:[\s\S]{0,720}ids\.push\(id\)[\s\S]{0,220}values\[index\] = value/,
+      'moving one color control must update only that control cache instead of replacing its sibling');
+    assert.match(panelSource,
+      /mode === SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click\) \{[\s\S]{0,120}rememberControlValue/,
+      'the multi-control cache must update only after the gesture ends so live input cannot retarget siblings');
+  });
+
+  test('裁切提供四边自由调整、常用比例与应用取消事务', () => {
+    for (const id of ['geometry-crop-left', 'geometry-crop-top', 'geometry-crop-right',
+      'geometry-crop-bottom']) {
+      assert.match(panelSource, new RegExp(id));
+    }
+    assert.match(panelSource, /cropRatioButton\('16:9', 16, 9\)/);
+    assert.match(panelSource, /onApplyCrop/);
+    assert.match(panelSource, /onCancelCrop/);
+    assert.match(adjustmentControllerSource, /applyCropRatio\(/);
+    assert.match(pageSource, /cropDraftBase/);
+    assert.match(pageSource, /applyCropDraft/);
+    assert.match(pageSource, /cancelCropDraft/);
+    assert.match(pageSource, /documentSignature\(this\.editorSession\)/);
+    assert.match(pageSource, /externalValueRevision: this\.chromeState\.editorAdjustmentUiNonce/);
+  });
+
+  test('裁切草稿期抑制自动保存，检查器可收起并在窄屏隐藏', () => {
+    assert.match(documentControllerSource, /autoSaveSuppressed/);
+    assert.match(documentControllerSource, /dirty && !bridge\.autoSaveSuppressed\(\)/);
+    assert.match(documentControllerSource, /publishHistoryRestore[\s\S]*scheduleAutoSave\(bridge\)/);
+    assert.match(documentControllerSource,
+      /const restoredSession = EditorSessionService\.cloneSession\(restore\.session\);[\s\S]*?restoredSession\.dirty = true/,
+      'undo and redo must be persisted even when the historical snapshot was previously saved');
+    assert.match(pageSource, /editorInspectorVisible && this\.chromeState\.viewportWidth >= 760/);
+    assert.match(pageSource, /Button\('收起'\)/);
+    assert.match(pageSource, /LumenEditorInspectorRevealButton/);
+    assert.match(ambientChromeSource, /展开\$\{this\.label\}/);
+  });
+
+  test('直方图附近可分别开启像素级高光和阴影警告', () => {
+    assert.match(panelSource, /高光警告/);
+    assert.match(panelSource, /阴影警告/);
+    assert.match(canvasSource, /highlightClippingWarningUri/);
+    assert.match(canvasSource, /shadowClippingWarningUri/);
+    assert.match(canvasSource, /hitTestBehavior\(HitTestMode\.Transparent\)/);
+    assert.match(panelSource, /RGB 直方图/);
+    assert.match(panelSource, /histogramRedBins/);
+    assert.match(panelSource, /histogramGreenBins/);
+    assert.match(panelSource, /histogramBlueBins/);
+  });
+
+  test('公共图标按钮支持可读的无障碍标签', () => {
+    assert.match(controlsSource, /accessibleLabel/);
+    assert.match(controlsSource, /accessibilityText\(this\.accessibleLabel/);
+  });
+});

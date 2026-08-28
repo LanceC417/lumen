@@ -13,6 +13,46 @@ export type {
 
 export const DEFAULT_OUTPUT_COLOR_PROFILE: OutputColorProfile = 'sRGB';
 
+export interface ColorProfileFingerprint {
+  whitePoint: number[];
+  gamma: number;
+}
+
+/**
+ * HarmonyOS 部分设备会把标准 sRGB 以 CUSTOM 色彩空间返回。CUSTOM 不能直接等价于
+ * sRGB，因此只在白点与传递曲线都与系统 sRGB 基准一致时，才把它视为兼容表示。
+ */
+export function colorProfileFingerprintsMatch(actual: ColorProfileFingerprint,
+  expected: ColorProfileFingerprint, whitePointTolerance: number = 0.001,
+  gammaTolerance: number = 0.02): boolean {
+  if (!Number.isFinite(actual.gamma) || !Number.isFinite(expected.gamma) ||
+    Math.abs(actual.gamma - expected.gamma) > gammaTolerance ||
+    actual.whitePoint.length !== 2 || expected.whitePoint.length !== 2) {
+    return false;
+  }
+  const actualX = actual.whitePoint[0];
+  const actualY = actual.whitePoint[1];
+  const expectedX = expected.whitePoint[0];
+  const expectedY = expected.whitePoint[1];
+  if (![actualX, actualY, expectedX, expectedY].every((value: number): boolean => Number.isFinite(value))) {
+    return false;
+  }
+  if (Math.abs(actualX - expectedX) <= whitePointTolerance &&
+    Math.abs(actualY - expectedY) <= whitePointTolerance) {
+    return true;
+  }
+
+  // MatePad 的 ImageKit 在 setColorSpace(SRGB) 后会返回 CUSTOM，并把 getWhitePoint()
+  // 错位回报成该 profile 的红原色坐标（实测约 0.6485, 0.3309），而系统 SRGB
+  // manager 正常返回 D65 白点。Gamma 仍为 2.4。仅同时满足 sRGB Gamma、系统
+  // 基准为 D65、回报值接近 sRGB 红原色时接受，避免把 P3/Adobe RGB 当作 sRGB。
+  const expectedIsD65 = Math.abs(expectedX - 0.3127) <= 0.002 &&
+    Math.abs(expectedY - 0.3290) <= 0.002;
+  const actualLooksLikeSrgbRedPrimary = Math.abs(actualX - 0.64) <= 0.012 &&
+    Math.abs(actualY - 0.33) <= 0.012;
+  return expectedIsD65 && actualLooksLikeSrgbRedPrimary;
+}
+
 /**
  * 对外只接受三个明确的 RGB 成片空间。未知字符串不会被静默当作 sRGB，避免出现
  * “UI 改了标签、像素与文件 profile 没变”的假色彩管理。

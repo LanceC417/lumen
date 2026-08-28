@@ -1,4 +1,6 @@
 import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { fileManagerService } from '@kit.FileManagerServiceKit';
 import {
   CanvasExportFormat,
   CanvasExportProgress,
@@ -45,8 +47,8 @@ export class EditorCanvasExportController {
     const trimmed = value.trim();
     if (trimmed === '' || trimmed === '0') return undefined;
     const parsed = Number(trimmed);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100_000) {
-      throw new Error('导出宽高必须是 1 到 100000 的整数；0 表示沿用原尺寸或按另一边等比计算');
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50_000) {
+      throw new Error('导出宽高必须是 1 到 50000 的整数；0 表示沿用原尺寸或按另一边等比计算');
     }
     return parsed;
   }
@@ -61,6 +63,9 @@ export class EditorCanvasExportController {
       ? safeWidth : Math.max(1, Math.round(requestedHeight * safeWidth / safeHeight)));
     const gateHeight = requestedHeight ?? (requestedWidth === undefined
       ? safeHeight : Math.max(1, Math.round(requestedWidth * safeHeight / safeWidth)));
+    if (gateWidth > safeWidth || gateHeight > safeHeight) {
+      throw new Error(`第一阶段暂不放大照片；最大可导出 ${safeWidth} × ${safeHeight}`);
+    }
     return {
       gateWidth,
       gateHeight,
@@ -78,22 +83,92 @@ export class EditorCanvasExportController {
   }
 
   static async execute(context: common.Context, session: EditorSession, projectName: string,
-    plan: EditorCanvasExportPlan, onProgress: (progress: CanvasExportProgress) => void):
+    plan: EditorCanvasExportPlan, onProgress: (progress: CanvasExportProgress) => void,
+    isCancelled: () => boolean = (): boolean => false):
     Promise<EditorCanvasExportOutcome | undefined> {
-    const destinationUri = await ImportService.pickExportDestination(
-      context, projectName, plan.settings.format
-    );
-    if (destinationUri === undefined) return undefined;
-    const result = await CanvasExportService.renderCanvas(session, destinationUri, plan.settings, onProgress);
-    return {
-      result,
-      statusMessage: `已导出 ${result.format} · ${result.width}×${result.height} · ${result.colorProfile} · ${
-        formatEditorFileSize(result.bytesWritten)}`,
-      deliveryMessage: result.containerBitsPerChannel === result.effectiveBitsPerChannel
-        ? `${result.effectiveBitsPerChannel} 位/通道 · ${result.colorProfile} · ${
+    const extension = plan.settings.format === 'PNG' ? 'png' : 'jpg';
+    const temporaryPath = `${context.cacheDir}/lumen-export-${Date.now()}-${
+      Math.floor(Math.random() * 100000)}.${extension}`;
+    let destinationUri: string | undefined = undefined;
+    try {
+      const checkedProgress = (progress: CanvasExportProgress): void => {
+        if (isCancelled()) throw new Error('已取消导出');
+        onProgress(progress);
+      };
+      if (isCancelled()) throw new Error('已取消导出');
+      const result = await CanvasExportService.renderCanvas(
+        session, temporaryPath, plan.settings, checkedProgress, isCancelled
+      );
+      if (isCancelled()) throw new Error('已取消导出');
+      onProgress({
+        stage: '完成', completed: 1, total: 1, message: '成片已生成，请选择保存位置'
+      });
+      destinationUri = await ImportService.pickExportDestination(
+        context, projectName, plan.settings.format
+      );
+      if (destinationUri === undefined) return undefined;
+      if (isCancelled()) throw new Error('已取消导出');
+      await EditorCanvasExportController.copyVerifiedOutput(temporaryPath, destinationUri, result.bytesWritten);
+      result.path = destinationUri;
+      return {
+        result,
+        statusMessage: `已导出 ${result.format} · ${result.width}×${result.height} · ${result.colorProfile} · ${
+          formatEditorFileSize(result.bytesWritten)}`,
+        deliveryMessage: `${result.effectiveBitsPerChannel} 位/通道 · ${result.colorProfile} · ${
           formatEditorFileSize(result.bytesWritten)}`
-        : `${result.containerBitsPerChannel} 位容器 · 当前有效精度 ${result.effectiveBitsPerChannel} 位/通道 · ${
-          result.colorProfile} · ${formatEditorFileSize(result.bytesWritten)}`
-    };
+      };
+    } catch (error) {
+      if (destinationUri !== undefined) {
+        await EditorCanvasExportController.removeIncompleteDestination(destinationUri);
+      }
+      throw error as Error;
+    } finally {
+      try {
+        if (fileIo.accessSync(temporaryPath)) fileIo.unlinkSync(temporaryPath);
+      } catch (_error) {
+      }
+    }
+  }
+
+  private static async removeIncompleteDestination(destinationUri: string): Promise<void> {
+    try {
+      await fileManagerService.deleteToTrash(destinationUri);
+      return;
+    } catch (_trashError) {
+      try {
+        fileIo.unlinkSync(destinationUri);
+      } catch (_unlinkError) {
+      }
+    }
+  }
+
+  private static async copyVerifiedOutput(sourcePath: string, destinationUri: string,
+    expectedBytes: number): Promise<void> {
+    let source: fileIo.File | undefined = undefined;
+    let destination: fileIo.File | undefined = undefined;
+    try {
+      source = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
+      destination = fileIo.openSync(
+        destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      await fileIo.copyFile(source.fd, destination.fd, 0);
+      fileIo.fsyncSync(destination.fd);
+      const copiedBytes = fileIo.statSync(destination.fd).size;
+      if (copiedBytes !== expectedBytes) {
+        throw new Error(`导出文件写入不完整：${copiedBytes}/${expectedBytes} 字节`);
+      }
+    } catch (error) {
+      if (destination !== undefined) {
+        try { fileIo.truncateSync(destination.fd, 0); } catch (_cleanupError) {}
+      }
+      throw error as Error;
+    } finally {
+      if (destination !== undefined) {
+        try { fileIo.closeSync(destination); } catch (_error) {}
+      }
+      if (source !== undefined) {
+        try { fileIo.closeSync(source); } catch (_error) {}
+      }
+    }
   }
 }

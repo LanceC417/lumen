@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { EditorLayer, EditorSession } from '../../models/EditorSession';
 import {
   ADJUSTMENT_LAYER_TYPE,
@@ -11,17 +12,28 @@ import { GeometryPipelineService } from './GeometryPipelineService';
 import { AdjustmentPipelineService } from './AdjustmentPipelineService';
 import {
   AdjustmentPreviewError,
+  AdjustmentPreviewRenderPolicy,
   AdjustmentPreviewResult,
   AdjustmentPreviewService,
   AdjustmentPreviewToken
 } from './AdjustmentPreviewService';
+import {
+  AdjustmentRenderProfile,
+  resolveAdjustmentRenderProfile
+} from './AdjustmentRenderPolicy';
 import {
   CanvasCompositePreviewError,
   CanvasCompositePreviewService,
   CanvasCompositePreviewToken
 } from './CanvasCompositePreviewService';
 
+// 应用 hilog domain 必须落在 0x0000..0xFFFF；超出范围会被系统静默丢弃。
+const PREVIEW_LOG_DOMAIN: number = 0x57C1;
+const PREVIEW_LOG_TAG: string = 'LumenPreview';
+
 export type EditorPreviewDeviceType = 'pc' | 'pad' | 'unknown';
+export type EditorCanvasPreviewPhase =
+  'idle' | 'resolvingSource' | 'renderingPreview' | 'ready' | 'failed' | 'cancelled';
 
 /**
  * 协调器与页面之间的最小桥接面。
@@ -34,6 +46,7 @@ export interface EditorPreviewCoordinatorBridge {
   getHostContext: () => common.Context | undefined;
   getDeviceType: () => EditorPreviewDeviceType;
   onCanvasStale: () => void;
+  onCanvasStateChanged: (phase: EditorCanvasPreviewPhase, message: string) => void;
   onCanvasPublished: (uri: string) => void;
   onAdjustmentPublished: (result: AdjustmentPreviewResult, signature: string) => void;
   onAdjustmentRemoved: (layerId: string, removeFile: boolean) => void;
@@ -44,8 +57,9 @@ export interface EditorPreviewCoordinatorBridge {
  * 编辑器交互预览调度器。
  *
  * - 全画布合成只处理组、调整图层和剪贴结构；普通单图层由 ArkUI 常驻 Image 代理。
- * - 调整预览同一图层始终只有一个任务在途，拖动期间折叠成最新 720px 请求。
- * - 松手后的最终帧恢复为 Pad 2048px，避免多轮调整后预览逐渐模糊。
+ * - 调整预览同一图层始终只有一个任务在途，拖动期间按交互策略折叠成最新请求。
+ * - 松手后的 Pad 最终帧使用 2048px：与实际编辑画布像素密度匹配，同时避免 6MP
+ *   逐像素任务长时间占用 TaskPool；原图和导出始终保持原始分辨率。
  *
  * 此类不保存 ArkUI 状态，也不决定界面文案布局，因此可以安全地由页面长期持有。
  */
@@ -109,8 +123,19 @@ export class EditorPreviewCoordinator {
       !GeometryPipelineService.isNeutral(layer.geometry);
   }
 
+  static selectedDisplayLayer(session: EditorSession): EditorLayer | undefined {
+    const selected = EditorPreviewCoordinator.selectedLayer(session);
+    if (selected !== undefined && selected.assetUri.trim() !== '') return selected;
+    for (let index = session.document.layers.length - 1; index >= 0; index -= 1) {
+      const layer = session.document.layers[index];
+      if (layer.visible && layer.assetUri.trim() !== '') return layer;
+    }
+    return undefined;
+  }
+
   /** 普通图层链路切回常驻 Image 时，立即取消无意义的整画布任务。 */
-  cancelCanvas(bridge: EditorPreviewCoordinatorBridge): void {
+  cancelCanvas(bridge: EditorPreviewCoordinatorBridge,
+    phase: EditorCanvasPreviewPhase = 'idle'): void {
     if (this.canvasTimer >= 0) {
       clearTimeout(this.canvasTimer);
       this.canvasTimer = -1;
@@ -120,6 +145,7 @@ export class EditorPreviewCoordinator {
       this.canvasToken = undefined;
     }
     bridge.onCanvasStale();
+    bridge.onCanvasStateChanged(phase, phase === 'cancelled' ? '已取消合成预览，可随时重试' : '');
   }
 
   requestCanvas(
@@ -136,6 +162,7 @@ export class EditorPreviewCoordinator {
     if (!force && signature === this.canvasSignature) return;
     this.canvasSignature = signature;
     bridge.onCanvasStale();
+    bridge.onCanvasStateChanged('resolvingSource', '正在准备照片');
     if (this.canvasTimer >= 0) clearTimeout(this.canvasTimer);
     if (this.canvasToken !== undefined) CanvasCompositePreviewService.cancel(this.canvasToken);
     this.canvasVersion += 1;
@@ -160,10 +187,18 @@ export class EditorPreviewCoordinator {
     }
     const session = bridge.getSession();
     const selectedLayer = EditorPreviewCoordinator.selectedLayer(session);
+    hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'final request layer=%{public}s exposure=%{public}s',
+      selectedLayer === undefined ? 'none' : selectedLayer.id,
+      selectedLayer === undefined ? 'none' : String(selectedLayer.exposure));
     if (selectedLayer === undefined || !EditorPreviewCoordinator.needsRasterPreview(selectedLayer)) {
       this.pendingInteractive = false;
       this.pendingFinal = false;
-      if (selectedLayer !== undefined) bridge.onAdjustmentRemoved(selectedLayer.id, false);
+      if (selectedLayer !== undefined) {
+        // “重置所有”必须立即撤下旧精确帧，并抢占仍在后台计算的旧参数任务。
+        // 否则任务虽会在签名检查处丢弃，画布在此之前却一直停留在重置前的效果。
+        this.cancelAdjustment(selectedLayer.id);
+        bridge.onAdjustmentRemoved(selectedLayer.id, false);
+      }
       return;
     }
     if (this.adjustmentTokens.get(selectedLayer.id) !== undefined) {
@@ -173,10 +208,12 @@ export class EditorPreviewCoordinator {
     }
     this.pendingInteractive = false;
     this.pendingFinal = true;
-    const effectiveDelay = bridge.getDeviceType() === 'pad' ? Math.max(80, delay) : Math.max(0, delay);
+    const profile = resolveAdjustmentRenderProfile(bridge.getDeviceType(), 'settled');
+    const effectiveDelay = Math.max(profile.debounceMs, delay);
     this.adjustmentTimer = setTimeout(() => {
       this.adjustmentTimer = -1;
       this.pendingFinal = false;
+      hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'final timer fired');
       void this.renderAdjustment(bridge);
     }, effectiveDelay);
   }
@@ -205,14 +242,25 @@ export class EditorPreviewCoordinator {
       }
     }
     this.pendingInteractive = true;
+    const profile = resolveAdjustmentRenderProfile(bridge.getDeviceType(), 'interactive');
     this.geometryTimer = setTimeout(() => {
       this.geometryTimer = -1;
       this.pendingInteractive = false;
-      void this.renderAdjustment(bridge, 720);
-    }, 140);
+      void this.renderAdjustment(bridge, profile.longestEdge);
+    }, profile.debounceMs);
   }
 
   cancelAdjustment(layerId: string): void {
+    if (this.adjustmentTimer >= 0) {
+      clearTimeout(this.adjustmentTimer);
+      this.adjustmentTimer = -1;
+    }
+    if (this.geometryTimer >= 0) {
+      clearTimeout(this.geometryTimer);
+      this.geometryTimer = -1;
+    }
+    this.pendingInteractive = false;
+    this.pendingFinal = false;
     const token = this.adjustmentTokens.get(layerId);
     if (token !== undefined) {
       AdjustmentPreviewService.cancel(token);
@@ -221,25 +269,66 @@ export class EditorPreviewCoordinator {
     }
   }
 
+  /** 页面切换或销毁时抢占全部在途精确帧，避免旧项目继续占用 TaskPool 与原生内存。 */
+  cancelAllAdjustments(): void {
+    if (this.adjustmentTimer >= 0) clearTimeout(this.adjustmentTimer);
+    if (this.geometryTimer >= 0) clearTimeout(this.geometryTimer);
+    this.adjustmentTimer = -1;
+    this.geometryTimer = -1;
+    this.pendingInteractive = false;
+    this.pendingFinal = false;
+    this.adjustmentTokens.forEach((token: AdjustmentPreviewToken) => {
+      AdjustmentPreviewService.cancel(token);
+    });
+    this.adjustmentTokens.clear();
+    this.adjustmentLongestEdges.clear();
+  }
+
+  dispose(): void {
+    this.cancelAllAdjustments();
+    if (this.canvasTimer >= 0) clearTimeout(this.canvasTimer);
+    this.canvasTimer = -1;
+    if (this.canvasToken !== undefined) CanvasCompositePreviewService.cancel(this.canvasToken);
+    this.canvasToken = undefined;
+  }
+
   private async renderCanvas(
     snapshot: EditorSession,
     token: CanvasCompositePreviewToken,
     bridge: EditorPreviewCoordinatorBridge
   ): Promise<void> {
-    if (EditorPreviewCoordinator.hasVisibleRaw(snapshot)) return;
+    if (EditorPreviewCoordinator.hasVisibleRaw(snapshot)) {
+      if (this.canvasToken === token) {
+        bridge.onCanvasStateChanged('failed', '当前项目包含尚未兼容的 RAW 图层，请使用 JPEG 或 PNG 照片');
+        this.canvasToken = undefined;
+      }
+      return;
+    }
     const hostContext = bridge.getHostContext();
-    if (hostContext === undefined) return;
+    if (hostContext === undefined) {
+      if (this.canvasToken === token) {
+        bridge.onCanvasStateChanged('failed', '无法访问应用文件，请返回首页后重试');
+        this.canvasToken = undefined;
+      }
+      return;
+    }
     try {
+      bridge.onCanvasStateChanged('renderingPreview', '正在生成合成预览');
       const targetWidth = bridge.getDeviceType() === 'pad' ? 540 : 900;
       const result = await CanvasCompositePreviewService.render(hostContext, snapshot, targetWidth, token);
       if (token.cancelled || this.canvasToken !== token || result.version !== this.canvasVersion) return;
       bridge.onCanvasPublished(result.uri);
+      bridge.onCanvasStateChanged('ready', '');
     } catch (error) {
       const previewError = error as CanvasCompositePreviewError;
       if (previewError.code === 'CANCELLED' || previewError.code === 'STALE_REQUEST') return;
       if (EditorPreviewCoordinator.hasStructuredLayers(snapshot) && this.canvasToken === token) {
-        bridge.onStatusMessage(`画布预览暂不可用：${previewError.message}`);
+        const message = EditorPreviewCoordinator.canvasFailureMessage(previewError.message);
+        bridge.onCanvasStateChanged('failed', message);
+        bridge.onStatusMessage(`画布预览暂不可用：${message}`);
       }
+    } finally {
+      if (this.canvasToken === token) this.canvasToken = undefined;
     }
   }
 
@@ -262,25 +351,50 @@ export class EditorPreviewCoordinator {
     }
     const renderSignature = EditorPreviewCoordinator.adjustmentSignature(
       layer, session.document.documentVersion);
+    hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'render start exposure=%{public}s edge=%{public}d',
+      String(layer.exposure), interactiveLongestEdge);
     this.adjustmentVersion += 1;
     const token = AdjustmentPreviewService.createToken(this.adjustmentVersion);
     this.adjustmentTokens.set(layerId, token);
     this.adjustmentLongestEdges.set(layerId, interactiveLongestEdge);
     try {
-      const longestEdge = interactiveLongestEdge > 0
-        ? interactiveLongestEdge : (bridge.getDeviceType() === 'pad' ? 2048 : 2560);
-      const result = await AdjustmentPreviewService.render(hostContext, layer, longestEdge, token);
-      if (token.cancelled || this.adjustmentTokens.get(layerId) !== token) return;
+      const profile = resolveAdjustmentRenderProfile(
+        bridge.getDeviceType(), interactiveLongestEdge > 0 ? 'interactive' : 'settled'
+      );
+      const longestEdge = interactiveLongestEdge > 0 ? interactiveLongestEdge : profile.longestEdge;
+      const result = await AdjustmentPreviewService.render(
+        hostContext, layer, longestEdge, token,
+        EditorPreviewCoordinator.previewPriority(session, layer, profile)
+      );
+      hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'render completed exposure=%{public}s', String(layer.exposure));
+      if (token.cancelled || this.adjustmentTokens.get(layerId) !== token) {
+        await EditorPreviewCoordinator.releaseResult(result);
+        return;
+      }
       const currentSession = bridge.getSession();
       const currentLayer = EditorPreviewCoordinator.layerById(currentSession, layerId);
-      if (currentLayer !== undefined && EditorPreviewCoordinator.adjustmentSignature(
-        currentLayer, currentSession.document.documentVersion) === renderSignature) {
+      const currentSignature = currentLayer === undefined ? '' : EditorPreviewCoordinator.adjustmentSignature(
+        currentLayer, currentSession.document.documentVersion);
+      if (currentLayer !== undefined && currentSignature === renderSignature) {
+        hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'publish exact exposure=%{public}s uri=%{public}s',
+          String(currentLayer.exposure), result.uri);
         bridge.onAdjustmentPublished(result, renderSignature);
       } else if (!this.pendingFinal) {
+        hilog.warn(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
+          'discard stale exact renderedExposure=%{public}s currentExposure=%{public}s',
+          String(layer.exposure), currentLayer === undefined ? 'none' : String(currentLayer.exposure));
         this.pendingInteractive = true;
+        await EditorPreviewCoordinator.releaseResult(result);
+      } else {
+        await EditorPreviewCoordinator.releaseResult(result);
       }
     } catch (error) {
+      // 新手势会主动抢占上一帧。即使平台把 TaskPool 取消异常原样抛出，
+      // 已取消或已被替换的令牌也属于正常状态，绝不能显示成用户错误。
+      if (token.cancelled || this.adjustmentTokens.get(layerId) !== token) return;
       const previewError = error as AdjustmentPreviewError;
+      hilog.error(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'render failed code=%{public}s message=%{public}s',
+        previewError.code, previewError.message);
       if (previewError.code !== 'CANCELLED' && previewError.code !== 'STALE_REQUEST') {
         bridge.onStatusMessage(previewError.message === '' ? '无法刷新精调预览' : previewError.message);
       }
@@ -303,6 +417,25 @@ export class EditorPreviewCoordinator {
     return EditorPreviewCoordinator.layerById(session, session.selectedLayerId);
   }
 
+  /** 当前缩放/平移中心优先生成，完整帧仍在同一次任务中补齐。 */
+  private static previewPriority(session: EditorSession,
+    layer: EditorLayer, profile: AdjustmentRenderProfile): AdjustmentPreviewRenderPolicy {
+    const zoom = Math.max(0.25, session.viewport.zoom);
+    const width = Math.max(1, layer.width);
+    const height = Math.max(1, layer.height);
+    const policy: AdjustmentPreviewRenderPolicy = {
+      priorityCenterX: Math.max(0, Math.min(1, 0.5 - session.viewport.offsetX / width / zoom)),
+      priorityCenterY: Math.max(0, Math.min(1, 0.5 - session.viewport.offsetY / height / zoom)),
+      tileSize: profile.tileSize
+    };
+    return policy;
+  }
+
+  private static async releaseResult(result: AdjustmentPreviewResult): Promise<void> {
+    if (result.pixelMap === undefined) return;
+    try { await result.pixelMap.release(); } catch (_error) {}
+  }
+
   private static layerById(session: EditorSession, layerId: string): EditorLayer | undefined {
     for (let index = 0; index < session.document.layers.length; index += 1) {
       if (session.document.layers[index].id === layerId) return session.document.layers[index];
@@ -318,5 +451,17 @@ export class EditorPreviewCoordinator {
       if (session.document.layers[visibleIndexes[index]].type === 'RAW') return true;
     }
     return false;
+  }
+
+  private static canvasFailureMessage(technicalMessage: string): string {
+    if (technicalMessage.includes('色彩空间') || technicalMessage.includes('ColorSpace')) {
+      return '设备暂时无法确认照片的色彩配置。原图和项目不会被修改，请重试。';
+    }
+    if (technicalMessage.includes('内存') || technicalMessage.includes('memory')) {
+      return '照片较大，暂时无法生成完整预览。原图和项目不会被修改。';
+    }
+    return technicalMessage.trim() === ''
+      ? '暂时无法生成完整预览。原图和项目不会被修改。'
+      : '暂时无法生成完整预览。原图和项目不会被修改，请重试。';
   }
 }

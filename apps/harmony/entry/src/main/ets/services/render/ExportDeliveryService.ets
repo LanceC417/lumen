@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, wantConstant } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
@@ -28,6 +28,25 @@ const PNG_SIGNATURE: number[] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
 /** 系统分享和用户确认式图库保存。只有系统明确回报完成时才返回“完成”。 */
 export class ExportDeliveryService {
+  static async viewImage(context: common.UIAbilityContext, sourceUri: string,
+    format: CanvasExportFormat): Promise<string> {
+    await ExportDeliveryService.validateImage(sourceUri, format);
+    const mimeType = format === 'PNG' ? 'image/png' : format === 'TIFF' ? 'image/tiff' : 'image/jpeg';
+    try {
+      await context.startAbility({
+        action: 'ohos.want.action.viewData',
+        uri: ExportDeliveryService.toTransferableUri(sourceUri),
+        type: mimeType,
+        flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION
+      });
+      return '已使用系统图片查看器打开导出文件';
+    } catch (error) {
+      const message = (error as Error).message;
+      throw new ExportDeliveryError('VIEW_FAILED',
+        message === '' ? '系统暂时无法打开导出文件' : `系统暂时无法打开导出文件：${message}`);
+    }
+  }
+
   static async shareImage(
     context: common.UIAbilityContext,
     sourceUri: string,

@@ -2,12 +2,14 @@ import { common } from '@kit.AbilityKit';
 import { EditorSession } from '../models/EditorSession';
 import { ProjectMetadata } from '../models/ProjectStorage';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
+import { GROUP_LAYER_TYPE } from '../services/editor/LayerStructureMath';
 import {
   ProjectLibraryController,
   ProjectLibraryRestoreResult,
   ProjectLibrarySaveResult
 } from '../services/project/ProjectLibraryController';
 import { RawProjectCoverRepairService } from '../services/project/RawProjectCoverRepairService';
+import { CrashRecoveryService } from '../services/project/CrashRecoveryService';
 import {
   AppShellState,
   EditorChromePageState,
@@ -39,8 +41,10 @@ export interface ProjectPageBridge {
  */
 export class ProjectPageController {
   private coverRepairInFlight: boolean = false;
+  private deleteUndoTimer: number = -1;
 
   async save(bridge: ProjectPageBridge, silent: boolean = false): Promise<void> {
+    bridge.chrome.projectSavePhase = 'saving';
     const context = bridge.getContext();
     if (context === undefined) {
       bridge.shell.sessionRecoveredMessage = '保存失败：暂时无法访问本地项目存储';
@@ -48,6 +52,7 @@ export class ProjectPageController {
         bridge.openFailure('项目保存失败',
           `项目：${bridge.getSession().document.projectName}\n问题：${bridge.shell.sessionRecoveredMessage}`);
       }
+      bridge.chrome.projectSavePhase = 'failed';
       return;
     }
     try {
@@ -65,6 +70,7 @@ export class ProjectPageController {
       this.refresh(bridge);
       if (!silent) bridge.chrome.editorStatusMessage = '项目已保存到本机';
       bridge.state.hasLocalProject = true;
+      bridge.chrome.projectSavePhase = 'saved';
     } catch (error) {
       bridge.shell.sessionRecoveredMessage = ProjectLibraryController.formatError(error as Error);
       if (!silent) {
@@ -72,6 +78,7 @@ export class ProjectPageController {
         bridge.openFailure('项目保存失败',
           `项目：${bridge.getSession().document.projectName}\n问题：${bridge.shell.sessionRecoveredMessage}`);
       }
+      bridge.chrome.projectSavePhase = 'failed';
     }
   }
 
@@ -79,8 +86,13 @@ export class ProjectPageController {
     const context = bridge.getContext();
     if (context === undefined) return;
     try {
-      bridge.state.projectSummaries = ProjectLibraryController.list(context);
+      const summaries = ProjectLibraryController.list(context);
+      bridge.state.projectSummaries = bridge.state.undoDeleteProjectId === ''
+        ? summaries
+        : summaries.filter((project: ProjectMetadata): boolean =>
+          project.projectId !== bridge.state.undoDeleteProjectId);
       bridge.state.hasLocalProject = bridge.state.projectSummaries.length > 0;
+      this.refreshCrashRecovery(bridge, context);
       if (publishSummaryMessage) {
         bridge.state.importMessage = bridge.state.projectSummaries.length === 0
           ? '尚未导入文件' : `${bridge.state.projectSummaries.length} 个本地项目`;
@@ -88,10 +100,40 @@ export class ProjectPageController {
     } catch (error) {
       bridge.state.projectSummaries = [];
       bridge.state.hasLocalProject = false;
+      this.clearRecoveryState(bridge);
       bridge.shell.sessionRecoveredMessage = ProjectLibraryController.formatError(error as Error);
       bridge.openFailure('本地项目读取失败',
         `项目列表暂时无法恢复。\n问题：${bridge.shell.sessionRecoveredMessage}`, true);
     }
+  }
+
+  dismissCrashRecovery(bridge: ProjectPageBridge): void {
+    const context = bridge.getContext();
+    if (context !== undefined) CrashRecoveryService.clear(context);
+    this.clearRecoveryState(bridge);
+  }
+
+  private refreshCrashRecovery(bridge: ProjectPageBridge, context: common.Context): void {
+    const marker = CrashRecoveryService.load(context);
+    const recent = bridge.state.projectSummaries.length === 0 ? undefined : bridge.state.projectSummaries[0];
+    if (marker === undefined) {
+      this.clearRecoveryState(bridge);
+      return;
+    }
+    if (recent === undefined) {
+      CrashRecoveryService.clear(context);
+      this.clearRecoveryState(bridge);
+      return;
+    }
+    bridge.state.recoveryProjectId = recent.projectId;
+    bridge.state.recoveryProjectName = recent.name;
+    bridge.state.recoveryOccurredAt = new Date(marker.occurredAt).toLocaleString();
+  }
+
+  private clearRecoveryState(bridge: ProjectPageBridge): void {
+    bridge.state.recoveryProjectId = '';
+    bridge.state.recoveryProjectName = '';
+    bridge.state.recoveryOccurredAt = '';
   }
 
   async repairMissingRawCovers(bridge: ProjectPageBridge): Promise<void> {
@@ -131,7 +173,11 @@ export class ProjectPageController {
       this.refresh(bridge);
       return false;
     }
-    const session = restored.session;
+    let session = restored.session;
+    const preferredLayerId = ProjectPageController.preferredBasicAdjustmentLayerId(session);
+    if (preferredLayerId !== session.selectedLayerId) {
+      session = EditorSessionService.updateSelectedLayer(session, preferredLayerId);
+    }
     bridge.updateSession(session, false);
     bridge.syncSelectedLayerDraft(session);
     if (restored.history === undefined) {
@@ -147,10 +193,33 @@ export class ProjectPageController {
     bridge.state.importMessage = session.document.hasImportedAsset
       ? `最近素材：${session.document.importedAsset.fileName}`
       : '空白项目尚未导入素材';
-    bridge.chrome.editorDockGroup = session.activePanel === '图层' ? 'organize' : 'color';
+    bridge.chrome.editorDockGroup = 'adjust';
+    bridge.chrome.editorAdjustSection = 'tone';
+    bridge.chrome.projectSavePhase = 'saved';
     this.refresh(bridge);
     bridge.requestPreview(0);
+    if (restored.presentationRepaired) {
+      bridge.chrome.editorStatusMessage = '已自动恢复完整画面，旧版异常视图已修复';
+      void this.save(bridge, true);
+    }
     return true;
+  }
+
+  private static preferredBasicAdjustmentLayerId(session: EditorSession): string {
+    const selectedIndex = session.document.layers.findIndex(
+      (layer): boolean => layer.id === session.selectedLayerId
+    );
+    if (selectedIndex >= 0) {
+      const selected = session.document.layers[selectedIndex];
+      if (selected.type !== GROUP_LAYER_TYPE && selected.assetUri.trim() !== '') return selected.id;
+    }
+    for (let index = session.document.layers.length - 1; index >= 0; index -= 1) {
+      const layer = session.document.layers[index];
+      if (layer.visible && layer.type !== 'RAW' && layer.type !== GROUP_LAYER_TYPE && layer.assetUri.trim() !== '') {
+        return layer.id;
+      }
+    }
+    return session.selectedLayerId;
   }
 
   duplicate(bridge: ProjectPageBridge, projectId: string): void {
@@ -168,6 +237,21 @@ export class ProjectPageController {
     }
   }
 
+  rename(bridge: ProjectPageBridge, projectId: string, name: string): void {
+    const context = bridge.getContext();
+    if (context === undefined) {
+      bridge.state.importMessage = '暂时无法重命名项目';
+      return;
+    }
+    try {
+      const renamed = ProjectLibraryController.rename(context, projectId, name);
+      this.refresh(bridge);
+      bridge.state.importMessage = renamed === undefined ? '项目重命名失败' : `已重命名为“${renamed.name}”`;
+    } catch (error) {
+      bridge.state.importMessage = `重命名失败：${ProjectLibraryController.formatError(error as Error)}`;
+    }
+  }
+
   async deleteCascade(bridge: ProjectPageBridge, projectId: string): Promise<void> {
     const context = bridge.getContext();
     if (context === undefined) {
@@ -175,11 +259,50 @@ export class ProjectPageController {
       bridge.state.importMessage = '暂时无法删除项目，请重新打开应用后重试';
       return;
     }
+    if (bridge.state.undoDeleteProjectId !== '') this.undoDelete(bridge, false);
+    const target = bridge.state.projectSummaries.find(
+      (project: ProjectMetadata): boolean => project.projectId === projectId
+    );
+    bridge.state.pendingDeleteProjectId = '';
+    bridge.state.undoDeleteProjectId = projectId;
+    bridge.state.undoDeleteProjectName = target === undefined ? '项目' : target.name;
+    this.refresh(bridge);
+    bridge.state.importMessage = `已从项目列表移除“${bridge.state.undoDeleteProjectName}”` +
+      ' · 8 秒内可撤销 · 原始照片未删除';
+    const pendingId = projectId;
+    this.deleteUndoTimer = setTimeout((): void => {
+      void this.commitDelete(bridge, pendingId);
+    }, 8000);
+  }
+
+  undoDelete(bridge: ProjectPageBridge, publishMessage: boolean = true): void {
+    if (bridge.state.undoDeleteProjectId === '') return;
+    if (this.deleteUndoTimer >= 0) clearTimeout(this.deleteUndoTimer);
+    this.deleteUndoTimer = -1;
+    const projectName = bridge.state.undoDeleteProjectName;
+    bridge.state.undoDeleteProjectId = '';
+    bridge.state.undoDeleteProjectName = '';
+    this.refresh(bridge);
+    if (publishMessage) {
+      bridge.state.importMessage = `已撤销删除“${projectName}” · 项目和原始照片均未更改`;
+    }
+  }
+
+  private async commitDelete(bridge: ProjectPageBridge, projectId: string): Promise<void> {
+    if (bridge.state.undoDeleteProjectId !== projectId) return;
+    const context = bridge.getContext();
+    if (context === undefined) {
+      bridge.state.undoDeleteProjectId = '';
+      bridge.state.undoDeleteProjectName = '';
+      bridge.state.importMessage = '删除未完成：暂时无法访问本地存储，项目仍然安全';
+      return;
+    }
     bridge.state.projectDeleteBusy = true;
-    bridge.state.importMessage = '正在删除项目及其关联任务';
+    bridge.state.importMessage = '正在安全删除 Lumen 项目 · 原始照片不会被删除';
     try {
       const result = await ProjectLibraryController.deleteCascade(context, projectId);
-      bridge.state.pendingDeleteProjectId = '';
+      bridge.state.undoDeleteProjectId = '';
+      bridge.state.undoDeleteProjectName = '';
       this.refresh(bridge);
       bridge.refreshWorkflowJobs();
       bridge.state.importMessage = `项目已删除 · ${result.deletedJobCount} 个任务 · ` +
@@ -190,9 +313,12 @@ export class ProjectPageController {
         bridge.resetHistory(blank);
       }
     } catch (error) {
-      bridge.state.pendingDeleteProjectId = '';
+      bridge.state.undoDeleteProjectId = '';
+      bridge.state.undoDeleteProjectName = '';
+      this.refresh(bridge);
       bridge.state.importMessage = `项目删除失败：${ProjectLibraryController.formatError(error as Error)}`;
     } finally {
+      this.deleteUndoTimer = -1;
       bridge.state.projectDeleteBusy = false;
     }
   }

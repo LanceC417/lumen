@@ -2,6 +2,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { colorSpaceManager } from '@kit.ArkGraphics2D';
 import { image } from '@kit.ImageKit';
 import {
+  colorProfileFingerprintsMatch,
   normalizeOutputColorProfile,
   OutputColorProfile,
   systemColorSpaceKey
@@ -10,6 +11,8 @@ import {
 // 条带输出原本用于避免同时常驻整张图。宽色域转换必须由 ImageKit 创建完整 PixelMap，
 // 因此对这条回退路径采用明确上限，而不是在大图上冒险触发进程退出。
 export const WORKFLOW_WIDE_GAMUT_MAX_PIXELS: number = 12_000_000;
+// HarmonyOS 文档中的 ColorSpace.CUSTOM。部分设备会用它包装内置 sRGB profile。
+const CUSTOM_COLOR_SPACE_NAME: number = 5;
 
 export class ImageColorProfileService {
   static requireProfile(value: string | undefined): OutputColorProfile {
@@ -49,9 +52,28 @@ export class ImageColorProfileService {
   }
 
   static assertPixelMapProfile(pixelMap: image.PixelMap, expected: OutputColorProfile): void {
-    const actual = pixelMap.getColorSpace().getColorSpaceName();
-    if (actual !== ImageColorProfileService.systemColorSpace(expected)) {
-      throw new Error(`PixelMap 色彩空间复检失败：请求 ${expected}，系统返回 ${actual}`);
+    const actualManager = pixelMap.getColorSpace();
+    const actual = actualManager.getColorSpaceName();
+    const expectedSpace = ImageColorProfileService.systemColorSpace(expected);
+    if (actual === expectedSpace) {
+      return;
+    }
+    const expectedManager = ImageColorProfileService.workingSrgb();
+    const actualWhitePoint = actualManager.getWhitePoint();
+    const actualGamma = actualManager.getGamma();
+    const expectedWhitePoint = expectedManager.getWhitePoint();
+    const expectedGamma = expectedManager.getGamma();
+    const compatibleCustomSrgb = expected === 'sRGB' && Number(actual) === CUSTOM_COLOR_SPACE_NAME &&
+      colorProfileFingerprintsMatch({
+        whitePoint: actualWhitePoint,
+        gamma: actualGamma
+      }, {
+        whitePoint: expectedWhitePoint,
+        gamma: expectedGamma
+      });
+    if (!compatibleCustomSrgb) {
+      throw new Error(`PixelMap 色彩空间复检失败：请求 ${expected}，系统返回 ${actual}（白点 ${
+        actualWhitePoint.join(',')}/${expectedWhitePoint.join(',')}，Gamma ${actualGamma}/${expectedGamma}）`);
     }
   }
 

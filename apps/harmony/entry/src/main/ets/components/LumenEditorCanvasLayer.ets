@@ -1,4 +1,6 @@
+import { image } from '@kit.ImageKit';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
+import { EditorCanvasInteractiveState } from '../models/EditorCanvasInteractiveState';
 import { EditorLayer } from '../models/EditorSession';
 
 /**
@@ -7,10 +9,13 @@ import { EditorLayer } from '../models/EditorSession';
  */
 @Component
 export struct LumenEditorCanvasLayer {
+  @ObjectLink interactiveState: EditorCanvasInteractiveState;
   @Prop isDarkMode: boolean = true;
   @Prop layer: EditorLayer;
   @Prop basePreviewUri: string = '';
   @Prop exactPreviewUri: string = '';
+  @Prop exactPreviewPixelMap?: image.PixelMap = undefined;
+  @Prop exactPreviewFrameKey: string = '';
   @Prop showExactPreview: boolean = false;
   @Prop liveBrightness: number = 1;
   @Prop liveContrast: number = 1;
@@ -39,7 +44,32 @@ export struct LumenEditorCanvasLayer {
   }
 
   private liveFilter(): ColorFilter {
-    return new ColorFilter(this.liveColorMatrix);
+    return new ColorFilter(this.interactiveApplies()
+      ? this.interactiveState.colorMatrix : this.liveColorMatrix);
+  }
+
+  private interactiveApplies(): boolean {
+    return this.interactiveState.active && this.interactiveState.layerId === this.layer.id;
+  }
+
+  private displayedBrightness(): number {
+    return this.interactiveApplies() ? this.interactiveState.brightness : this.liveBrightness;
+  }
+
+  private displayedContrast(): number {
+    return this.interactiveApplies() ? this.interactiveState.contrast : this.liveContrast;
+  }
+
+  private displayedSaturation(): number {
+    return this.interactiveApplies() ? this.interactiveState.saturation : this.liveSaturation;
+  }
+
+  private displayedBlur(): number {
+    return this.interactiveApplies() ? this.interactiveState.blur : this.liveBlur;
+  }
+
+  private exactPreviewSource(): image.PixelMap | ResourceStr {
+    return this.exactPreviewPixelMap === undefined ? this.exactPreviewUri : this.exactPreviewPixelMap;
   }
 
   @Builder
@@ -47,39 +77,46 @@ export struct LumenEditorCanvasLayer {
     Stack({ alignContent: Alignment.TopStart }) {
       // 底图常驻，滑动阶段用 GPU 系数立即反馈；精确帧发布时不会先卸载底图。
       Image(this.basePreviewUri)
-        .width(900).height(600).objectFit(ImageFit.Contain).syncLoad(true)
-        .brightness(this.liveBrightness).contrast(this.liveContrast).saturate(this.liveSaturation)
-        .colorFilter(this.liveFilter()).blur(this.liveBlur)
+        .width(900).height(600).objectFit(ImageFit.Contain).interpolation(ImageInterpolation.High).syncLoad(true)
+        .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
+        .saturate(this.displayedSaturation()).colorFilter(this.liveFilter()).blur(this.displayedBlur())
         .backgroundColor(Color.Transparent)
         .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
 
-      // 精确帧节点同样常驻；未就绪时透明并以底图作为 alt，避免切源白屏。
-      Image(this.exactPreviewUri)
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(true)
+      // 精确帧是已经解码完成的内存 PixelMap；底图常驻，换帧时不再等待文件编码/读取。
+      Image(this.exactPreviewSource())
+        .width(900).height(600).objectFit(ImageFit.Contain).interpolation(ImageInterpolation.High)
+        .alt(this.basePreviewUri).syncLoad(false)
+        // 拖动阶段如果已有精确帧，就在该帧上叠加相对 GPU 增量；不再先闪回原始代理。
+        .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
+        .saturate(this.displayedSaturation()).colorFilter(this.liveFilter()).blur(this.displayedBlur())
         .backgroundColor(Color.Transparent).opacity(this.showExactPreview ? 1 : 0)
         .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
 
-      Image(this.exactPreviewUri)
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(true)
-        .brightness(this.liveBrightness).contrast(this.liveContrast).saturate(this.liveSaturation)
+      Image(this.exactPreviewSource())
+        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(false)
+        .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
+        .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(1 + this.glow * 0.1).opacity(Math.min(0.42, this.glow / 240))
         .visibility(this.glow > 0 ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
         .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
 
-      Image(this.exactPreviewUri)
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(true)
-        .brightness(this.liveBrightness).contrast(this.liveContrast).saturate(this.liveSaturation)
+      Image(this.exactPreviewSource())
+        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(false)
+        .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
+        .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(2 + this.highlightBloom * 0.08).opacity(Math.min(0.3, this.highlightBloom / 300))
         .visibility(this.highlightBloom > 0 ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
         .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
 
-      Image(this.exactPreviewUri)
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(true)
-        .brightness(this.liveBrightness).contrast(this.liveContrast).saturate(this.liveSaturation)
+      Image(this.exactPreviewSource())
+        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(false)
+        .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
+        .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(0.5 + this.gradientSmoothing * 0.025)
         .opacity(Math.min(0.2, this.gradientSmoothing / 500))
@@ -124,18 +161,6 @@ export struct LumenEditorCanvasLayer {
       .position({ x: this.layer.x, y: this.layer.y })
       .onMouse((event: MouseEvent) => this.onMouseSelect(event))
       .onClick(() => this.onSelect())
-      .priorityGesture(
-        GestureGroup(GestureMode.Parallel,
-          PanGesture({ fingers: 1, direction: PanDirection.All })
-            .onActionStart((event: GestureEvent) => this.onMoveStart(event))
-            .onActionUpdate((event: GestureEvent) => this.onMoveUpdate(event))
-            .onActionEnd(() => this.onMoveFinish())
-            .onActionCancel(() => this.onMoveFinish()),
-          TapGesture({ fingers: 1, count: 2 }).onAction(() => this.onInspect()),
-          LongPressGesture({ fingers: 1, repeat: false, duration: 420 })
-            .onAction(() => this.onLongPressSelect())
-        )
-      )
     }
   }
 }
@@ -162,18 +187,6 @@ export struct LumenEditorLayerGestureOverlay {
       .position({ x: this.layer.x, y: this.layer.y })
       .onMouse((event: MouseEvent) => this.onMouseSelect(event))
       .onClick(() => this.onSelect())
-      .priorityGesture(
-        GestureGroup(GestureMode.Parallel,
-          PanGesture({ fingers: 1, direction: PanDirection.All })
-            .onActionStart((event: GestureEvent) => this.onMoveStart(event))
-            .onActionUpdate((event: GestureEvent) => this.onMoveUpdate(event))
-            .onActionEnd(() => this.onMoveFinish())
-            .onActionCancel(() => this.onMoveFinish()),
-          TapGesture({ fingers: 1, count: 2 }).onAction(() => this.onInspect()),
-          LongPressGesture({ fingers: 1, repeat: false, duration: 420 })
-            .onAction(() => this.onLongPressSelect())
-        )
-      )
   }
 }
 
@@ -228,8 +241,6 @@ export struct LumenEditorCanvasContextMenu {
       MenuItem({ content: '缩小画布', labelInfo: 'Ctrl + -' }).onClick(() => this.onZoomOut())
       MenuItem({ content: this.inspectorVisible ? '隐藏检查器' : '显示检查器', labelInfo: 'Tab' })
         .onClick(() => this.onToggleInspector())
-      MenuItem({ content: this.chromeVisible ? '隐藏顶部栏' : '显示顶部栏', labelInfo: 'Ctrl + Shift + F' })
-        .onClick(() => this.onToggleChrome())
       if (this.hasSelectedLayer) {
         MenuItem({ content: '打开所选图层检查器', labelInfo: '双击图层' })
           .onClick(() => this.onOpenInspector())
@@ -253,6 +264,8 @@ export interface LumenEditorCanvasPresentation {
   layer: EditorLayer;
   basePreviewUri: string;
   exactPreviewUri: string;
+  exactPreviewPixelMap?: image.PixelMap;
+  exactPreviewFrameKey: string;
   showExactPreview: boolean;
   liveBrightness: number;
   liveContrast: number;
@@ -272,12 +285,18 @@ export interface LumenEditorCanvasSurfaceState {
   compositePreviewUri: string;
   showCompositePreview: boolean;
   compositePreviewStale: boolean;
+  requiresCompositePreview: boolean;
+  previewPhase: string;
+  previewMessage: string;
   awaitingCompositePreview: boolean;
+  awaitingAdjustmentPreview: boolean;
   hasImportedAsset: boolean;
   documentWidth: number;
   documentHeight: number;
   colorProfile: string;
   fitScale: number;
+  centerOffsetX: number;
+  centerOffsetY: number;
   viewportZoom: number;
   viewportOffsetX: number;
   viewportOffsetY: number;
@@ -286,6 +305,19 @@ export interface LumenEditorCanvasSurfaceState {
   hasSelectedLayer: boolean;
   hasWorkflowRecipe: boolean;
   canDeleteLayer: boolean;
+  showShadowClippingWarning: boolean;
+  showHighlightClippingWarning: boolean;
+  shadowClippingRatio: number;
+  highlightClippingRatio: number;
+  shadowClippingWarningUri: string;
+  highlightClippingWarningUri: string;
+  importBusy: boolean;
+  importStage: string;
+  importMessage: string;
+  importCanCancel: boolean;
+  importCanChooseWait: boolean;
+  importCancelRequested: boolean;
+  hasTransparentContent: boolean;
 }
 
 /** 画布只上报语义动作，不直接依赖页面、会话服务或持久化实现。 */
@@ -319,15 +351,20 @@ export interface LumenEditorCanvasActions {
   onReopenRecipe: () => void;
   onDuplicateLayer: () => void;
   onDeleteLayer: () => void;
+  onRetryPreview: () => void;
+  onCancelPreview: () => void;
+  onCancelImport: () => void;
+  onContinueImport: () => void;
 }
 
 /**
- * 编辑器画布表面统一拥有画布像素树、图层手势、双指视口手势和桌面右键菜单。
+ * 编辑器画布表面统一拥有画布像素树、触控视口手势和桌面右键菜单。
  * 页面只传入不可变展示快照与语义回调，因此后续修改画布布局时无需进入 Index.ets
  * 理解 RAW、项目持久化或工作流执行细节。
  */
 @Component
 export struct LumenEditorCanvasSurface {
+  @ObjectLink interactiveState: EditorCanvasInteractiveState;
   @Prop state: LumenEditorCanvasSurfaceState;
   actions: LumenEditorCanvasActions = {
     onCanvasClick: (): void => {},
@@ -358,7 +395,11 @@ export struct LumenEditorCanvasSurface {
     onManualTakeover: (): void => {},
     onReopenRecipe: (): void => {},
     onDuplicateLayer: (): void => {},
-    onDeleteLayer: (): void => {}
+    onDeleteLayer: (): void => {},
+    onRetryPreview: (): void => {},
+    onCancelPreview: (): void => {},
+    onCancelImport: (): void => {},
+    onContinueImport: (): void => {}
   };
 
   private tokens(): LumenThemeTokens {
@@ -413,9 +454,43 @@ export struct LumenEditorCanvasSurface {
   }
 
   @Builder
+  private canvasLayer(presentation: LumenEditorCanvasPresentation) {
+    LumenEditorCanvasLayer({
+      interactiveState: this.interactiveState,
+      isDarkMode: this.state.isDarkMode,
+      layer: presentation.layer,
+      basePreviewUri: presentation.basePreviewUri,
+      exactPreviewUri: presentation.exactPreviewUri,
+      exactPreviewPixelMap: presentation.exactPreviewPixelMap,
+      exactPreviewFrameKey: presentation.exactPreviewFrameKey,
+      showExactPreview: presentation.showExactPreview,
+      liveBrightness: presentation.liveBrightness,
+      liveContrast: presentation.liveContrast,
+      liveSaturation: presentation.liveSaturation,
+      liveBlur: presentation.liveBlur,
+      liveColorMatrix: presentation.liveColorMatrix,
+      glow: presentation.glow,
+      highlightBloom: presentation.highlightBloom,
+      gradientSmoothing: presentation.gradientSmoothing,
+      layerBlendMode: this.resolveLayerBlendMode(presentation.layerBlendMode),
+      onMouseSelect: (event: MouseEvent): void => this.actions.onLayerMouseSelect(presentation.layer, event),
+      onSelect: (): void => this.actions.onLayerSelect(presentation.layer),
+      onMoveStart: (event: GestureEvent): void => this.actions.onLayerMoveStart(presentation.layer, event),
+      onMoveUpdate: (event: GestureEvent): void => this.actions.onLayerMoveUpdate(presentation.layer, event),
+      onMoveFinish: (): void => this.actions.onLayerMoveFinish(presentation.layer),
+      onInspect: (): void => this.actions.onLayerInspect(presentation.layer),
+      onLongPressSelect: (): void => this.actions.onLayerLongPress(presentation.layer)
+    })
+  }
+
+  @Builder
   private canvasContent() {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack() {
+        if (this.state.hasTransparentContent) {
+          Image($r('app.media.lumen_checkerboard')).width(900).height(600).objectFit(ImageFit.Fill)
+            .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
+        }
         if (this.state.showCompositePreview) {
           Image(this.state.compositePreviewUri)
             .width(900).height(600).objectFit(ImageFit.Fill).syncLoad(true)
@@ -437,39 +512,62 @@ export struct LumenEditorCanvasSurface {
         } else if (this.state.awaitingCompositePreview) {
           Column({ space: 10 }) {
             LoadingProgress().width(28).height(28).color(this.tokens().accent)
-            Text('正在生成完整合成预览')
+            Text(this.state.previewMessage === '' ? '正在生成合成预览' : this.state.previewMessage)
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+            Button('取消', { type: ButtonType.Normal })
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+              .height(48).padding({ left: 14, right: 14 }).borderRadius(10)
+              .backgroundColor(this.tokens().control)
+              .onClick(() => this.actions.onCancelPreview())
           }
           .width(900).height(600).justifyContent(FlexAlign.Center)
         } else {
+          // ForEach 的稳定键保证两件事：Moving 只经 @ObjectLink 改 GPU 标量，不重建 Image；
+          // 内存精确帧发布时只换一次节点。Repeat 在真机异步换源时曾继续复用已解码的旧帧。
           ForEach(this.state.presentations, (item: LumenEditorCanvasPresentation) => {
-            LumenEditorCanvasLayer({
-              isDarkMode: this.state.isDarkMode,
-              layer: item.layer,
-              basePreviewUri: item.basePreviewUri,
-              exactPreviewUri: item.exactPreviewUri,
-              showExactPreview: item.showExactPreview,
-              liveBrightness: item.liveBrightness,
-              liveContrast: item.liveContrast,
-              liveSaturation: item.liveSaturation,
-              liveBlur: item.liveBlur,
-              liveColorMatrix: item.liveColorMatrix,
-              glow: item.glow,
-              highlightBloom: item.highlightBloom,
-              gradientSmoothing: item.gradientSmoothing,
-              layerBlendMode: this.resolveLayerBlendMode(item.layerBlendMode),
-              onMouseSelect: (event: MouseEvent): void => this.actions.onLayerMouseSelect(item.layer, event),
-              onSelect: (): void => this.actions.onLayerSelect(item.layer),
-              onMoveStart: (event: GestureEvent): void => this.actions.onLayerMoveStart(item.layer, event),
-              onMoveUpdate: (event: GestureEvent): void => this.actions.onLayerMoveUpdate(item.layer, event),
-              onMoveFinish: (): void => this.actions.onLayerMoveFinish(item.layer),
-              onInspect: (): void => this.actions.onLayerInspect(item.layer),
-              onLongPressSelect: (): void => this.actions.onLayerLongPress(item.layer)
-            })
-          }, (item: LumenEditorCanvasPresentation) =>
-            `${item.layer.id}-${item.layer.visible}-${item.layer.opacity}-${item.layer.x}-${item.layer.y}-` +
-            `${item.layer.width}-${item.layer.height}-${item.layer.scaleX}-${item.layer.scaleY}-` +
-            `${item.layer.rotation}-${item.layer.cropPercent}-${item.layer.parentGroupId}`)
+            this.canvasLayer(item)
+          }, (item: LumenEditorCanvasPresentation): string =>
+            `${item.layer.id}-${item.layer.x}-${item.layer.y}-${item.layer.width}-${item.layer.height}-` +
+            `${item.layer.scaleX}-${item.layer.scaleY}-${item.layer.rotation}-${item.exactPreviewFrameKey}-` +
+            `${item.showExactPreview}`)
+        }
+
+        if (this.state.awaitingAdjustmentPreview) {
+          Row({ space: 6 }) {
+            LoadingProgress().width(13).height(13).color('#FFFFFF')
+            Text('正在生成高清预览').fontSize(10).fontColor('#FFFFFF')
+          }
+          .padding({ left: 9, right: 9, top: 6, bottom: 6 })
+          .borderRadius(10).backgroundColor('#99000000').position({ x: 12, y: 12 })
+          .hitTestBehavior(HitTestMode.Transparent)
+        }
+
+        if (this.state.showShadowClippingWarning || this.state.showHighlightClippingWarning) {
+          if (this.state.showShadowClippingWarning && this.state.shadowClippingWarningUri !== '') {
+            Image(this.state.shadowClippingWarningUri).width(900).height(600).objectFit(ImageFit.Fill)
+              .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
+          }
+          if (this.state.showHighlightClippingWarning && this.state.highlightClippingWarningUri !== '') {
+            Image(this.state.highlightClippingWarningUri).width(900).height(600).objectFit(ImageFit.Fill)
+              .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
+          }
+          Column().width(900).height(600).border({
+            width: 3,
+            color: this.state.showHighlightClippingWarning ? '#FFE14B5A' : '#FF4A8FDF'
+          }).hitTestBehavior(HitTestMode.Transparent)
+          Column({ space: 6 }) {
+            if (this.state.showHighlightClippingWarning) {
+              Text(`▲ 高光警告 ${(this.state.highlightClippingRatio * 100).toFixed(1)}%`)
+                .fontSize(12).fontColor('#FFFFFFFF').padding({ left: 9, right: 9, top: 6, bottom: 6 })
+                .borderRadius(8).backgroundColor('#CC9B2634')
+            }
+            if (this.state.showShadowClippingWarning) {
+              Text(`▼ 阴影警告 ${(this.state.shadowClippingRatio * 100).toFixed(1)}%`)
+                .fontSize(12).fontColor('#FFFFFFFF').padding({ left: 9, right: 9, top: 6, bottom: 6 })
+                .borderRadius(8).backgroundColor('#CC24558E')
+            }
+          }.position({ x: 12, y: this.state.compositePreviewStale ? 54 : 12 })
+            .hitTestBehavior(HitTestMode.Transparent)
         }
 
         if (!this.state.hasImportedAsset) {
@@ -480,10 +578,58 @@ export struct LumenEditorCanvasSurface {
             colorProfile: this.state.colorProfile
           })
         }
+
+        if (this.state.importBusy && this.state.importStage !== '') {
+          Column({ space: 10 }) {
+            if (!this.state.importCancelRequested) {
+              LoadingProgress().width(28).height(28).color(this.tokens().accent)
+            }
+            Text(this.state.importCancelRequested ? '正在取消导入' : this.state.importStage)
+              .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+              .fontColor(this.tokens().textPrimary)
+            Text(this.state.importMessage).fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.tokens().textSecondary).textAlign(TextAlign.Center).maxLines(3)
+            if (this.state.importCanChooseWait) {
+              Button('继续等待', { type: ButtonType.Normal }).height(48).padding({ left: 20, right: 20 })
+                .fontColor('#FFFFFF').backgroundColor(this.tokens().accent).borderRadius(10)
+                .onClick(() => this.actions.onContinueImport())
+            }
+            if (this.state.importCanCancel) {
+              Button(this.state.importCanChooseWait ? '取消并返回' : '取消', { type: ButtonType.Normal })
+                .height(48).padding({ left: 20, right: 20 }).fontColor(this.tokens().textSecondary)
+                .backgroundColor(this.tokens().control).borderRadius(10)
+                .onClick(() => this.actions.onCancelImport())
+            }
+          }.width(360).padding(22).borderRadius(16).backgroundColor(this.tokens().panelElevated)
+            .border({ width: 1, color: this.tokens().border }).position({ x: 270, y: 190 })
+        }
+
+        if (this.state.requiresCompositePreview &&
+          (this.state.previewPhase === 'failed' || this.state.previewPhase === 'cancelled')) {
+          Column({ space: 8 }) {
+            Text(this.state.previewPhase === 'failed' ? '预览未完成' : '预览已取消')
+              .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+              .fontColor(this.tokens().textPrimary)
+            Text(this.state.previewMessage === '' ? '暂时无法生成合成预览' : this.state.previewMessage)
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+              .textAlign(TextAlign.Center).constraintSize({ maxWidth: 320 }).maxLines(3)
+            Button('重试', { type: ButtonType.Normal })
+              .fontSize(LUMEN_METRICS.fontSm).fontColor('#FFFFFF')
+              .height(48).padding({ left: 20, right: 20 }).borderRadius(12)
+              .backgroundColor(this.tokens().accent)
+              .onClick(() => this.actions.onRetryPreview())
+          }
+          .padding(18).borderRadius(16).backgroundColor(this.tokens().panelElevated)
+          .border({ width: 1, color: this.tokens().border })
+          .position({ x: 280, y: 210 })
+        }
       }
       .width(900).height(600).backgroundColor(this.tokens().canvas)
       .scale({ x: this.state.fitScale * this.state.viewportZoom, y: this.state.fitScale * this.state.viewportZoom })
-      .translate({ x: this.state.viewportOffsetX, y: this.state.viewportOffsetY })
+      .translate({
+        x: this.state.centerOffsetX + this.state.viewportOffsetX,
+        y: this.state.centerOffsetY + this.state.viewportOffsetY
+      })
     }
     .width(900).height(600)
   }
@@ -501,7 +647,9 @@ export struct LumenEditorCanvasSurface {
     .bindContextMenu(this.contextMenu, ResponseType.RightClick)
     .gesture(
       GestureGroup(GestureMode.Parallel,
-        PanGesture({ fingers: 2, direction: PanDirection.All })
+        // 浏览模式遵循系统照片应用：单指平移视口、双指缩放。图层变换仅由显式工具触发，
+        // 避免普通浏览手势误改图层并把照片移出画布。
+        PanGesture({ fingers: 1, direction: PanDirection.All })
           .onActionStart((event: GestureEvent) => this.actions.onPanStart(event))
           .onActionUpdate((event: GestureEvent) => this.actions.onPanUpdate(event))
           .onActionEnd(() => this.actions.onPanEnd())

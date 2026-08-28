@@ -6,6 +6,7 @@ import { LayerLutSettings } from '../models/CubeLut';
 import { EditorSession } from '../models/EditorSession';
 import {
   BrownConradyCorrection,
+  GeometryCrop,
   GeometryTransformParameters,
   LateralChromaticAberrationCorrection,
   VignetteCorrection
@@ -91,6 +92,10 @@ export class EditorAdjustmentPageController {
       geometryHorizontalPerspective: geometry.horizontalPerspective * 100,
       geometryScale: geometry.scale * 100,
       geometryCrop: geometry.cropLeft * 100,
+      geometryCropLeft: geometry.cropLeft * 100,
+      geometryCropTop: geometry.cropTop * 100,
+      geometryCropRight: geometry.cropRight * 100,
+      geometryCropBottom: geometry.cropBottom * 100,
       layerCrop: EditorPageQuery.selectedNumber(session, 'cropPercent'),
       layerX: EditorPageQuery.selectedNumber(session, 'x'),
       layerY: EditorPageQuery.selectedNumber(session, 'y'),
@@ -159,6 +164,10 @@ export class EditorAdjustmentPageController {
       this.setGeometry(bridge, 'horizontalPerspective', value / 100, '水平透视');
     else if (id === 'geometry-scale') this.setGeometry(bridge, 'scale', value / 100, '校正缩放');
     else if (id === 'geometry-crop') this.setGeometry(bridge, 'crop', value / 100, '对称裁切');
+    else if (id === 'geometry-crop-left') this.setGeometry(bridge, 'cropLeft', value / 100, '左边裁切');
+    else if (id === 'geometry-crop-top') this.setGeometry(bridge, 'cropTop', value / 100, '上边裁切');
+    else if (id === 'geometry-crop-right') this.setGeometry(bridge, 'cropRight', value / 100, '右边裁切');
+    else if (id === 'geometry-crop-bottom') this.setGeometry(bridge, 'cropBottom', value / 100, '下边裁切');
     else if (id === 'layer-crop') this.setLayerEffect(bridge, layerId, 'cropPercent', value);
     else if (id === 'layer-x') this.setPosition(bridge, layerId, value,
       EditorPageQuery.selectedNumber(bridge.getSession(), 'y'));
@@ -166,13 +175,19 @@ export class EditorAdjustmentPageController {
       EditorPageQuery.selectedNumber(bridge.getSession(), 'x'), value);
     else if (id === 'layer-scale') this.setBasic(bridge, layerId, 'scale', value);
     else if (id === 'layer-rotation') this.setBasic(bridge, layerId, 'rotation', value);
+    if (id === 'geometry-crop-left') bridge.chrome.editorCropLeftPercent = value;
+    else if (id === 'geometry-crop-top') bridge.chrome.editorCropTopPercent = value;
+    else if (id === 'geometry-crop-right') bridge.chrome.editorCropRightPercent = value;
+    else if (id === 'geometry-crop-bottom') bridge.chrome.editorCropBottomPercent = value;
+    else if (id === 'layer-rotation') bridge.chrome.editorCropRotationDegrees = value;
   }
 
   commit(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
     rasterPreviewOnCommit: boolean): void {
     bridge.pushHistory();
     if (id !== 'layer-opacity' && (rasterPreviewOnCommit || bridge.selectedNeedsRasterPreview())) {
-      bridge.requestFinalPreview();
+      // @State 会话在当前输入回调结束后才对 bridge.getSession() 可见；同步请求可能再次渲染旧值。
+      setTimeout(() => bridge.requestFinalPreview(), 0);
     }
   }
 
@@ -195,15 +210,75 @@ export class EditorAdjustmentPageController {
       : '已取消剪贴关系';
   }
 
-  resetSection(bridge: EditorAdjustmentPageBridge): void {
+  resetSection(bridge: EditorAdjustmentPageBridge, recordHistory: boolean = true): void {
     const session = bridge.getSession();
     const layerId = session.selectedLayerId;
     if (layerId === '' || EditorPageQuery.layerLocked(session, layerId)) return;
     bridge.updateSession(EditorAdjustmentController.resetSection(
       session, layerId, bridge.chrome.editorAdjustSection
-    ));
-    bridge.requestFinalPreview(0);
+    ), recordHistory);
+    if (bridge.chrome.editorAdjustSection === 'geometry') this.syncCropValues(bridge);
+    setTimeout(() => bridge.requestFinalPreview(0), 0);
     bridge.chrome.editorStatusMessage = '当前分组已重置';
+  }
+
+  resetAll(bridge: EditorAdjustmentPageBridge): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (layerId === '' || EditorPageQuery.layerLocked(session, layerId)) return;
+    bridge.updateSession(EditorAdjustmentController.resetAll(session, layerId), true);
+    setTimeout(() => bridge.requestFinalPreview(0), 0);
+    bridge.chrome.editorStatusMessage = '所有图像调整已恢复为原始值';
+  }
+
+  applyCropRatio(bridge: EditorAdjustmentPageBridge, width: number, height: number): void {
+    const session = bridge.getSession();
+    const layer = EditorPageQuery.layer(session, session.selectedLayerId);
+    if (layer === undefined || !this.canEdit(bridge, layer.id)) return;
+    const sourceWidth = Math.max(1, layer.rasterWidth === undefined ? layer.width : layer.rasterWidth);
+    const sourceHeight = Math.max(1, layer.rasterHeight === undefined ? layer.height : layer.rasterHeight);
+    const normalizedRotation = Math.abs(Math.round(layer.rotation / 90)) % 2;
+    const rotatedWidth = normalizedRotation === 1 ? sourceHeight : sourceWidth;
+    const rotatedHeight = normalizedRotation === 1 ? sourceWidth : sourceHeight;
+    let left = 0;
+    let top = 0;
+    let right = 0;
+    let bottom = 0;
+    if (width > 0 && height > 0) {
+      const sourceAspect = rotatedWidth / rotatedHeight;
+      const targetAspect = width / height;
+      if (sourceAspect > targetAspect) {
+        const horizontal = Math.min(0.9, 1 - targetAspect / sourceAspect);
+        left = horizontal / 2;
+        right = horizontal / 2;
+      } else if (sourceAspect < targetAspect) {
+        const vertical = Math.min(0.9, 1 - sourceAspect / targetAspect);
+        top = vertical / 2;
+        bottom = vertical / 2;
+      }
+    }
+    const geometry = EditorSessionService.getLayerGeometry(session, layer.id);
+    geometry.crop = { left, top, right, bottom };
+    bridge.updateSession(EditorSessionService.setLayerGeometry(session, layer.id, geometry), false);
+    bridge.chrome.editorCropLeftPercent = left * 100;
+    bridge.chrome.editorCropTopPercent = top * 100;
+    bridge.chrome.editorCropRightPercent = right * 100;
+    bridge.chrome.editorCropBottomPercent = bottom * 100;
+    bridge.chrome.editorCropRotationDegrees = layer.rotation;
+    bridge.requestInteractiveGeometryPreview();
+    bridge.chrome.editorStatusMessage = width > 0 && height > 0
+      ? `已设为 ${width}:${height} 比例` : '已恢复原图比例';
+  }
+
+  syncCropValues(bridge: EditorAdjustmentPageBridge): void {
+    const session = bridge.getSession();
+    const geometry = EditorSessionService.getLayerGeometry(session, session.selectedLayerId);
+    const crop: GeometryCrop = geometry.crop === undefined ? {} : geometry.crop;
+    bridge.chrome.editorCropLeftPercent = (crop.left === undefined ? 0 : crop.left) * 100;
+    bridge.chrome.editorCropTopPercent = (crop.top === undefined ? 0 : crop.top) * 100;
+    bridge.chrome.editorCropRightPercent = (crop.right === undefined ? 0 : crop.right) * 100;
+    bridge.chrome.editorCropBottomPercent = (crop.bottom === undefined ? 0 : crop.bottom) * 100;
+    bridge.chrome.editorCropRotationDegrees = EditorPageQuery.selectedNumber(session, 'rotation');
   }
 
   private canEdit(bridge: EditorAdjustmentPageBridge, layerId: string): boolean {
@@ -353,6 +428,14 @@ export class EditorAdjustmentPageController {
     else if (name === 'horizontalPerspective') geometry.horizontalPerspective = value;
     else if (name === 'scale') geometry.scale = value;
     else if (name === 'crop') geometry.crop = { left: value, top: value, right: value, bottom: value };
+    else if (name === 'cropLeft' || name === 'cropTop' || name === 'cropRight' || name === 'cropBottom') {
+      const crop: GeometryCrop = geometry.crop === undefined ? {} : geometry.crop;
+      if (name === 'cropLeft') crop.left = value;
+      else if (name === 'cropTop') crop.top = value;
+      else if (name === 'cropRight') crop.right = value;
+      else crop.bottom = value;
+      geometry.crop = crop;
+    }
     bridge.updateSession(EditorSessionService.setLayerGeometry(session, layerId, geometry), false);
     bridge.requestInteractiveGeometryPreview();
     bridge.chrome.editorStatusMessage = `${label}：${value.toFixed(2)}`;

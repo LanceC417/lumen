@@ -1,6 +1,6 @@
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LandscapeWorkflowKind, WorkflowJob } from '../models/LandscapeWorkflow';
-import { LumenPrimaryButton } from './LumenControls';
+import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
 import { LumenIcon } from './LumenIcon';
 import { LumenWorkflowJobRow } from './LumenWorkflowJobRow';
 
@@ -9,6 +9,7 @@ import { LumenWorkflowJobRow } from './LumenWorkflowJobRow';
 export struct LumenHomeHeader {
   @Prop isDarkMode: boolean = true;
   @Prop subtitle: string = '';
+  onFeedback: () => void = () => {};
 
   private tokens(): LumenThemeTokens {
     return resolveLumenTheme(this.isDarkMode);
@@ -30,12 +31,14 @@ export struct LumenHomeHeader {
           .maxLines(1)
       }
       Blank()
-      Text('本地项目')
+      Button('意见反馈', { type: ButtonType.Normal, stateEffect: true })
+        .height(48)
         .fontSize(LUMEN_METRICS.fontSm)
-        .fontColor(this.tokens().iconActive)
+        .fontColor(this.tokens().textSecondary)
         .padding({ left: 12, right: 12, top: 7, bottom: 7 })
         .borderRadius(LUMEN_METRICS.radiusSm)
-        .backgroundColor(this.tokens().panelStrong)
+        .backgroundColor(this.tokens().control)
+        .onClick(() => this.onFeedback())
     }
     .width('100%')
     .height(58)
@@ -198,11 +201,23 @@ export struct LumenHomeProjectTile {
   @Prop projectName: string = '';
   @Prop layerCount: number = 0;
   @Prop updatedLabel: string = '';
-  @Prop menuItems: MenuElement[] = [];
+  @State private renaming: boolean = false;
+  @State private nameDraft: string = '';
   action: () => void = () => {};
+  onRename: (name: string) => void = (_name: string): void => {};
+  onDuplicate: () => void = (): void => {};
+  onDelete: () => void = (): void => {};
 
   private tokens(): LumenThemeTokens {
     return resolveLumenTheme(this.isDarkMode);
+  }
+
+  private projectMenu(): MenuElement[] {
+    return [
+      { value: '重命名', action: (): void => { this.nameDraft = this.projectName; this.renaming = true; } },
+      { value: '制作副本', action: (): void => this.onDuplicate() },
+      { value: '删除项目', action: (): void => this.onDelete() }
+    ];
   }
 
   build() {
@@ -219,34 +234,45 @@ export struct LumenHomeProjectTile {
         }
         Text(this.raw ? 'RAW' : '项目')
           .fontSize(10)
-          .fontColor(this.tokens().iconActive)
+          .fontColor('#FFFFFF')
           .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-          .borderRadius(4)
-          .backgroundColor(this.tokens().overlayBg)
+          .borderRadius(8)
+          .backgroundColor('#66000000')
           .position({ x: 10, y: 10 })
         Button('•••')
           .fontSize(16)
-          .fontColor(this.tokens().textPrimary)
-          .width(38)
-          .height(34)
+          .fontColor('#FFFFFF')
+          .width(48)
+          .height(48)
           .padding(0)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .backgroundColor(this.tokens().overlayBg)
+          .borderRadius(24)
+          .backgroundColor('#66000000')
           .position({ x: 200, y: 8 })
-          .bindMenu(this.menuItems, { placement: Placement.BottomRight })
+          .bindMenu(this.projectMenu(), { placement: Placement.BottomRight })
       }
       .width('100%')
       .height(128)
       .backgroundColor(this.tokens().panelMuted)
 
       Column({ space: 4 }) {
-        Text(this.projectName)
-          .fontSize(LUMEN_METRICS.fontMd)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.tokens().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(`${this.layerCount} 个图层 · ${this.updatedLabel}`)
+        if (this.renaming) {
+          TextInput({ text: this.nameDraft, placeholder: '项目名称' }).width('100%').height(48)
+            .fontSize(LUMEN_METRICS.fontSm).backgroundColor(this.tokens().control)
+            .onChange((value: string): void => { this.nameDraft = value; })
+          Row({ space: 8 }) {
+            Button('取消').height(48).layoutWeight(1).backgroundColor(this.tokens().control)
+              .onClick(() => { this.renaming = false; })
+            Button('保存').height(48).layoutWeight(1).fontColor(this.tokens().accentText)
+              .backgroundColor(this.tokens().accent).enabled(this.nameDraft.trim() !== '')
+              .onClick(() => { this.onRename(this.nameDraft); this.renaming = false; })
+          }.width('100%')
+        } else {
+          Text(this.projectName)
+            .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        Text(this.updatedLabel)
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textTertiary)
       }
@@ -260,7 +286,7 @@ export struct LumenHomeProjectTile {
     .border({ width: 1, color: this.tokens().divider })
     .clip(true)
     .margin({ right: LUMEN_METRICS.spaceLg, bottom: LUMEN_METRICS.spaceLg })
-    .onClick(() => this.action())
+    .onClick(() => { if (!this.renaming) this.action(); })
   }
 }
 
@@ -337,7 +363,9 @@ export interface LumenHomeProjectPresentation {
   projectName: string;
   layerCount: number;
   updatedLabel: string;
-  menuItems: MenuElement[];
+  onRename: (name: string) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
 }
 
 export interface LumenHomeWorkflowPresentation {
@@ -380,6 +408,9 @@ export struct LumenHomeShell {
   @Prop importEnabled: boolean = true;
   @Prop workflowStatusMessage: string = '';
   @Prop showServiceStatus: boolean = false;
+  @Prop canUndoDelete: boolean = false;
+  @Prop recoveryProjectName: string = '';
+  @Prop recoveryOccurredAt: string = '';
   @Prop projects: LumenHomeProjectPresentation[] = [];
   @Prop workflows: LumenHomeWorkflowPresentation[] = [];
   @Prop jobs: LumenHomeJobPresentation[] = [];
@@ -388,6 +419,9 @@ export struct LumenHomeShell {
   onOpenProject: (projectId: string) => void = () => {};
   onSelectWorkflow: (kind: LumenHomeWorkflowKind) => void = () => {};
   onJobAction: (id: LumenHomeJobActionId, job: WorkflowJob) => void = () => {};
+  onUndoDelete: () => void = () => {};
+  onRecover: () => void = () => {};
+  onIgnoreRecovery: () => void = () => {};
 
   private tokens(): LumenThemeTokens { return resolveLumenTheme(this.isDarkMode); }
 
@@ -440,87 +474,111 @@ export struct LumenHomeShell {
 
   build() {
     Column() {
-      LumenHomeHeader({ isDarkMode: this.isDarkMode, subtitle: '风光摄影与专业影像编辑' })
-      Row() {
-        this.navigationRail()
-        Column({ space: LUMEN_METRICS.spaceLg }) {
-          Row() {
-            Column({ space: 3 }) {
-              Text('全部项目').fontSize(LUMEN_METRICS.fontTitle).fontWeight(FontWeight.Medium)
-                .fontColor(this.tokens().textPrimary)
-              Text(this.importMessage).fontSize(LUMEN_METRICS.fontSm)
-                .fontColor(this.tokens().textTertiary).maxLines(1)
+      LumenHomeHeader({
+        isDarkMode: this.isDarkMode,
+        subtitle: '照片编辑 · 本地处理',
+        onFeedback: (): void => this.onAction('feedback')
+      })
+      Scroll() {
+        Column({ space: 28 }) {
+          if (this.recoveryProjectName !== '') {
+            Row({ space: 16 }) {
+              Column({ space: 4 }) {
+                Text('上次编辑未正常结束').fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+                  .fontColor(this.tokens().textPrimary)
+                Text(`${this.recoveryProjectName} · ${this.recoveryOccurredAt}`)
+                  .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary).maxLines(1)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Button('忽略').height(48).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+                .backgroundColor(this.tokens().control).borderRadius(10).onClick(() => this.onIgnoreRecovery())
+              Button('恢复').height(48).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().accentText)
+                .backgroundColor(this.tokens().accent).borderRadius(10).onClick(() => this.onRecover())
+            }.width('100%').padding(16).borderRadius(14).backgroundColor(this.tokens().panelMuted)
+              .border({ width: 1, color: this.tokens().warning })
+          }
+          Column({ space: 12 }) {
+            Text('从一张好照片开始')
+              .fontSize(30).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+            Text('从系统图库或文件中选择照片，完成基础光线、色彩与裁切调整。')
+              .fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
+              .textAlign(TextAlign.Center)
+            Row({ space: 12 }) {
+              LumenPrimaryButton({
+                isDarkMode: this.isDarkMode,
+                label: this.importEnabled ? '从图库导入' : '正在打开…',
+                isEnabled: this.importEnabled,
+                action: (): void => this.onAction('gallery')
+              })
+              LumenGhostButton({
+                isDarkMode: this.isDarkMode,
+                label: '从文件导入',
+                isEnabled: this.importEnabled,
+                action: (): void => this.onAction('import')
+              })
+            }
+            Text('支持 JPEG / PNG · 编辑不修改原图 · 项目仅保存在本机')
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+            if (this.importMessage !== '' && this.importMessage !== '尚未导入文件') {
+              Text(this.importMessage).fontSize(LUMEN_METRICS.fontXs)
+                .fontColor(this.tokens().textSecondary).maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
+            if (this.canUndoDelete) {
+              Button('撤销删除', { type: ButtonType.Normal, stateEffect: true })
+                .height(48).padding({ left: 18, right: 18 })
+                .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().iconActive)
+                .borderRadius(LUMEN_METRICS.radiusSm).backgroundColor(this.tokens().control)
+                .onClick(() => this.onUndoDelete())
+            }
+          }
+          .width('100%').padding({ top: 42, bottom: 42, left: 28, right: 28 })
+          .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+          .borderRadius(20).backgroundColor(this.tokens().panel)
+          .border({ width: 1, color: this.tokens().divider })
+
+          Row() {
+            Column({ space: 3 }) {
+              Text('最近项目').fontSize(LUMEN_METRICS.fontTitle).fontWeight(FontWeight.Medium)
+                .fontColor(this.tokens().textPrimary)
+              Text(this.projects.length === 0 ? '打开一张照片后，项目会自动出现在这里。' :
+                `${this.projects.length} 个本地项目`)
+                .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+            }.alignItems(HorizontalAlign.Start)
             Blank()
-            TextInput({ placeholder: '搜索项目', text: this.searchQuery })
-              .width(220).height(40).fontSize(LUMEN_METRICS.fontSm)
-              .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
-              .borderRadius(LUMEN_METRICS.radiusMd).onChange(this.onSearchChange)
-            LumenPrimaryButton({ isDarkMode: this.isDarkMode, label: '打开文件',
-              isEnabled: this.importEnabled, action: (): void => this.onAction('import') })
+            if (this.projects.length > 0) {
+              TextInput({ placeholder: '搜索项目', text: this.searchQuery })
+                .width(240).height(48).fontSize(LUMEN_METRICS.fontSm)
+                .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
+                .borderRadius(LUMEN_METRICS.radiusMd).onChange(this.onSearchChange)
+            }
           }.width('100%')
 
-          Scroll() {
-            Column({ space: LUMEN_METRICS.spaceLg }) {
-              Flex({ wrap: FlexWrap.Wrap }) {
-                ForEach(this.projects, (project: LumenHomeProjectPresentation) => {
-                  LumenHomeProjectTile({
-                    isDarkMode: this.isDarkMode, coverAssetUri: project.coverAssetUri,
-                    raw: project.raw, projectName: project.projectName, layerCount: project.layerCount,
-                    updatedLabel: project.updatedLabel, menuItems: project.menuItems,
-                    action: (): void => this.onOpenProject(project.projectId)
-                  })
-                }, (project: LumenHomeProjectPresentation): string => project.reuseKey)
-                LumenHomeActionTile({ isDarkMode: this.isDarkMode, title: '导入照片或 RAW',
-                  iconName: 'folder', detail: '系统文件选择器', action: (): void => this.onAction('import') })
-                LumenHomeActionTile({ isDarkMode: this.isDarkMode, title: '从图库选择',
-                  iconName: 'plus', detail: '系统照片选择器', action: (): void => this.onAction('gallery') })
-                LumenPasteActionTile({ isDarkMode: this.isDarkMode,
-                  action: (): void => this.onAction('clipboard-authorized') })
-                LumenHomeActionTile({ isDarkMode: this.isDarkMode, title: '新建空白画布',
-                  iconName: 'plus', detail: '6000 × 4000 · sRGB',
-                  action: (): void => this.onAction('new-canvas') })
-              }.width('100%')
-
-              Column({ space: 3 }) {
-                Text('风光专项').fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
-                  .fontColor(this.tokens().textPrimary)
-                Text(this.workflowStatusMessage === '' ? '选择拍摄目标，自动完成可以省略的步骤。' :
-                  this.workflowStatusMessage)
-                  .fontSize(LUMEN_METRICS.fontXs)
-                  .fontColor(this.workflowStatusMessage === '' ? this.tokens().textTertiary :
-                    this.tokens().iconActive).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              }.width('100%').alignItems(HorizontalAlign.Start)
-
-              Scroll() {
-                Row({ space: 12 }) {
-                  ForEach(this.workflows, (item: LumenHomeWorkflowPresentation) => {
-                    LumenWorkflowCard({
-                      isDarkMode: this.isDarkMode, iconName: item.iconName, title: item.title,
-                      inputLabel: item.inputLabel, resultLabel: item.resultLabel, routeOnly: item.routeOnly,
-                      action: (): void => this.onSelectWorkflow(item.kind)
-                    })
-                  }, (item: LumenHomeWorkflowPresentation): string => item.kind)
-                }
-              }.width('100%').height(154).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-
-              if (this.jobs.length > 0) {
-                Text('处理任务').fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
-                  .fontColor(this.tokens().textPrimary).width('100%')
-                Column({ space: 8 }) {
-                  ForEach(this.jobs, (item: LumenHomeJobPresentation) => {
-                    this.jobRow(item)
-                  }, (item: LumenHomeJobPresentation): string =>
-                    `${item.job.jobId}-${item.job.status}-${item.job.progress.fraction}`)
-                }.width('100%')
-              }
-            }.width('100%').alignItems(HorizontalAlign.Start)
-          }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
-        }
-        .layoutWeight(1).height('100%').padding(LUMEN_METRICS.spaceXl)
-        .alignItems(HorizontalAlign.Start)
-      }.width('100%').layoutWeight(1)
+          if (this.projects.length === 0) {
+            Column({ space: 10 }) {
+              LumenIcon({ name: 'folder', iconSize: 32, color: this.tokens().icon })
+              Text('还没有项目').fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+                .fontColor(this.tokens().textPrimary)
+              Text('点击上方“从图库导入”或“从文件导入”，Lumen 会自动创建本地项目。')
+                .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+                .textAlign(TextAlign.Center)
+            }.width('100%').height(170).justifyContent(FlexAlign.Center)
+              .borderRadius(LUMEN_METRICS.radiusMd).backgroundColor(this.tokens().panelMuted)
+          } else {
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(this.projects, (project: LumenHomeProjectPresentation) => {
+                LumenHomeProjectTile({
+                  isDarkMode: this.isDarkMode, coverAssetUri: project.coverAssetUri,
+                  raw: project.raw, projectName: project.projectName, layerCount: project.layerCount,
+                  updatedLabel: project.updatedLabel, onRename: project.onRename,
+                  onDuplicate: project.onDuplicate, onDelete: project.onDelete,
+                  action: (): void => this.onOpenProject(project.projectId)
+                })
+              }, (project: LumenHomeProjectPresentation): string => project.reuseKey)
+            }.width('100%')
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+          .padding({ left: 36, right: 36, top: 28, bottom: 36 })
+      }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
     }.width('100%').height('100%')
   }
 }

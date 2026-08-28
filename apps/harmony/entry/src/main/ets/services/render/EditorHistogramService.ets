@@ -1,0 +1,186 @@
+import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { image } from '@kit.ImageKit';
+import { EditorLayer } from '../../models/EditorSession';
+import { AdjustmentPipelineService } from './AdjustmentPipelineService';
+import { createClippingWarningOverlay } from './ClippingWarningMath';
+import { createLuminanceHistogram, LuminanceHistogram } from './HistogramMath';
+import { ImageColorProfileService } from './ImageColorProfileService';
+
+interface HistogramSourceHandle {
+  source: image.ImageSource;
+  file?: fileIo.File;
+}
+
+interface HistogramDecodedSource {
+  uri: string;
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+}
+
+export interface EditorHistogramResult extends LuminanceHistogram {
+  shadowWarningUri: string;
+  highlightWarningUri: string;
+}
+
+/** 只解码最长边 256px 的只读缩略图，避免直方图占用完整照片内存。 */
+export class EditorHistogramService {
+  private static decodedSource: HistogramDecodedSource | undefined = undefined;
+
+  /**
+   * 直方图始终分析调用方正在展示的图像。拖动阶段传入 layer 后，会在 256px 采样副本上
+   * 套用同一套非破坏性像素管线；缓存的底图永不修改，因此参数回到零时可严格回到底图。
+   */
+  static async create(uri: string, context?: common.Context,
+    layer?: EditorLayer): Promise<EditorHistogramResult> {
+    if (uri.trim() === '') throw new Error('没有可分析的预览图像');
+    const decoded = await EditorHistogramService.decode(uri);
+    const pixels = new Uint8Array(decoded.pixels);
+    if (layer !== undefined) {
+      await AdjustmentPipelineService.applyToPixels(
+        pixels, decoded.width, decoded.height, layer, undefined, true
+      );
+    }
+    try {
+      const histogram = createLuminanceHistogram(pixels);
+      let shadowWarningUri = '';
+      let highlightWarningUri = '';
+      if (context !== undefined) {
+        const stamp = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+        if (histogram.shadowClippingRatio > 0) {
+          shadowWarningUri = `${context.cacheDir}/lumen-shadow-warning-${stamp}.png`;
+          try {
+            await EditorHistogramService.writeWarningOverlay(
+              shadowWarningUri, pixels, decoded.width, decoded.height, false
+            );
+          } catch (_error) {
+            EditorHistogramService.removeIfPresent(shadowWarningUri);
+            shadowWarningUri = '';
+          }
+        }
+        if (histogram.highlightClippingRatio > 0) {
+          highlightWarningUri = `${context.cacheDir}/lumen-highlight-warning-${stamp}.png`;
+          try {
+            await EditorHistogramService.writeWarningOverlay(
+              highlightWarningUri, pixels, decoded.width, decoded.height, true
+            );
+          } catch (_error) {
+            EditorHistogramService.removeIfPresent(highlightWarningUri);
+            highlightWarningUri = '';
+          }
+        }
+      }
+      return {
+        bins: histogram.bins,
+        luminanceBins: histogram.luminanceBins,
+        redBins: histogram.redBins,
+        greenBins: histogram.greenBins,
+        blueBins: histogram.blueBins,
+        redMean: histogram.redMean,
+        greenMean: histogram.greenMean,
+        blueMean: histogram.blueMean,
+        shadowClippingRatio: histogram.shadowClippingRatio,
+        highlightClippingRatio: histogram.highlightClippingRatio,
+        shadowWarningUri,
+        highlightWarningUri
+      };
+    } catch (error) {
+      throw error as Error;
+    }
+  }
+
+  private static async decode(uri: string): Promise<HistogramDecodedSource> {
+    if (EditorHistogramService.decodedSource !== undefined &&
+      EditorHistogramService.decodedSource.uri === uri) {
+      return EditorHistogramService.decodedSource;
+    }
+    const handle = EditorHistogramService.open(uri);
+    let pixelMap: image.PixelMap | undefined = undefined;
+    try {
+      const sourceInfo = await handle.source.getImageInfo(0);
+      const longest = Math.max(sourceInfo.size.width, sourceInfo.size.height);
+      if (longest <= 0) throw new Error('预览尺寸无效');
+      const scale = Math.min(1, 256 / longest);
+      const width = Math.max(1, Math.round(sourceInfo.size.width * scale));
+      const height = Math.max(1, Math.round(sourceInfo.size.height * scale));
+      pixelMap = await handle.source.createPixelMap({
+        desiredSize: { width, height },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        desiredColorSpace: ImageColorProfileService.workingSrgb(),
+        editable: false
+      });
+      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
+      const info = await pixelMap.getImageInfo();
+      const buffer = new ArrayBuffer(info.size.width * info.size.height * 4);
+      await pixelMap.readPixelsToBuffer(buffer);
+      const decoded: HistogramDecodedSource = {
+        uri,
+        pixels: new Uint8Array(buffer),
+        width: info.size.width,
+        height: info.size.height
+      };
+      EditorHistogramService.decodedSource = decoded;
+      return decoded;
+    } finally {
+      if (pixelMap !== undefined) {
+        try { await pixelMap.release(); } catch (_error) {}
+      }
+      try { await handle.source.release(); } catch (_error) {}
+      if (handle.file !== undefined) {
+        try { fileIo.closeSync(handle.file); } catch (_error) {}
+      }
+    }
+  }
+
+  private static async writeWarningOverlay(path: string, sourcePixels: Uint8Array,
+    width: number, height: number, highlight: boolean): Promise<void> {
+    const overlay = createClippingWarningOverlay(sourcePixels, highlight);
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    let target: fileIo.File | undefined = undefined;
+    try {
+      pixelMap = await image.createPixelMap(overlay.buffer, {
+        size: { width, height },
+        srcPixelFormat: image.PixelMapFormat.RGBA_8888,
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: false,
+        alphaType: image.AlphaType.UNPREMUL
+      });
+      target = fileIo.openSync(path,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      packer = image.createImagePacker();
+      await packer.packToFile(pixelMap, target.fd, { format: 'image/png', quality: 100 });
+      fileIo.fsyncSync(target.fd);
+    } catch (error) {
+      throw error as Error;
+    } finally {
+      if (target !== undefined) try { fileIo.closeSync(target); } catch (_error) {}
+      if (packer !== undefined) try { await packer.release(); } catch (_error) {}
+      if (pixelMap !== undefined) try { await pixelMap.release(); } catch (_error) {}
+    }
+  }
+
+  private static removeIfPresent(path: string): void {
+    if (path === '') return;
+    try {
+      if (fileIo.accessSync(path)) fileIo.unlinkSync(path);
+    } catch (_error) {}
+  }
+
+  private static open(uri: string): HistogramSourceHandle {
+    try {
+      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      const source = image.createImageSource(file.fd);
+      if (source === undefined) {
+        fileIo.closeSync(file);
+        throw new Error('图像解码器不可用');
+      }
+      return { source, file };
+    } catch (_error) {
+      const source = image.createImageSource(uri);
+      if (source === undefined) throw new Error('预览图像无法打开');
+      return { source };
+    }
+  }
+}

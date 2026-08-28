@@ -14,6 +14,10 @@ target_link_libraries(lumen_video PUBLIC
   libnative_media_avmuxer.so
 )
 
+add_library(lumen_adjustment SHARED lumen_adjustment.cpp)
+target_compile_options(lumen_adjustment PRIVATE -O3 -Wall -Wextra -Werror=return-type)
+target_link_libraries(lumen_adjustment PUBLIC libace_napi.z.so)
+
 # LibRaw 作为 RAW 文件解包、黑白电平、去马赛克和相机矩阵入口。源码固定在仓库中，
 # 避免构建阶段联网下载，也确保 Pad 与 2in1 使用完全一致的解码版本。
 set(LIBRAW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../third_party/libraw")

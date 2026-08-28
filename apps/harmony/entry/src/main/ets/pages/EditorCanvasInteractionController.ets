@@ -8,6 +8,10 @@ import { zoomDesktopViewportAroundPointer } from '../services/editor/DesktopInpu
 import { EditorPageQuery } from './EditorPageQuery';
 import { EditorChromePageState } from './IndexPageState';
 
+const EDITOR_CANVAS_WIDTH = 900;
+const EDITOR_CANVAS_HEIGHT = 600;
+const FIT_ZOOM = 1;
+
 export interface EditorCanvasInteractionBridge {
   chrome: EditorChromePageState;
   getSession: () => EditorSession;
@@ -28,6 +32,12 @@ export interface EditorCanvasInteractionBridge {
 export class EditorCanvasInteractionController {
   private desktopInput: EditorDesktopInputController = new EditorDesktopInputController();
   private inputHintTimer: number = -1;
+  private viewportPublishTimer: number = -1;
+  private transientViewportActive: boolean = false;
+  private transientViewportZoom: number = 1;
+  private transientViewportOffsetX: number = 0;
+  private transientViewportOffsetY: number = 0;
+  private transientViewportRotation: number = 0;
   private layerMoveBlockedByDesktopPan: boolean = false;
   private canvasPinchStartZoom: number = 1;
   private layerLastPanOffsetX: number = 0;
@@ -64,7 +74,80 @@ export class EditorCanvasInteractionController {
       clearTimeout(this.inputHintTimer);
       this.inputHintTimer = -1;
     }
+    if (this.viewportPublishTimer >= 0) {
+      clearTimeout(this.viewportPublishTimer);
+      this.viewportPublishTimer = -1;
+    }
+    this.transientViewportActive = false;
     chrome.desktopInputHintVisible = false;
+  }
+
+  private beginTransientViewport(bridge: EditorCanvasInteractionBridge): void {
+    const viewport = bridge.getSession().viewport;
+    this.transientViewportZoom = viewport.zoom;
+    this.transientViewportOffsetX = viewport.offsetX;
+    this.transientViewportOffsetY = viewport.offsetY;
+    this.transientViewportRotation = viewport.rotation;
+    this.transientViewportActive = true;
+  }
+
+  /** 高频手势最多按屏幕帧率发布一次，避免每个触点采样重建整页 ArkUI 节点。 */
+  private publishTransientViewport(bridge: EditorCanvasInteractionBridge, immediately: boolean = false): void {
+    if (!this.transientViewportActive) return;
+    if (immediately) {
+      if (this.viewportPublishTimer >= 0) clearTimeout(this.viewportPublishTimer);
+      this.viewportPublishTimer = -1;
+      this.commitTransientViewport(bridge);
+      return;
+    }
+    if (this.viewportPublishTimer >= 0) return;
+    this.viewportPublishTimer = setTimeout((): void => {
+      this.viewportPublishTimer = -1;
+      this.commitTransientViewport(bridge);
+    }, 16);
+  }
+
+  private commitTransientViewport(bridge: EditorCanvasInteractionBridge): void {
+    if (!this.transientViewportActive) return;
+    const session = bridge.getSession();
+    bridge.updateSession(EditorSessionService.updateViewport(session, {
+      zoom: this.transientViewportZoom,
+      offsetX: this.transientViewportOffsetX,
+      offsetY: this.transientViewportOffsetY,
+      rotation: this.transientViewportRotation
+    }), false);
+  }
+
+  private finishTransientViewport(bridge: EditorCanvasInteractionBridge): void {
+    this.publishTransientViewport(bridge, true);
+    this.transientViewportActive = false;
+  }
+
+  /**
+   * 画布在适合屏幕或缩小时固定居中；放大后最多移动到画布边缘，不能把整张照片拖出视口。
+   * offset 是缩放后的 vp 位移，因此边界要包含 fitScale，不能直接使用 900×600 的逻辑尺寸。
+   */
+  private boundedOffsets(bridge: EditorCanvasInteractionBridge, zoom: number,
+    offsetX: number, offsetY: number): number[] {
+    if (zoom <= FIT_ZOOM) return [0, 0];
+    const fitScale = Math.max(0.01, bridge.fitScale());
+    const horizontalLimit = EDITOR_CANVAS_WIDTH * fitScale * (zoom - FIT_ZOOM) / 2;
+    const verticalLimit = EDITOR_CANVAS_HEIGHT * fitScale * (zoom - FIT_ZOOM) / 2;
+    return [
+      Math.max(-horizontalLimit, Math.min(horizontalLimit, offsetX)),
+      Math.max(-verticalLimit, Math.min(verticalLimit, offsetY))
+    ];
+  }
+
+  private boundTransientViewport(bridge: EditorCanvasInteractionBridge): void {
+    const offsets = this.boundedOffsets(
+      bridge,
+      this.transientViewportZoom,
+      this.transientViewportOffsetX,
+      this.transientViewportOffsetY
+    );
+    this.transientViewportOffsetX = offsets[0];
+    this.transientViewportOffsetY = offsets[1];
   }
 
   updateInputMode(chrome: EditorChromePageState, event: GestureEvent | TouchEvent): void {
@@ -85,17 +168,25 @@ export class EditorCanvasInteractionController {
   }
 
   zoom(bridge: EditorCanvasInteractionBridge, delta: number): void {
+    this.transientViewportActive = false;
     const session = bridge.getSession();
     const nextZoom = Math.max(0.25, Math.min(4, session.viewport.zoom + delta));
+    const offsets = this.boundedOffsets(
+      bridge,
+      nextZoom,
+      session.viewport.offsetX,
+      session.viewport.offsetY
+    );
     bridge.updateSession(EditorSessionService.updateViewport(session, {
       zoom: nextZoom,
-      offsetX: session.viewport.offsetX,
-      offsetY: session.viewport.offsetY,
+      offsetX: offsets[0],
+      offsetY: offsets[1],
       rotation: session.viewport.rotation
     }), false);
   }
 
   reset(bridge: EditorCanvasInteractionBridge): void {
+    this.transientViewportActive = false;
     const session = bridge.getSession();
     bridge.updateSession(EditorSessionService.updateViewport(session, {
       zoom: 1,
@@ -108,21 +199,18 @@ export class EditorCanvasInteractionController {
   }
 
   startPinch(bridge: EditorCanvasInteractionBridge): void {
-    this.canvasPinchStartZoom = bridge.getSession().viewport.zoom;
+    this.beginTransientViewport(bridge);
+    this.canvasPinchStartZoom = this.transientViewportZoom;
   }
 
   updatePinch(bridge: EditorCanvasInteractionBridge, event: GestureEvent): void {
-    const session = bridge.getSession();
-    const nextZoom = Math.max(0.25, Math.min(4, this.canvasPinchStartZoom * event.scale));
-    bridge.updateSession(EditorSessionService.updateViewport(session, {
-      zoom: nextZoom,
-      offsetX: session.viewport.offsetX,
-      offsetY: session.viewport.offsetY,
-      rotation: session.viewport.rotation
-    }), false);
+    this.transientViewportZoom = Math.max(0.25, Math.min(4, this.canvasPinchStartZoom * event.scale));
+    this.boundTransientViewport(bridge);
+    this.publishTransientViewport(bridge);
   }
 
   finishPinch(bridge: EditorCanvasInteractionBridge): void {
+    this.finishTransientViewport(bridge);
     bridge.chrome.editorStatusMessage = `画布缩放：${Math.round(bridge.getSession().viewport.zoom * 100)}%`;
   }
 
@@ -266,7 +354,8 @@ export class EditorCanvasInteractionController {
     const selectedSession = EditorSessionService.updateSelectedLayer(bridge.getSession(), layerId);
     const inspectedSession = EditorSessionService.updateActivePanel(selectedSession, '检查器');
     bridge.updateSession(inspectedSession, false);
-    bridge.chrome.editorDockGroup = 'color';
+    bridge.chrome.editorDockGroup = 'adjust';
+    bridge.chrome.editorAdjustSection = 'tone';
     bridge.syncDraft(inspectedSession);
     bridge.chrome.editorStatusMessage = `正在调整：${EditorPageQuery.layerName(bridge.getSession(), layerId)}`;
   }
@@ -281,29 +370,33 @@ export class EditorCanvasInteractionController {
   beginPan(bridge: EditorCanvasInteractionBridge, event: GestureEvent): void {
     this.updateInputMode(bridge.chrome, event);
     this.resetPanOffsets(bridge.chrome);
+    this.beginTransientViewport(bridge);
   }
 
-  /** 两指拖动只更新视口，不写项目历史或触发像素重算。 */
+  /** 单指拖动只更新视口，不写项目历史、不移动照片图层，也不触发像素重算。 */
   updatePan(bridge: EditorCanvasInteractionBridge, event: GestureEvent): void {
-    const session = bridge.getSession();
     const isStylusPan = bridge.chrome.activePanInputType === 'stylus';
     const deltaX = this.calculatePanStep(event.offsetX - bridge.chrome.editorLastPanOffsetX, isStylusPan);
     const deltaY = this.calculatePanStep(event.offsetY - bridge.chrome.editorLastPanOffsetY, isStylusPan);
-    const zoom = session.viewport.zoom;
+    const zoom = this.transientViewportZoom;
     const scaledDeltaX = zoom <= 0 ? deltaX : deltaX / zoom;
     const scaledDeltaY = zoom <= 0 ? deltaY : deltaY / zoom;
-    bridge.updateSession(EditorSessionService.updateViewport(session, {
-      zoom,
-      offsetX: session.viewport.offsetX + scaledDeltaX,
-      offsetY: session.viewport.offsetY + scaledDeltaY,
-      rotation: session.viewport.rotation
-    }), false);
+    this.transientViewportOffsetX += scaledDeltaX;
+    this.transientViewportOffsetY += scaledDeltaY;
+    this.boundTransientViewport(bridge);
+    this.publishTransientViewport(bridge);
     bridge.chrome.editorLastPanOffsetX = event.offsetX;
     bridge.chrome.editorLastPanOffsetY = event.offsetY;
   }
 
   finishPan(bridge: EditorCanvasInteractionBridge): void {
+    this.finishTransientViewport(bridge);
     bridge.chrome.editorStatusMessage = '画布位置已更新';
+    this.resetPanOffsets(bridge.chrome);
+  }
+
+  cancelPan(bridge: EditorCanvasInteractionBridge): void {
+    this.finishTransientViewport(bridge);
     this.resetPanOffsets(bridge.chrome);
   }
 }

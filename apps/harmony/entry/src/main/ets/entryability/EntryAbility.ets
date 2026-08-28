@@ -17,6 +17,7 @@ import { LUMEN_EXTERNAL_IMPORT_EVENT } from '../services/import/ExternalImportMa
 import { AnalyticsOutboxService } from '../services/backend/AnalyticsOutboxService';
 import { AnalyticsDeviceType } from '../services/backend/AnalyticsEventMath';
 import { RemoteAccessRepositoryService } from '../services/backend/RemoteAccessRepositoryService';
+import { CrashRecoveryService } from '../services/project/CrashRecoveryService';
 
 const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
@@ -251,12 +252,14 @@ export default class EntryAbility extends UIAbility {
         onUnhandledException: (_message: string): void => {
           try {
             // 明确丢弃 message/stack；只落固定 stage 与 failureCategory。
+            CrashRecoveryService.mark(context);
             AnalyticsOutboxService.recordCrashMarker(context, identity.deviceId, APP_VERSION, type);
           } catch (_error) {
           }
         },
         onException: (_errorObject: Error): void => {
           try {
+            CrashRecoveryService.mark(context);
             AnalyticsOutboxService.recordCrashMarker(context, identity.deviceId, APP_VERSION, type);
           } catch (_error) {
           }

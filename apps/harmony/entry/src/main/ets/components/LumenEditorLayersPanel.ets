@@ -76,6 +76,7 @@ export struct LumenEditorLayersPanel {
         LumenIconButton({
           isDarkMode: this.isDarkMode,
           iconName: 'plus',
+          accessibleLabel: '添加图层',
           action: () => { this.addMenuExpanded = !this.addMenuExpanded; }
         })
       }
@@ -118,6 +119,7 @@ export struct LumenEditorLayersPanel {
               LumenIconButton({
                 isDarkMode: this.isDarkMode,
                 iconName: layer.groupCollapsed === true ? 'down' : 'up',
+                accessibleLabel: layer.groupCollapsed === true ? '展开图层组' : '收起图层组',
                 action: () => this.onToggleGroup(layer.id)
               })
             }
@@ -163,12 +165,14 @@ export struct LumenEditorLayersPanel {
             LumenIconButton({
               isDarkMode: this.isDarkMode,
               iconName: layer.visible ? 'eye' : 'eyeOff',
+              accessibleLabel: layer.visible ? '隐藏图层' : '显示图层',
               isEnabled: !this.layerLocked(layer.id),
               action: () => this.onToggleVisible(layer.id)
             })
             LumenIconButton({
               isDarkMode: this.isDarkMode,
               iconName: layer.locked ? 'lock' : 'unlock',
+              accessibleLabel: layer.locked ? '解锁图层' : '锁定图层',
               action: () => this.onToggleLock(layer.id)
             })
           }

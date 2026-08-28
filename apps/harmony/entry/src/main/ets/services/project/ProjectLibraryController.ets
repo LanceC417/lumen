@@ -3,6 +3,7 @@ import { EditorSession } from '../../models/EditorSession';
 import { ProjectHistoryState } from '../../models/ProjectHistory';
 import { ProjectMetadata } from '../../models/ProjectStorage';
 import { EditorSessionService } from '../editor/EditorSessionService';
+import { singlePhotoCanvasRepairLayerId } from '../editor/CanvasPresentationRepairMath';
 import { ProjectWorkflowDeletionResult } from '../../models/ProjectWorkflowDeletion';
 import { ProjectHistoryRepositoryService } from './ProjectHistoryRepositoryService';
 import { ProjectRepositoryService } from './ProjectRepositoryService';
@@ -22,6 +23,7 @@ export interface ProjectLibrarySaveResult {
 export interface ProjectLibraryRestoreResult {
   session: EditorSession;
   history: ProjectHistoryState | undefined;
+  presentationRepaired: boolean;
 }
 
 /**
@@ -82,6 +84,12 @@ export class ProjectLibraryController {
     if (storedSession === undefined) {
       return undefined;
     }
+    const storedViewport = storedSession.viewport;
+    const viewportRepaired = Math.abs(storedViewport.zoom - 1) > 0.0001 ||
+      Math.abs(storedViewport.offsetX) > 0.0001 || Math.abs(storedViewport.offsetY) > 0.0001 ||
+      Math.abs(storedViewport.rotation) > 0.0001;
+    const presentationRepaired = singlePhotoCanvasRepairLayerId(storedSession.document.layers) !== '' ||
+      viewportRepaired;
     const migratedSession = EditorSessionService.normalizeCanvasLayout(storedSession);
     let session = migratedSession.activeTool === '移动'
       ? EditorSessionService.updateTool(migratedSession, '浏览')
@@ -92,7 +100,7 @@ export class ProjectLibraryController {
 
     const storedHistory = ProjectHistoryRepositoryService.load(context, projectId);
     if (storedHistory === undefined) {
-      return { session, history: undefined };
+      return { session, history: undefined, presentationRepaired };
     }
     const snapshots: EditorSession[] = [];
     for (let index = 0; index < storedHistory.snapshots.length; index += 1) {
@@ -103,12 +111,33 @@ export class ProjectLibraryController {
       history: {
         snapshots,
         cursor: storedHistory.cursor
-      }
+      },
+      presentationRepaired
     };
   }
 
   static duplicate(context: common.Context, projectId: string): ProjectMetadata | undefined {
     return ProjectRepositoryService.duplicateProject(context, projectId);
+  }
+
+  static rename(context: common.Context, projectId: string, requestedName: string): ProjectMetadata | undefined {
+    const name = requestedName.trim().replace(/[\\/:*?"<>|]/g, '-').substring(0, 80);
+    if (name === '') throw new Error('项目名称不能为空');
+    const restored = ProjectLibraryController.restore(context, projectId);
+    if (restored === undefined) return undefined;
+    restored.session.document.projectName = name;
+    const snapshots = restored.history === undefined ? [restored.session] : restored.history.snapshots;
+    const cursor = restored.history === undefined ? 0 : restored.history.cursor;
+    for (let index = 0; index < snapshots.length; index += 1) {
+      snapshots[index].document.projectName = name;
+    }
+    ProjectLibraryController.save(context, {
+      session: restored.session,
+      historySnapshots: snapshots,
+      historyCursor: cursor
+    });
+    const projects = ProjectLibraryController.list(context);
+    return projects.find((project: ProjectMetadata): boolean => project.projectId === projectId);
   }
 
   static deleteCascade(context: common.Context,

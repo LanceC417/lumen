@@ -16,11 +16,13 @@ import {
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
 import { LayerMaskDescriptor } from '../../models/LayerMaskContracts';
 import { GeometryTransformParameters } from '../../models/GeometryContracts';
-import { SelectionDescriptor, SelectionOperation, SelectionPoint } from '../../models/SelectionContracts';
+import { SelectionDescriptor } from '../../models/SelectionContracts';
 import { LayerLutSettings } from '../../models/CubeLut';
 import { LayerParameterSyncSelection } from '../../models/LayerParameterSyncContracts';
 import { WorkflowEditableResultMetadata } from '../../models/WorkflowEditableResult';
 import { canEditLayerRasterAsset, canReplaceLayerRasterAsset } from './EditorSessionAssetMath';
+import { repairSinglePhotoCanvasPresentation, singlePhotoCanvasRepairLayerId } from './CanvasPresentationRepairMath';
+import { copySelectionDescriptor } from './SelectionDescriptorCopyMath';
 import { isValidSelectionDescriptor } from './SelectionRasterMath';
 import { CubeLutRepositoryService } from './CubeLutRepositoryService';
 import {
@@ -109,7 +111,8 @@ export class EditorSessionService {
   }
 
   static createSessionFromAsset(asset: ImportedAsset): EditorSession {
-    const projectName = asset.fileName === '' ? '导入项目' : asset.fileName;
+    const lastDot = asset.fileName.lastIndexOf('.');
+    const projectName = asset.fileName === '' ? '导入项目' : (lastDot > 0 ? asset.fileName.substring(0, lastDot) : asset.fileName);
     const document = EditorSessionService.createDocument(asset, projectName);
     return EditorSessionService.createSession(document);
   }
@@ -471,8 +474,10 @@ export class EditorSessionService {
   static setLayerDisplayAssetUri(session: EditorSession, layerId: string, displayAssetUri?: string): EditorSession {
     const normalized = displayAssetUri === undefined ? '' : displayAssetUri.trim();
     let found = false;
+    let sourceAssetUri = '';
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       found = true;
+      sourceAssetUri = layer.assetUri;
       const nextLayer = EditorSessionService.copyLayer(layer);
       nextLayer.displayAssetUri = normalized === '' ? undefined : normalized;
       return nextLayer;
@@ -481,6 +486,9 @@ export class EditorSessionService {
       throw new Error('找不到要更新显示预览的图层');
     }
     const next = EditorSessionService.updateLayers(session, nextLayers);
+    if (next.document.importedAsset.uri === sourceAssetUri) {
+      next.document.importedAsset.displayUri = normalized === '' ? undefined : normalized;
+    }
     next.dirty = session.dirty;
     return next;
   }
@@ -502,7 +510,7 @@ export class EditorSessionService {
       throw new Error('活动选区只能绑定到未锁定的本地像素图层');
     }
     const nextDocument = EditorSessionService.copyDocument(session.document);
-    nextDocument.selection = EditorSessionService.copySelection(descriptor);
+    nextDocument.selection = copySelectionDescriptor(descriptor);
     return {
       document: nextDocument,
       viewport: EditorSessionService.copyViewport(session.viewport),
@@ -517,7 +525,7 @@ export class EditorSessionService {
   static getSelection(session: EditorSession): SelectionDescriptor | undefined {
     return session.document.selection === undefined
       ? undefined
-      : EditorSessionService.copySelection(session.document.selection);
+      : copySelectionDescriptor(session.document.selection);
   }
 
   static clearSelection(session: EditorSession): EditorSession {
@@ -1446,8 +1454,27 @@ export class EditorSessionService {
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
       nextLayer.glow = 0;
+      nextLayer.highlightBloom = 0;
+      nextLayer.gradientSmoothing = 0;
       nextLayer.opacity = 1;
       nextLayer.blendMode = DEFAULT_BLEND_MODE;
+      return nextLayer;
+    });
+    return EditorSessionService.updateLayers(session, nextLayers);
+  }
+
+  /** 一次事务恢复所有非几何图像调整，避免分组重置遗漏旧光效或 LUT。 */
+  static resetAllLayerAdjustments(session: EditorSession, layerId: string): EditorSession {
+    const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
+      const nextLayer = EditorSessionService.copyLayer(layer);
+      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments());
+      nextLayer.brightness = 0;
+      nextLayer.glow = 0;
+      nextLayer.highlightBloom = 0;
+      nextLayer.gradientSmoothing = 0;
+      nextLayer.opacity = 1;
+      nextLayer.blendMode = DEFAULT_BLEND_MODE;
+      nextLayer.lut = undefined;
       return nextLayer;
     });
     return EditorSessionService.updateLayers(session, nextLayers);
@@ -1500,9 +1527,7 @@ export class EditorSessionService {
       dirty: session.dirty
     };
   }
-
-  // 将早期预览坐标迁移到当前画布，避免旧项目恢复后缩在左上角。
-  // 当前需要兼容两个已发布到测试设备的尺寸：最早的 520×360 和上一版 640×426。
+  // 兼容测试设备已保存的 520×360、640×426 旧画布，并修复 S0 浏览误触位移。
   static normalizeCanvasLayout(session: EditorSession): EditorSession {
     let sourceWidth: number = 0;
     let sourceHeight: number = 0;
@@ -1517,10 +1542,10 @@ export class EditorSessionService {
         break;
       }
     }
-
     const hasCanvasMigration = sourceWidth > 0 && sourceHeight > 0;
     const ratioX = hasCanvasMigration ? RENDER_CANVAS_WIDTH / sourceWidth : 1;
     const ratioY = hasCanvasMigration ? RENDER_CANVAS_HEIGHT / sourceHeight : 1;
+    const repairLayerId = singlePhotoCanvasRepairLayerId(session.document.layers);
     const nextLayers = session.document.layers.map((layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
       if (hasCanvasMigration) {
@@ -1529,13 +1554,14 @@ export class EditorSessionService {
         nextLayer.width = Math.round(layer.width * ratioX);
         nextLayer.height = Math.round(layer.height * ratioY);
       }
+      if (layer.id === repairLayerId) repairSinglePhotoCanvasPresentation(nextLayer);
       return nextLayer;
     });
     const nextDocument = EditorSessionService.copyDocument(session.document);
     nextDocument.layers = nextLayers;
     return {
       document: nextDocument,
-      viewport: EditorSessionService.copyViewport(session.viewport),
+      viewport: EditorSessionService.copyViewport(DEFAULT_VIEWPORT),
       selectedLayerId: session.selectedLayerId,
       selectedLayerIds: EditorSessionService.copySelectedLayerIds(session),
       activeTool: session.activeTool,
@@ -1618,7 +1644,6 @@ export class EditorSessionService {
     const layerName = asset.isRawCandidate ? `${asset.fileName} RAW 原片` : `${asset.fileName} 图片图层`;
     const layerType = asset.isRawCandidate ? 'RAW' : '图片';
     const layerColor = asset.isRawCandidate ? '#A7F3D0' : '#93C5FD';
-
     return {
       id: `asset-${Date.now()}-${index}`,
       name: layerName,
@@ -1627,7 +1652,7 @@ export class EditorSessionService {
       locked: false,
       opacity: 1,
       assetUri: asset.uri,
-      displayAssetUri: asset.displayUri,
+      displayAssetUri: asset.displayUri, hasTransparency: asset.hasTransparency,
       color: layerColor,
       x: assetMeta.x,
       y: assetMeta.y,
@@ -1953,7 +1978,7 @@ export class EditorSessionService {
       modifiedTimeText: asset.modifiedTimeText,
       isOriginalPhoto: asset.isOriginalPhoto,
       pixelWidth: asset.pixelWidth,
-      pixelHeight: asset.pixelHeight
+      pixelHeight: asset.pixelHeight, hasTransparency: asset.hasTransparency
     };
   }
   private static applyRawRecipe(layer: EditorLayer, source: RawDevelopmentLayerSource): void {
@@ -1999,7 +2024,7 @@ export class EditorSessionService {
       locked: layer.locked,
       opacity: layer.opacity,
       assetUri: layer.assetUri,
-      displayAssetUri: layer.displayAssetUri,
+      displayAssetUri: layer.displayAssetUri, hasTransparency: layer.hasTransparency,
       color: layer.color,
       x: layer.x,
       y: layer.y,
@@ -2129,7 +2154,7 @@ export class EditorSessionService {
       layers: document.layers,
       selection: document.selection === undefined
         ? undefined
-        : EditorSessionService.copySelection(document.selection),
+        : copySelectionDescriptor(document.selection),
       lastParameterSyncSelection: document.lastParameterSyncSelection === undefined
         ? undefined
         : EditorSessionService.copyParameterSyncSelection(document.lastParameterSyncSelection)
@@ -2151,42 +2176,6 @@ export class EditorSessionService {
       perspective: selection.perspective,
       crop: selection.crop,
       localAdjustments: selection.localAdjustments
-    };
-  }
-
-  private static copySelection(descriptor: SelectionDescriptor): SelectionDescriptor {
-    const operations: SelectionOperation[] = [];
-    for (let operationIndex = 0; operationIndex < descriptor.operations.length; operationIndex += 1) {
-      const sourceOperation = descriptor.operations[operationIndex];
-      const points: SelectionPoint[] = [];
-      for (let pointIndex = 0; pointIndex < sourceOperation.points.length; pointIndex += 1) {
-        points.push({
-          x: sourceOperation.points[pointIndex].x,
-          y: sourceOperation.points[pointIndex].y
-        });
-      }
-      operations.push({
-        operationId: sourceOperation.operationId,
-        shapeKind: sourceOperation.shapeKind,
-        combineMode: sourceOperation.combineMode,
-        x: sourceOperation.x,
-        y: sourceOperation.y,
-        width: sourceOperation.width,
-        height: sourceOperation.height,
-        points,
-        featherRadius: sourceOperation.featherRadius,
-        createdAt: sourceOperation.createdAt
-      });
-    }
-    return {
-      schemaVersion: descriptor.schemaVersion,
-      coordinateSpace: 'layer-pixels',
-      targetLayerId: descriptor.targetLayerId,
-      width: descriptor.width,
-      height: descriptor.height,
-      operations,
-      createdAt: descriptor.createdAt,
-      updatedAt: descriptor.updatedAt
     };
   }
 

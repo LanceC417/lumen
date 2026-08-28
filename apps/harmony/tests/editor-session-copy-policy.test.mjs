@@ -22,7 +22,7 @@ function methodBody(startMarker, endMarker) {
 
 describe('编辑会话复制与尺寸完整性', () => {
   test('cloneSession 使用显式深复制而不是 JSON 往返', () => {
-    const body = methodBody('static cloneSession(', '// 将早期预览坐标迁移');
+    const body = methodBody('static cloneSession(', 'static normalizeCanvasLayout(');
     assert.doesNotMatch(body, /JSON\.parse|JSON\.stringify/);
     assert.match(body, /copyImportedAsset/);
     assert.match(body, /copyLayer/);

@@ -4,7 +4,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
 /**
  * 单次成片导出后的系统交付弹窗。
  *
- * 页面只负责提供“保存到图库”和“系统分享”两个异步动作；忙碌、失败和提示文案
+ * 页面只负责提供“查看文件”异步动作；忙碌、失败和提示文案
  * 属于弹窗自身生命周期，因此由组件内部维护。这样根页面不会继续累积只服务于一个
  * 弹窗的瞬时状态，新人也能在一个文件内读完整个交付交互。
  */
@@ -19,8 +19,7 @@ export struct LumenExportDeliveryDialog {
   @State private failed: boolean = false;
   @State private actionMessage: string = '';
   onClose: () => void = () => {};
-  onSaveToGallery: () => Promise<string> = async (): Promise<string> => '';
-  onShare: () => Promise<string> = async (): Promise<string> => '';
+  onOpenFile: () => Promise<string> = async (): Promise<string> => '';
   onReportFailure: (title: string, description: string) => void =
     (_title: string, _description: string): void => {};
 
@@ -79,36 +78,10 @@ export struct LumenExportDeliveryDialog {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
 
-        Row({ space: 10 }) {
-          Button('保存到图库')
-            .layoutWeight(1)
-            .height(44)
-            .fontSize(LUMEN_METRICS.fontMd)
-            .fontColor(this.tokens().textPrimary)
-            .borderRadius(LUMEN_METRICS.radiusMd)
-            .backgroundColor(this.tokens().control)
-            .enabled(!this.busy)
-            .onClick(() => {
-              void this.runDelivery('正在请求保存到图库', this.onSaveToGallery);
-            })
-          Button('系统分享')
-            .layoutWeight(1)
-            .height(44)
-            .fontSize(LUMEN_METRICS.fontMd)
-            .fontColor(this.tokens().accentText)
-            .borderRadius(LUMEN_METRICS.radiusMd)
-            .backgroundColor(this.tokens().accent)
-            .enabled(!this.busy)
-            .onClick(() => {
-              void this.runDelivery('正在打开系统分享', this.onShare);
-            })
-        }
-        .width('100%')
-
         if (this.failed) {
           Button('反馈此问题')
             .width('100%')
-            .height(40)
+            .height(48)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().danger)
             .borderRadius(LUMEN_METRICS.radiusMd)
@@ -121,9 +94,15 @@ export struct LumenExportDeliveryDialog {
             })
         }
 
+        Button(this.busy ? '正在打开…' : '查看文件')
+          .width('100%').height(48).fontSize(LUMEN_METRICS.fontSm)
+          .fontColor('#FFFFFF').borderRadius(LUMEN_METRICS.radiusMd)
+          .backgroundColor(this.tokens().accent).enabled(!this.busy)
+          .onClick(() => { void this.runDelivery('正在交给系统图片查看器…', this.onOpenFile); })
+
         Button('完成')
           .width('100%')
-          .height(40)
+          .height(48)
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textSecondary)
           .borderRadius(LUMEN_METRICS.radiusMd)
@@ -139,5 +118,6 @@ export struct LumenExportDeliveryDialog {
     }
     .width('100%')
     .height('100%')
+    .zIndex(110)
   }
 }

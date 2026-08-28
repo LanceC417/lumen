@@ -66,11 +66,7 @@ import {
   LumenEditorCanvasSurfaceState
 } from '../components/LumenEditorCanvasLayer';
 import { LumenEditorInfoPanel } from '../components/LumenEditorInfoPanel';
-import { LumenEditorInspectorShell } from '../components/LumenEditorInspectorShell';
-import {
-  LumenEditorChromeRevealGrip,
-  LumenEditorFloatingStatus
-} from '../components/LumenEditorAmbientChrome';
+import { LumenEditorFloatingStatus, LumenEditorInspectorRevealButton } from '../components/LumenEditorAmbientChrome';
 import {
   LumenEditorToolDialogHost,
   LumenGlobalDialogId,
@@ -93,12 +89,6 @@ import {
 } from '../components/LumenSourceFrameBrushDialog';
 import { LumenTemporalCandidateDialog } from '../components/LumenTemporalCandidateDialog';
 import { LumenTimelapseReviewDialog } from '../components/LumenTimelapseReviewDialog';
-import {
-  LumenGroupPropertiesPanel,
-  LumenLayerIdentityPanel,
-  LumenMaskSummaryPanel,
-  LumenWorkflowTakeoverPanel
-} from '../components/LumenEditorInspectorPanels';
 import {
   LumenAdjustmentPresetDialog,
   LumenLutLibraryDialog,
@@ -133,9 +123,7 @@ import {
   LayerDistribution
 } from '../services/editor/LayerLayoutMath';
 import { resolveEditorBackAction } from '../services/editor/EditorBackNavigationMath';
-import {
-  fitEditorCanvasScale,
-  resolveEditorDockWidth,
+import { EditorCanvasFrame, resolveEditorCanvasFrame, resolveEditorDockWidth,
   resolveEditorInspectorWidth,
   resolveResponsiveModalDimension
 } from '../services/editor/DesktopInputMath';
@@ -347,6 +335,7 @@ struct Index {
   private appShellPageController: AppShellPageController = new AppShellPageController();
   private editorCommandPageController: EditorCommandPageController = new EditorCommandPageController();
   private homePageController: HomePageController = new HomePageController();
+  private cropDraftBase: EditorSession | undefined = undefined;
 
   /** ViewModel 不持有页面生命周期，每次仅绑定当前可观察工作流状态。 */
   private workflowViewModel(): WorkflowPageViewModel {
@@ -430,12 +419,8 @@ struct Index {
       chrome: this.chromeState,
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
       getSession: (): EditorSession => this.editorSession,
-      gate: (format: CanvasExportFormat, width: number, height: number): boolean =>
-        this.presentGateDecision(FeatureGateService.exportCanvas(this.shellState.remoteAccessState, {
-          format,
-          width,
-          height
-        })),
+      // S0 的单张 JPEG/PNG 导出是产品闭环，不接付费门禁。
+      gate: (_format: CanvasExportFormat, _width: number, _height: number): boolean => true,
       openFailure: (title: string, description: string): void =>
         this.openContextualFailure(title, description, 'importExport'),
       track: (name: AnalyticsEventName, properties: Record<string, AnalyticsPropertyValue>): void =>
@@ -594,7 +579,7 @@ struct Index {
         this.updateEditorSession(session, recordHistory === undefined ? true : recordHistory),
       syncDraft: (session: EditorSession): void => this.syncSelectedLayerDraft(session),
       pushHistory: (session: EditorSession): void => this.pushHistory(session),
-      fitScale: (): number => this.fitCanvasScale(),
+      fitScale: (): number => this.editorCanvasFrame().fitScale,
       shortcutBlocked: (): boolean => this.editorShortcutBlocked(),
       isLayerSelected: (layerId: string): boolean =>
         this.editorLayerPageController.isSelected(this.editorLayerPageBridge(), layerId)
@@ -615,10 +600,10 @@ struct Index {
       toggleCommandPalette: (): void => {
         this.shellState.showCommandPalette = !this.shellState.showCommandPalette;
       },
-      save: (): void => { void this.projectPageController.save(this.projectPageBridge()); },
+      save: (): void => this.saveEditorDocument(),
       importFile: (): void => { void this.importPageController.file(this.importPageBridge()); },
       importClipboard: (): void => { void this.importPageController.clipboard(this.importPageBridge()); },
-      openExport: (): void => { this.exportState.showExportDialog = true; },
+      openExport: (): void => this.openEditorExport(),
       undo: (): void => this.undo(),
       redo: (): void => this.redo(),
       duplicateLayer: (): void => this.editorLayerPageController.duplicate(
@@ -679,6 +664,7 @@ struct Index {
       setSession: (session: EditorSession): void => { this.editorSession = session; },
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
       getDeviceType: (): 'pc' | 'pad' | 'unknown' => this.getUiDeviceType(),
+      autoSaveSuppressed: (): boolean => this.cropDraftBase !== undefined,
       saveSilently: (): Promise<void> => this.projectPageController.save(this.projectPageBridge(), true)
     };
   }
@@ -703,14 +689,11 @@ struct Index {
     return {
       shell: this.shellState,
       project: this.projectState,
-      chrome: this.chromeState,
-      getSession: (): EditorSession => this.editorSession,
-      getView: (): string => this.currentView,
+      chrome: this.chromeState, getSession: (): EditorSession => this.editorSession,
+      getContext: (): common.Context | undefined => this.getUIContext().getHostContext(), getView: (): string => this.currentView,
       setView: (view: string): void => { this.currentView = view; },
-      gateCreateProject: (): boolean => this.presentGateDecision(FeatureGateService.createProject(
-        this.shellState.remoteAccessState,
-        this.projectState.projectSummaries.length
-      )),
+      // S0 的打开照片/创建项目是核心路径，不接付费门禁。
+      gateCreateProject: (): boolean => true,
       gateAddLayer: (): boolean => this.presentGateDecision(FeatureGateService.addLayer(
         this.shellState.remoteAccessState,
         this.editorSession.document.layers.length
@@ -779,8 +762,8 @@ struct Index {
     return {
       state: this.workflowState,
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
-      openProject: (projectId: string): void =>
-        this.editorProjectLifecycleController.openProject(this.editorProjectLifecycleBridge(), projectId),
+      openProject: (projectId: string): void => { this.editorProjectLifecycleController.openProject(
+        this.editorProjectLifecycleBridge(), projectId); },
       openTemporal: (job: WorkflowJob): void =>
         this.workflowReviewResultController.openTemporal(this.workflowReviewResultBridge(), job),
       openTimelapse: (job: WorkflowJob): void =>
@@ -817,9 +800,9 @@ struct Index {
       formatProjectDate: (updatedAt: string): string => this.projectPageController.formatDate(updatedAt),
       duplicateProject: (projectId: string): void =>
         this.projectPageController.duplicate(this.projectPageBridge(), projectId),
-      requestDeleteProject: (projectId: string): void => {
-        this.projectState.pendingDeleteProjectId = projectId;
-      },
+      renameProject: (projectId: string, name: string): void => this.projectPageController.rename(
+        this.projectPageBridge(), projectId, name),
+      requestDeleteProject: (projectId: string): void => { this.projectState.pendingDeleteProjectId = projectId; },
       openRecent: (): void => this.editorProjectLifecycleController.openRecent(this.editorProjectLifecycleBridge()),
       importFile: (): void => { void this.importPageController.file(this.importPageBridge()); },
       importGallery: (): void => { void this.importPageController.photo(this.importPageBridge()); },
@@ -889,6 +872,7 @@ struct Index {
       chrome: this.chromeState,
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
       getCurrentView: (): string => this.currentView,
+      setCurrentView: (view: string): void => { this.currentView = view; },
       getSession: (): EditorSession => this.editorSession,
       canImport: (): boolean =>
         this.editorProjectLifecycleController.canImport(this.editorProjectLifecycleBridge()),
@@ -1005,8 +989,9 @@ struct Index {
     return this.editorCommandPageController.handleKey(event, this.editorCommandPageBridge());
   }
 
-  private fitCanvasScale(): number {
-    return fitEditorCanvasScale(this.chromeState.viewportWidth, this.chromeState.viewportHeight);
+  private editorCanvasFrame(): EditorCanvasFrame {
+    return resolveEditorCanvasFrame(this.chromeState.viewportWidth, this.chromeState.viewportHeight,
+      this.inspectorWidth(), this.chromeState.editorInspectorVisible && this.chromeState.viewportWidth >= 760);
   }
 
   private inspectorWidth(): number {
@@ -1014,7 +999,7 @@ struct Index {
   }
 
   private editorDockWidth(): number {
-    return resolveEditorDockWidth(this.chromeState.viewportWidth, this.chromeState.editorDockExpanded);
+    return Math.min(260, Math.max(220, this.chromeState.viewportWidth - 24));
   }
 
   private responsiveModalWidth(preferred: number, margin: number = 32): number {
@@ -1026,6 +1011,9 @@ struct Index {
   }
 
   private activateEditorAdjustmentSection(section: string): void {
+    if (this.chromeState.editorDockGroup === 'crop' && section !== 'geometry') {
+      this.cancelCropDraft(false);
+    }
     this.chromeState.editorAdjustSection = section;
     this.chromeState.editorInspectorVisible = true;
     this.chromeState.editorDockExpanded = false;
@@ -1048,12 +1036,63 @@ struct Index {
    * 这样新增按钮不会把视觉布局与 Service 调用重新揉进同一个 Builder。
    */
   private selectEditorDockGroup(group: LumenEditorDockGroup, repeated: boolean): void {
+    if (repeated && group === this.chromeState.editorDockGroup) {
+      this.chromeState.editorInspectorVisible = !this.chromeState.editorInspectorVisible;
+      this.chromeState.editorStatusMessage = this.chromeState.editorInspectorVisible
+        ? '已展开检查器' : '已收起检查器';
+      return;
+    }
+    if (this.chromeState.editorDockGroup === 'crop' && group !== 'crop') {
+      this.cancelCropDraft(false);
+    }
+    if (group === 'crop') this.ensureCropDraft();
     this.chromeState.editorDockGroup = group;
-    this.chromeState.editorDockExpanded = repeated ? !this.chromeState.editorDockExpanded : true;
+    this.chromeState.editorDockExpanded = false;
+    this.chromeState.editorAdjustSection = group === 'crop' ? 'geometry' :
+      (this.chromeState.editorAdjustSection === 'color' ? 'color' : 'tone');
+    if (group === 'crop') this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
     this.chromeState.editorInspectorVisible = true;
-    this.selectEditorPanel(group === 'organize' ? '图层' : '检查器');
+    this.selectEditorPanel('检查器');
   }
 
+  private ensureCropDraft(): void {
+    if (this.cropDraftBase === undefined) {
+      this.cropDraftBase = EditorSessionService.cloneSession(this.editorSession);
+    }
+  }
+  private applyCropDraft(persist: boolean = true): void {
+    const base = this.cropDraftBase;
+    if (base === undefined) return;
+    this.cropDraftBase = undefined;
+    if (this.editorDocumentPageController.documentSignature(this.editorSession) ===
+      this.editorDocumentPageController.documentSignature(base)) {
+      this.chromeState.editorStatusMessage = '裁切未变更';
+      return;
+    }
+    this.pushHistory(this.editorSession);
+    this.chromeState.editorStatusMessage = '已应用裁切';
+    if (persist) void this.projectPageController.save(this.projectPageBridge(), true);
+  }
+  private cancelCropDraft(continueEditing: boolean): void {
+    const base = this.cropDraftBase;
+    if (base === undefined) return;
+    this.cropDraftBase = undefined;
+    this.updateEditorSession(EditorSessionService.cloneSession(base), false);
+    this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
+    this.chromeState.editorAdjustmentUiNonce += 1;
+    this.requestSelectedAdjustmentPreview(0);
+    this.requestCanvasCompositePreview(this.editorSession, 0, true);
+    this.chromeState.editorStatusMessage = '已取消本次裁切，项目未更改';
+    if (continueEditing) this.ensureCropDraft();
+  }
+  private saveEditorDocument(): void {
+    this.applyCropDraft(false);
+    void this.projectPageController.save(this.projectPageBridge());
+  }
+  private openEditorExport(): void {
+    this.applyCropDraft(true);
+    this.exportState.showExportDialog = true;
+  }
   private handleEditorDockAction(id: LumenEditorDockActionId): void {
     this.editorCommandPageController.handleDock(id, this.editorCommandPageBridge());
   }
@@ -1088,7 +1127,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.editorCanvasInteractionController.dispose(this.chromeState);
-    this.editorDocumentPageController.dispose();
+    this.editorDocumentPageController.dispose(this.editorDocumentPageBridge());
   }
 
   private openOnboardingGuide(): void {
@@ -1179,11 +1218,14 @@ struct Index {
   }
 
   private undo(): void {
+    this.chromeState.editorAdjustmentUiNonce += 1;
     this.editorDocumentPageController.undo(this.editorDocumentPageBridge());
+    this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
   }
-
   private redo(): void {
+    this.chromeState.editorAdjustmentUiNonce += 1;
     this.editorDocumentPageController.redo(this.editorDocumentPageBridge());
+    this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
   }
 
   private resetHistory(session: EditorSession): void {
@@ -1215,7 +1257,6 @@ struct Index {
   private requestInteractiveGeometryPreview(): void {
     this.editorDocumentPageController.requestInteractivePreview(this.editorDocumentPageBridge());
   }
-
   private requestInteractiveAdjustmentPreview(): void {
     this.editorDocumentPageController.requestInteractivePreview(this.editorDocumentPageBridge());
   }
@@ -1225,9 +1266,6 @@ struct Index {
       this.editorDocumentPageBridge(), layerId, removeFile
     );
   }
-
-
-
   private selectEditorLayer(layerId: string): void {
     const mode = this.editorCanvasInteractionController.shiftPressed() ? 'range' :
       (this.editorCanvasInteractionController.commandPressed() ? 'toggle' : 'replace');
@@ -1244,7 +1282,6 @@ struct Index {
     const nextSession = EditorSessionService.updateActivePanel(this.editorSession, normalizedPanel);
     this.updateEditorSession(nextSession, false);
   }
-
   private getExportPreviewUri(): string {
     return EditorCanvasPageViewModel.exportPreviewUri(this.editorSession, this.previewState);
   }
@@ -1288,8 +1325,10 @@ struct Index {
     else if (action === 'close-business-dialog') {
       this.workflowState.selectedWorkflowKind = '';
       this.layerCreationState.generalLayerDialogMode = '';
-    } else if (action === 'open-home')
+    } else if (action === 'open-home') {
+      this.cancelCropDraft(false);
       this.editorProjectLifecycleController.openHome(this.editorProjectLifecycleBridge());
+    }
     return action !== 'system';
   }
 
@@ -1312,23 +1351,25 @@ struct Index {
         } else {
           // 首页已经是完整组件；页面只负责把仓储状态投影为数据和语义动作。
           LumenHomeShell({
-            isDarkMode: this.isDarkMode,
-            importMessage: this.projectState.importMessage,
-            searchQuery: this.projectState.projectSearchQuery,
-            importEnabled: this.projectState.activeImportAction === '',
+            isDarkMode: this.isDarkMode, importMessage: this.projectState.importMessage,
+            searchQuery: this.projectState.projectSearchQuery, importEnabled: this.projectState.activeImportAction === '',
             workflowStatusMessage: this.workflowState.workflowStatusMessage,
             showServiceStatus: BackendService.isConfigured(),
-            projects: this.homePageController.projects(this.homePageBridge()),
-            workflows: this.homePageController.workflows(),
-            jobs: this.workflowHomePageController.presentations(this.workflowHomePageBridge()),
-            onSearchChange: (value: string): void => { this.projectState.projectSearchQuery = value; },
+            canUndoDelete: this.projectState.undoDeleteProjectId !== '',
+            recoveryProjectName: this.projectState.recoveryProjectName, recoveryOccurredAt: this.projectState.recoveryOccurredAt,
+            projects: this.homePageController.projects(this.homePageBridge()), workflows: this.homePageController.workflows(),
+            jobs: this.workflowHomePageController.presentations(this.workflowHomePageBridge()), onSearchChange: (value: string): void => { this.projectState.projectSearchQuery = value; },
             onAction: (id: LumenHomeActionId): void => this.homePageController.handle(this.homePageBridge(), id),
-            onOpenProject: (projectId: string): void =>
-              this.editorProjectLifecycleController.openProject(this.editorProjectLifecycleBridge(), projectId),
+            onOpenProject: (projectId: string): void => { this.editorProjectLifecycleController.openProject(
+              this.editorProjectLifecycleBridge(), projectId); },
             onSelectWorkflow: (kind: LumenHomeWorkflowKind): void =>
               this.workflowStartPageController.select(this.workflowStartPageBridge(), kind),
             onJobAction: (id: LumenHomeJobActionId, job: WorkflowJob): void =>
-              this.workflowHomePageController.handleAction(this.workflowHomePageBridge(), id, job)
+              this.workflowHomePageController.handleAction(this.workflowHomePageBridge(), id, job),
+            onUndoDelete: (): void => this.projectPageController.undoDelete(this.projectPageBridge()),
+            onRecover: (): void => { if (this.editorProjectLifecycleController.openProject(this.editorProjectLifecycleBridge(),
+              this.projectState.recoveryProjectId)) this.projectPageController.dismissCrashRecovery(this.projectPageBridge()); },
+            onIgnoreRecovery: (): void => this.projectPageController.dismissCrashRecovery(this.projectPageBridge())
           })
         }
       }
@@ -1438,12 +1479,14 @@ struct Index {
 
   /** 页面在一次刷新中生成画布快照，组件不再接收几十个零散展示参数。 */
   private editorCanvasSurfaceState(): LumenEditorCanvasSurfaceState {
+    const frame = this.editorCanvasFrame();
     return EditorCanvasPageViewModel.surfaceState(
       this.isDarkMode,
       this.editorSession,
+      this.projectState,
       this.chromeState,
       this.previewState,
-      this.fitCanvasScale(),
+      frame.fitScale, frame.centerOffsetX, frame.centerOffsetY,
       this.workflowTakeoverPageController.hasRecipe(this.workflowTakeoverPageBridge())
     );
   }
@@ -1452,7 +1495,7 @@ struct Index {
   private editorCanvasActions(): LumenEditorCanvasActions {
     const bridge = this.editorCanvasInteractionBridge();
     return {
-      onCanvasClick: (): void => { this.chromeState.editorChromeVisible = !this.chromeState.editorChromeVisible; },
+      onCanvasClick: (): void => {},
       onCanvasTouch: (event: TouchEvent): void =>
         this.editorCanvasInteractionController.updateInputMode(this.chromeState, event),
       onCanvasMouse: (event: MouseEvent): void =>
@@ -1462,7 +1505,7 @@ struct Index {
       onPanStart: (event: GestureEvent): void => this.editorCanvasInteractionController.beginPan(bridge, event),
       onPanUpdate: (event: GestureEvent): void => this.editorCanvasInteractionController.updatePan(bridge, event),
       onPanEnd: (): void => this.editorCanvasInteractionController.finishPan(bridge),
-      onPanCancel: (): void => this.editorCanvasInteractionController.resetPanOffsets(this.chromeState),
+      onPanCancel: (): void => this.editorCanvasInteractionController.cancelPan(bridge),
       onPinchStart: (): void => this.editorCanvasInteractionController.startPinch(bridge),
       onPinchUpdate: (event: GestureEvent): void => this.editorCanvasInteractionController.updatePinch(bridge, event),
       onPinchEnd: (): void => this.editorCanvasInteractionController.finishPinch(bridge),
@@ -1483,56 +1526,42 @@ struct Index {
       onFitCanvas: (): void => this.editorCanvasInteractionController.reset(bridge),
       onZoomIn: (): void => this.editorCanvasInteractionController.zoom(bridge, 0.1),
       onZoomOut: (): void => this.editorCanvasInteractionController.zoom(bridge, -0.1),
-      onToggleInspector: (): void => {
-        this.chromeState.editorInspectorVisible = !this.chromeState.editorInspectorVisible;
-      },
-      onToggleChrome: (): void => { this.chromeState.editorChromeVisible = !this.chromeState.editorChromeVisible; },
+      onToggleInspector: (): void => { this.chromeState.editorInspectorVisible = true; },
+      onToggleChrome: (): void => { this.chromeState.editorChromeVisible = true; },
       onOpenInspector: (): void =>
         this.editorCanvasInteractionController.inspectLayer(bridge, this.editorSession.selectedLayerId),
-      onManualTakeover: (): void => {
-        void this.workflowTakeoverPageController.prepare(this.workflowTakeoverPageBridge());
-      },
+      onManualTakeover: (): void => { void this.workflowTakeoverPageController.prepare(
+        this.workflowTakeoverPageBridge()); },
       onReopenRecipe: (): void =>
         this.workflowStartPageController.reopenSelectedRecipe(this.workflowStartPageBridge()),
       onDuplicateLayer: (): void => this.editorLayerPageController.duplicate(this.editorLayerPageBridge(), this.editorSession.selectedLayerId),
-      onDeleteLayer: (): void => this.editorLayerPageController.delete(this.editorLayerPageBridge(), this.editorSession.selectedLayerId)
+      onDeleteLayer: (): void => this.editorLayerPageController.delete(this.editorLayerPageBridge(), this.editorSession.selectedLayerId),
+      onRetryPreview: (): void => this.editorDocumentPageController.requestCanvasPreview(
+        this.editorDocumentPageBridge(), this.editorSession, 0, true),
+      onCancelPreview: (): void => this.editorDocumentPageController.cancelCanvasPreview(
+        this.editorDocumentPageBridge()),
+      onCancelImport: (): void => this.importPageController.cancelFile(this.importPageBridge()),
+      onContinueImport: (): void => this.importPageController.continueWaiting(this.importPageBridge())
     };
   }
 
   @Builder
   private editorShell() {
-    // 横屏沉浸式编辑：画布铺满窗口，顶部栏默认隐藏，检查器固定从右上向下展开。
+    // 横屏编辑：画布铺满窗口，顶部栏保持可见，检查器固定从右上向下展开。
     Stack({ alignContent: Alignment.TopStart }) {
       LumenEditorCanvasSurface({
-        state: this.editorCanvasSurfaceState(),
+        interactiveState: this.previewState.canvasInteractiveState, state: this.editorCanvasSurfaceState(),
         actions: this.editorCanvasActions()
       })
-
-      if (this.chromeState.editorChromeVisible) {
-        this.editorTopBar()
-      } else {
-        LumenEditorChromeRevealGrip({
-          isDarkMode: this.isDarkMode,
-          onReveal: (): void => { this.chromeState.editorChromeVisible = true; }
-        })
+      this.editorTopBar()
+      if (this.chromeState.editorInspectorVisible && this.chromeState.viewportWidth >= 760) {
+        this.editorPropertiesPanel()
       }
-
-      if (this.chromeState.editorInspectorVisible) {
-        LumenEditorInspectorShell({
-          isDarkMode: this.isDarkMode,
-          activePanel: this.editorSession.activePanel,
-          panelWidth: this.inspectorWidth(),
-          panelHeight: Math.max(420, this.chromeState.viewportHeight - (this.chromeState.editorChromeVisible ? 88 : 40)),
-          positionX: Math.max(12, this.chromeState.viewportWidth - this.inspectorWidth() - 12),
-          positionY: this.chromeState.editorChromeVisible ? 72 : 12,
-          adjustmentContent: this.editorPropertiesPanel,
-          layersContent: this.editorLayersPanel,
-          infoContent: this.helpPanel,
-          onSelectPanel: (panel: string): void => this.selectEditorPanel(panel),
-          onDismiss: (): void => { this.chromeState.editorInspectorVisible = false; }
-        })
+      if (!this.chromeState.editorInspectorVisible && this.chromeState.viewportWidth >= 760) {
+        LumenEditorInspectorRevealButton({ isDarkMode: this.isDarkMode, viewportWidth: this.chromeState.viewportWidth,
+          label: this.chromeState.editorDockGroup === 'crop' ? '裁切' : '调整',
+          onReveal: (): void => { this.chromeState.editorInspectorVisible = true; } })
       }
-
       LumenEditorBottomDock({
         isDarkMode: this.isDarkMode,
         group: this.chromeState.editorDockGroup,
@@ -1540,6 +1569,7 @@ struct Index {
         dockWidth: this.editorDockWidth(),
         viewportWidth: this.chromeState.viewportWidth,
         viewportHeight: this.chromeState.viewportHeight,
+        inspectorVisible: this.chromeState.editorInspectorVisible,
         hasRawSource: EditorPageQuery.hasRawSource(this.editorSession, this.projectState.hasImportedAsset, this.projectState.importedAsset.isRawCandidate),
         supportsPixelRangeMask: EditorPageQuery.selectedSupportsPixelRangeMask(this.editorSession),
         hasMask: EditorPageQuery.selectedHasMask(this.editorSession),
@@ -1548,9 +1578,8 @@ struct Index {
         onGroupSelect: (group: LumenEditorDockGroup, repeated: boolean): void =>
           this.selectEditorDockGroup(group, repeated),
         onAction: (id: LumenEditorDockActionId): void => this.handleEditorDockAction(id),
-        onToggleInspector: (): void => { this.chromeState.editorInspectorVisible = !this.chromeState.editorInspectorVisible; }
+        onToggleInspector: (): void => { this.chromeState.editorInspectorVisible = true; }
       })
-
       if (this.chromeState.editorChromeVisible || this.chromeState.desktopInputHintVisible) {
         LumenEditorFloatingStatus({
           isDarkMode: this.isDarkMode,
@@ -1558,11 +1587,12 @@ struct Index {
           viewportHeight: this.chromeState.viewportHeight
         })
       }
-
       if (this.exportState.showExportDialog) {
         this.editorExportDialog()
       }
-
+      if (this.exportState.showExportDeliveryDialog) {
+        this.exportDeliveryDialog()
+      }
       if (this.shellState.showCommandPalette) {
         LumenEditorCommandPalette({
           isDarkMode: this.isDarkMode,
@@ -1581,11 +1611,11 @@ struct Index {
   /** 命令面板只返回语义动作，避免组件知道文件选择器、项目仓储和工作流服务。 */
   private handleCommandPaletteAction(id: LumenCommandActionId): void {
     if (id === 'import') void this.importPageController.file(this.importPageBridge());
-    else if (id === 'save') void this.projectPageController.save(this.projectPageBridge());
-    else if (id === 'export') this.exportState.showExportDialog = true;
+    else if (id === 'save') this.saveEditorDocument();
+    else if (id === 'export') this.openEditorExport();
     else if (id === 'fit-canvas')
       this.editorCanvasInteractionController.reset(this.editorCanvasInteractionBridge());
-    else if (id === 'toggle-inspector') this.chromeState.editorInspectorVisible = !this.chromeState.editorInspectorVisible;
+    else if (id === 'toggle-inspector') this.chromeState.editorInspectorVisible = true;
     else if (id === 'new-pixel-layer')
       void this.layerCreationPageController.createBlank(this.layerCreationPageBridge());
     else if (id === 'workflow-hdr')
@@ -1605,19 +1635,25 @@ struct Index {
       isDarkMode: this.isDarkMode,
       projectName: this.editorSession.document.projectName,
       dirty: this.editorSession.dirty,
+      savePhase: this.chromeState.projectSavePhase,
+      previewUnadjusted: this.previewState.previewUnadjustedColor,
       canUndo: this.chromeState.canUndo,
       canRedo: this.chromeState.canRedo,
       zoomPercent: Math.round(this.editorSession.viewport.zoom * 100),
-      onBack: (): void => this.editorProjectLifecycleController.openHome(this.editorProjectLifecycleBridge()),
+      onBack: (): void => {
+        this.cancelCropDraft(false);
+        this.editorProjectLifecycleController.openHome(this.editorProjectLifecycleBridge());
+      },
       onUndo: (): void => this.undo(),
       onRedo: (): void => this.redo(),
       onZoomOut: (): void => this.editorCanvasInteractionController.zoom(this.editorCanvasInteractionBridge(), -0.1),
       onZoomIn: (): void => this.editorCanvasInteractionController.zoom(this.editorCanvasInteractionBridge(), 0.1),
       onFit: (): void => this.editorCanvasInteractionController.reset(this.editorCanvasInteractionBridge()),
-      onImport: (): void => { void this.importPageController.file(this.importPageBridge()); },
-      onSave: (): void => { void this.projectPageController.save(this.projectPageBridge()); },
-      onExport: (): void => { this.exportState.showExportDialog = true; },
-      onHide: (): void => { this.chromeState.editorChromeVisible = false; }
+      onSave: (): void => this.saveEditorDocument(),
+      onExport: (): void => this.openEditorExport(),
+      onPreviewUnadjusted: (visible: boolean): void => {
+        this.previewState.previewUnadjustedColor = visible;
+      }
     })
   }
 
@@ -1652,8 +1688,7 @@ struct Index {
     })
   }
 
-  /** 独立调色检查器的页面适配层：只做数据投影和动作转发。 */
-  @Builder
+  /** 独立调色检查器的页面适配层：只做数据投影和动作转发。 */ @Builder
   private editorSelectedAdjustmentPanel() {
     LumenEditorAdjustmentPanel({
       isDarkMode: this.isDarkMode,
@@ -1663,6 +1698,25 @@ struct Index {
       gradingZone: this.chromeState.editorColorGradingZone,
       locked: EditorPageQuery.layerLocked(this.editorSession, this.editorSession.selectedLayerId),
       isAdjustmentLayer: EditorPageQuery.selectedIsAdjustment(this.editorSession),
+      available: EditorPageQuery.hasSelectedLayer(this.editorSession) &&
+        !EditorPageQuery.selectedIsGroup(this.editorSession),
+      basicOnly: true,
+      valueRevision: this.editorSession.document.documentVersion,
+      externalValueRevision: this.chromeState.editorAdjustmentUiNonce,
+      cropLeftValue: this.chromeState.editorCropLeftPercent,
+      cropTopValue: this.chromeState.editorCropTopPercent,
+      cropRightValue: this.chromeState.editorCropRightPercent,
+      cropBottomValue: this.chromeState.editorCropBottomPercent,
+      cropRotationValue: this.chromeState.editorCropRotationDegrees,
+      histogramBins: this.previewState.histogramBins,
+      histogramRedBins: this.previewState.histogramRedBins, histogramGreenBins: this.previewState.histogramGreenBins,
+      histogramBlueBins: this.previewState.histogramBlueBins, histogramRedMean: this.previewState.histogramRedMean,
+      histogramGreenMean: this.previewState.histogramGreenMean, histogramBlueMean: this.previewState.histogramBlueMean,
+      histogramBusy: this.previewState.histogramBusy,
+      shadowClippingRatio: this.previewState.histogramShadowClipping,
+      highlightClippingRatio: this.previewState.histogramHighlightClipping,
+      showShadowClippingWarning: this.chromeState.showShadowClippingWarning,
+      showHighlightClippingWarning: this.chromeState.showHighlightClippingWarning,
       previewUnadjusted: this.previewState.previewUnadjustedColor,
       clipEnabled: EditorPageQuery.selectedClipEnabled(this.editorSession),
       clipBaseName: EditorPageQuery.clippingBaseName(this.editorSession),
@@ -1670,141 +1724,94 @@ struct Index {
       blendModeLabel: editorBlendModeLabel(
         EditorPageQuery.blendMode(this.editorSession, this.editorSession.selectedLayerId)
       ),
+      exposureValue: EditorPageQuery.selectedNumber(this.editorSession, 'exposure'), brightnessValue: EditorPageQuery.selectedNumber(this.editorSession, 'brightness'), contrastValue: EditorPageQuery.selectedNumber(this.editorSession, 'contrast'),
+      highlightsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).highlights, shadowsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).shadows, whitesValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).whites, blacksValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).blacks,
+      temperatureValue: EditorPageQuery.selectedNumber(this.editorSession, 'temperature'), tintValue: EditorPageQuery.selectedNumber(this.editorSession, 'tint'), vibranceValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).vibrance, saturationValue: EditorPageQuery.selectedNumber(this.editorSession, 'saturation'),
       values: this.editorAdjustmentPanelValues(),
-      onSelectSection: (section: string) => {
-        this.chromeState.editorAdjustSection = section;
-      },
-      onSelectCurveChannel: (channel: string) => {
-        this.chromeState.editorCurveChannel = channel;
-      },
-      onSelectHslChannel: (channel: string) => {
-        this.chromeState.editorHslChannel = channel;
-      },
-      onSelectGradingZone: (zone: string) => {
-        this.chromeState.editorColorGradingZone = zone;
-      },
+      onSelectSection: (section: string) => { this.chromeState.editorAdjustSection = section; },
+      onSelectCurveChannel: (channel: string) => { this.chromeState.editorCurveChannel = channel; }, onSelectHslChannel: (channel: string) => { this.chromeState.editorHslChannel = channel; },
+      onSelectGradingZone: (zone: string) => { this.chromeState.editorColorGradingZone = zone; },
       onValueChange: (id: LumenAdjustmentControlId, value: number) => {
+        if (this.chromeState.editorDockGroup === 'crop') this.ensureCropDraft();
         this.editorAdjustmentPageController.apply(this.editorAdjustmentPageBridge(), id, value);
       },
+      onLiveValueChange: (id: LumenAdjustmentControlId, value: number, baseValue: number, begin: boolean) =>
+        this.editorDocumentPageController.previewInteractiveAdjustment(
+          this.editorDocumentPageBridge(), id, baseValue, value, begin),
       onCommit: (id: LumenAdjustmentControlId, rasterPreviewOnCommit: boolean) => {
-        this.editorAdjustmentPageController.commit(
-          this.editorAdjustmentPageBridge(), id, rasterPreviewOnCommit
-        );
+        if (this.chromeState.editorDockGroup === 'crop' && this.cropDraftBase !== undefined) {
+          this.requestSelectedAdjustmentPreview(0);
+        } else {
+          this.editorAdjustmentPageController.commit(this.editorAdjustmentPageBridge(), id, rasterPreviewOnCommit);
+        }
+        this.editorDocumentPageController.settleInteractiveAdjustment(this.editorDocumentPageBridge());
       },
-      onInteractivePreview: () =>
-        this.editorAdjustmentPageController.requestInteractive(this.editorAdjustmentPageBridge()),
-      onPreviewUnadjusted: (visible: boolean) => {
-        this.previewState.previewUnadjustedColor = visible;
-      },
+      onInteractivePreview: () => this.editorAdjustmentPageController.requestInteractive(this.editorAdjustmentPageBridge()),
+      onPreviewUnadjusted: (visible: boolean) => { this.previewState.previewUnadjustedColor = visible; },
+      onToggleShadowClippingWarning: () => { this.chromeState.showShadowClippingWarning =
+        !this.chromeState.showShadowClippingWarning; },
+      onToggleHighlightClippingWarning: () => { this.chromeState.showHighlightClippingWarning =
+        !this.chromeState.showHighlightClippingWarning; },
       onOpenLut: () => this.editorLibraryPageController.openLutLibrary(this.editorLibraryPageBridge()),
       onClearLut: () => this.editorLibraryPageController.clearSelectedLut(this.editorLibraryPageBridge()),
       onToggleClip: () =>
         this.editorAdjustmentPageController.toggleClipToBelow(this.editorAdjustmentPageBridge()),
-      onCycleBlendMode: () => this.editorLayerPageController.cycleBlendMode(this.editorLayerPageBridge(), this.editorSession.selectedLayerId)
+      onCycleBlendMode: () => this.editorLayerPageController.cycleBlendMode(
+        this.editorLayerPageBridge(), this.editorSession.selectedLayerId
+      ),
+      onResetSection: () => {
+        if (this.chromeState.editorDockGroup === 'crop') this.ensureCropDraft();
+        this.editorAdjustmentPageController.resetSection(
+          this.editorAdjustmentPageBridge(), this.chromeState.editorDockGroup !== 'crop'
+        );
+        this.chromeState.editorAdjustmentUiNonce += 1;
+      },
+      onResetAll: () => { this.editorAdjustmentPageController.resetAll(this.editorAdjustmentPageBridge()); this.chromeState.editorAdjustmentUiNonce += 1; },
+      onApplyCropRatio: (width: number, height: number) => {
+        this.ensureCropDraft();
+        this.editorAdjustmentPageController.applyCropRatio(this.editorAdjustmentPageBridge(), width, height);
+        this.chromeState.editorAdjustmentUiNonce += 1;
+      },
+      onApplyCrop: () => this.applyCropDraft(true),
+      onCancelCrop: () => this.cancelCropDraft(true)
     })
   }
 
-  /** 属性检查器仅负责把页面领域状态投影给三个独立子面板。 */
+  /** S0 固定检查器：模式由底部主工具切换，面板内只展示当前阶段的基础参数。 */
   @Builder
   private editorPropertiesPanel() {
-    Column({ space: LUMEN_METRICS.spaceMd }) {
-      LumenLayerIdentityPanel({
-        isDarkMode: this.isDarkMode,
-        selected: this.editorSession.selectedLayerId !== "",
-        group: EditorPageQuery.selectedIsGroup(this.editorSession),
-        title: EditorPageQuery.inspectorTitle(this.editorSession),
-        layerName: EditorPageQuery.layerName(this.editorSession, this.editorSession.selectedLayerId),
-        editingName: this.projectState.isEditingLayerName,
-        nameDraft: this.projectState.layerNameDraft,
-        textLayer: EditorPageQuery.selectedIsType(this.editorSession, "文字"),
-        shapeLayer: EditorPageQuery.selectedIsType(this.editorSession, "形状"),
-        onOpenPresets: (): void => this.editorLibraryPageController.openPresets(this.editorLibraryPageBridge()),
-        onOpenSync: (): void => this.editorLibraryPageController.openParameterSync(this.editorLibraryPageBridge()),
-        onResetSection: (): void =>
-          this.editorAdjustmentPageController.resetSection(this.editorAdjustmentPageBridge()),
-        onNameDraftChange: (value: string): void => { this.projectState.layerNameDraft = value; },
-        onStartRename: (): void => this.editorLayerPageController.enterRename(this.editorLayerPageBridge()),
-        onApplyRename: (): void => this.editorLayerPageController.applyRename(this.editorLayerPageBridge()),
-        onCancelRename: (): void => this.editorLayerPageController.cancelRename(this.editorLayerPageBridge()),
-        onEditText: (): void => this.layerCreationPageController.openText(this.layerCreationPageBridge(), true),
-        onEditShape: (): void => this.layerCreationPageController.openShape(this.layerCreationPageBridge(), true)
-      })
+    Column() {
+      Row() {
+        Text(this.chromeState.editorDockGroup === 'crop' ? '裁切' : '调整')
+          .fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
+          .fontColor(this.themeTokens().textPrimary)
+        Blank()
+        Button('收起')
+          .height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.themeTokens().textSecondary).backgroundColor(this.themeTokens().control)
+          .borderRadius(10).onClick(() => { this.chromeState.editorInspectorVisible = false; })
+      }
+      .width('100%').height(58).padding({ left: 16, right: 10 })
+      .border({ width: { bottom: 1 }, color: this.themeTokens().divider })
 
-      if (this.editorSession.selectedLayerId !== "") {
-        if (this.workflowTakeoverPageController.hasRecipe(this.workflowTakeoverPageBridge())) {
-          LumenWorkflowTakeoverPanel({
-            isDarkMode: this.isDarkMode,
-            title: this.workflowTakeoverPageController.title(this.workflowTakeoverPageBridge()),
-            guidance: this.workflowTakeoverPageController.guidance(this.workflowTakeoverPageBridge()),
-            diagnosticsVisible:
-              this.workflowTakeoverPageController.diagnosticsVisible(this.workflowTakeoverPageBridge()),
-            maskActionLabel:
-              this.workflowTakeoverPageController.maskActionLabel(this.workflowTakeoverPageBridge()),
-            supportsSourceFrameBrush: this.sourceFrameBrushController.supports(
-              this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge())
-            ),
-            onEnter: (): void => {
-              void this.workflowTakeoverPageController.prepare(this.workflowTakeoverPageBridge());
-            },
-            onToggleDiagnostics: (): void =>
-              this.workflowTakeoverPageController.toggleDiagnostics(this.workflowTakeoverPageBridge()),
-            onEditMask: (): void => {
-              void this.workflowTakeoverPageController.editMask(this.workflowTakeoverPageBridge());
-            },
-            onPixelHeal: (): void => {
-              void this.workflowTakeoverPageController.openRepair(this.workflowTakeoverPageBridge(), "heal");
-            },
-            onPixelClone: (): void => {
-              void this.workflowTakeoverPageController.openRepair(this.workflowTakeoverPageBridge(), "clone");
-            },
-            onReopenRecipe: (): void =>
-              this.workflowStartPageController.reopenSelectedRecipe(this.workflowStartPageBridge()),
-            onOpenSourceFrameBrush: (): void => { void this.sourceFrameBrushController.open(this.sourceFrameBrushBridge()); }
-          })
-        }
-
-        if (EditorPageQuery.selectedHasMask(this.editorSession)) {
-          LumenMaskSummaryPanel({
-            isDarkMode: this.isDarkMode,
-            kindLabel: EditorPageQuery.maskKindLabel(this.editorSession),
-            maskEnabled: EditorPageQuery.selectedMaskEnabled(this.editorSession),
-            onEdit: (): void => { void this.layerMaskPageController.open(this.layerMaskPageBridge()); }
-          })
-        }
-
-        if (EditorPageQuery.selectedIsGroup(this.editorSession)) {
-          LumenGroupPropertiesPanel({
-            isDarkMode: this.isDarkMode,
-            childCount: EditorLayerPageViewModel.childCount(
-              this.editorSession, this.editorSession.selectedLayerId
-            ),
-            layerOpacity: EditorPageQuery.selectedOpacityPercent(this.editorSession),
-            locked: EditorPageQuery.layerLocked(this.editorSession, this.editorSession.selectedLayerId),
-            blendModeLabel: editorBlendModeLabel(
-              EditorPageQuery.blendMode(this.editorSession, this.editorSession.selectedLayerId)
-            ),
-            collapsed: EditorPageQuery.layer(this.editorSession, this.editorSession.selectedLayerId)?.groupCollapsed === true,
-            onOpacityChange: (value: number): void =>
-              this.editorLayerPageController.setOpacity(this.editorLayerPageBridge(), this.editorSession.selectedLayerId, value),
-            onOpacityCommit: (): void => this.pushHistory(this.editorSession),
-            onCycleBlendMode: (): void =>
-              this.editorLayerPageController.cycleBlendMode(this.editorLayerPageBridge(), this.editorSession.selectedLayerId),
-            onToggleCollapsed: (): void =>
-              this.editorLayerPageController.toggleGroupCollapsed(this.editorLayerPageBridge(), this.editorSession.selectedLayerId)
-          })
-        } else if (EditorPageQuery.hasSelectedLayer(this.editorSession)) {
+      Scroll() {
+        Column() {
           this.editorSelectedAdjustmentPanel()
         }
+        .width('100%').constraintSize({ minHeight: '100%' })
+        .padding({ left: 14, right: 14, top: 12, bottom: 18 })
+        .alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Start)
       }
+      .width('100%').layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)
     }
-    .width("100%")
-    .alignItems(HorizontalAlign.Start)
-    .justifyContent(FlexAlign.Start)
-    .padding({
-      left: LUMEN_METRICS.spaceLg,
-      right: LUMEN_METRICS.spaceLg,
-      top: LUMEN_METRICS.spaceLg,
-      bottom: LUMEN_METRICS.spaceLg
+    .width(this.inspectorWidth()).height(Math.max(420, this.chromeState.viewportHeight - 88))
+    .borderRadius(14).backgroundColor(this.themeTokens().panelElevated)
+    .border({ width: 1, color: this.themeTokens().border })
+    .shadow({ radius: 10, color: this.themeTokens().shadow, offsetX: 0, offsetY: 4 })
+    .clip(true).zIndex(1)
+    .position({
+      x: Math.max(12, this.chromeState.viewportWidth - this.inspectorWidth() - 12),
+      y: 72
     })
   }
 
@@ -2189,8 +2196,7 @@ struct Index {
       onClose: () => {
         this.exportState.showExportDeliveryDialog = false;
       },
-      onSaveToGallery: () => this.canvasExportPageController.saveLastToGallery(this.canvasExportPageBridge()),
-      onShare: () => this.canvasExportPageController.shareLast(this.canvasExportPageBridge()),
+      onOpenFile: () => this.canvasExportPageController.viewLast(this.canvasExportPageBridge()),
       onReportFailure: (title: string, description: string) => {
         this.feedbackPageController.openIssue(this.feedbackState, title, description, 'importExport');
       }
@@ -2202,10 +2208,15 @@ struct Index {
     LumenEditorExportDialog({
       isDarkMode: this.isDarkMode,
       modalWidth: this.responsiveModalWidth(620),
+      projectName: this.editorSession.document.projectName,
       documentSizeText: EditorPageQuery.documentSizeText(this.editorSession),
+      documentWidth: this.editorSession.document.width, documentHeight: this.editorSession.document.height,
       previewUri: this.getExportPreviewUri() === '' ? '' : EditorPageQuery.displayImageUri(this.getExportPreviewUri()),
       hasRenderableImage: EditorPageQuery.hasRenderableImage(this.editorSession),
       exporting: this.exportState.isExporting,
+      progress: this.exportState.exportProgress,
+      progressMessage: this.exportState.exportProgressMessage,
+      cancelRequested: this.exportState.exportCancelRequested,
       initialDraft: createLumenEditorExportDraft(
         this.exportState.exportFormat,
         this.exportState.exportQuality,
@@ -2214,7 +2225,8 @@ struct Index {
         this.exportState.exportColorProfile,
         this.exportState.exportOutputSharpening
       ),
-      onClose: () => { this.exportState.showExportDialog = false; },
+      onClose: () => { if (!this.exportState.isExporting) this.exportState.showExportDialog = false; },
+      onCancelExport: () => this.canvasExportPageController.cancel(this.canvasExportPageBridge()),
       onConfirm: (draft: LumenEditorExportDraft) => this.canvasExportPageController.confirm(this.canvasExportPageBridge(), draft)
     })
   }

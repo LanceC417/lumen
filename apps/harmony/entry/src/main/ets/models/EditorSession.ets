@@ -87,6 +87,8 @@ export interface EditorLayer {
   assetUri: string;
   /** 仅供编辑器显示/交互预览使用，不替换非破坏性的原始 assetUri。 */
   displayAssetUri?: string;
+  /** 只控制编辑器棋盘格诊断背景，不改变像素或导出。 */
+  hasTransparency?: boolean;
   color: string;
   x: number;
   y: number;

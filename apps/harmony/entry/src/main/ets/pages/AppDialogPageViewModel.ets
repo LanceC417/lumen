@@ -50,7 +50,6 @@ export class AppDialogPageViewModel {
     if (chrome.showParameterSyncDialog) return 'parameter-sync';
     if (chrome.showLutDialog) return 'lut-library';
     if (chrome.showAdjustmentPresetDialog) return 'adjustment-preset';
-    if (exportState.showExportDeliveryDialog) return 'export-delivery';
     if (layerCreation.generalLayerDialogMode !== '') return 'general-layer';
     if (workflow.showTimelapseReviewDialog) return 'timelapse-review';
     if (workflow.showTemporalCandidateDialog) return 'temporal-candidate';

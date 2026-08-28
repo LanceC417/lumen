@@ -19,7 +19,8 @@ export type ExportDeliveryErrorCode =
   'SOURCE_NOT_FOUND' |
   'EMPTY_SOURCE' |
   'UNSUPPORTED_FORMAT' |
-  'CACHE_COPY_FAILED';
+  'CACHE_COPY_FAILED' |
+  'VIEW_FAILED';
 
 export class ExportDeliveryError extends Error {
   readonly code: ExportDeliveryErrorCode;

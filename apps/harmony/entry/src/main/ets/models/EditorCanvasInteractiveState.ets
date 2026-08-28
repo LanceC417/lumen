@@ -1,0 +1,21 @@
+/**
+ * 画布高频调节的可观察 GPU 状态。
+ *
+ * 它与项目会话分离：滑轨 Moving 只改这些小标量，常驻 Image 节点通过 @ObjectLink
+ * 直接观察变化；松手后才提交 EditorSession 和精确像素预览。
+ */
+@Observed
+export class EditorCanvasInteractiveState {
+  active: boolean = false;
+  layerId: string = '';
+  brightness: number = 1;
+  contrast: number = 1;
+  saturation: number = 1;
+  blur: number = 0;
+  colorMatrix: number[] = [
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    0, 0, 0, 1, 0
+  ];
+}

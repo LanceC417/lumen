@@ -24,7 +24,7 @@ export struct LumenPrimaryButton {
     }
     .enabled(this.isEnabled)
     .backgroundColor(this.tokens().accent)
-    .height(40)
+    .height(48)
     .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
     .borderRadius(LUMEN_METRICS.radiusMd)
     .constraintSize({ maxWidth: 220 })
@@ -36,6 +36,7 @@ export struct LumenPrimaryButton {
 export struct LumenGhostButton {
   @Prop isDarkMode: boolean = true;
   @Prop label: string = '';
+  @Prop isEnabled: boolean = true;
   action: () => void = () => {};
 
   private tokens(): LumenThemeTokens {
@@ -51,8 +52,9 @@ export struct LumenGhostButton {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 156 })
     }
+    .enabled(this.isEnabled)
     .backgroundColor(this.tokens().control)
-    .height(40)
+    .height(48)
     .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
     .borderRadius(LUMEN_METRICS.radiusMd)
     .constraintSize({ maxWidth: 200 })
@@ -65,6 +67,7 @@ export struct LumenIconButton {
   @Prop isDarkMode: boolean = true;
   @Prop iconName: string = '';
   @Prop isEnabled: boolean = true;
+  @Prop accessibleLabel: string = '';
   action: () => void = () => {};
 
   private tokens(): LumenThemeTokens {
@@ -80,10 +83,11 @@ export struct LumenIconButton {
       })
     }
     .enabled(this.isEnabled)
-    .width(44)
-    .height(44)
+    .width(48)
+    .height(48)
     .borderRadius(LUMEN_METRICS.radiusSm)
     .backgroundColor(Color.Transparent)
+    .accessibilityText(this.accessibleLabel === '' ? this.iconName : this.accessibleLabel)
     .onClick(() => this.action())
   }
 }
@@ -115,7 +119,7 @@ export struct LumenToolbarActionButton {
       }
       .alignItems(VerticalAlign.Center)
     }
-    .height(44)
+    .height(48)
     .padding({ left: 14, right: 14 })
     .borderRadius(LUMEN_METRICS.radiusSm)
     .backgroundColor(this.primary ? this.tokens().accent : this.tokens().control)
