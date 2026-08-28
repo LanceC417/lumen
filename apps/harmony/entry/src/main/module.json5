@@ -34,7 +34,7 @@
         "continuable": true,
         "backgroundModes": ["taskKeeping"],
         "orientation": "auto_rotation_landscape",
-        "startWindowIcon": "$media:start_window_icon",
+        "startWindowIcon": "$media:start_window_mark",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "skills": [

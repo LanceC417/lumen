@@ -36,7 +36,17 @@ test('release safety policy 模块行为保持稳定', () => {
 
   const lightColors = JSON.parse(source('../entry/src/main/resources/base/element/color.json'));
   const darkColors = JSON.parse(source('../entry/src/main/resources/dark/element/color.json'));
-  assert.equal(lightColors.color.find((item) => item.name === 'start_window_background')?.value, '#E9EDF2');
-  assert.equal(darkColors.color.find((item) => item.name === 'start_window_background')?.value, '#0E1011');
+  assert.equal(lightColors.color.find((item) => item.name === 'start_window_background')?.value, '#F2F2F7');
+  assert.equal(darkColors.color.find((item) => item.name === 'start_window_background')?.value, '#000000');
+
+  const moduleConfig = source('../entry/src/main/module.json5');
+  const launchMark = source('../entry/src/main/resources/base/media/start_window_mark.svg');
+  const darkLaunchMark = source('../entry/src/main/resources/dark/media/start_window_mark.svg');
+  assert.match(moduleConfig, /"startWindowIcon": "\$media:start_window_mark"/,
+    '启动窗必须使用独立的小尺寸品牌标记，不能直接复用 1024px 桌面图标');
+  assert.match(launchMark, /width="256" height="256"/);
+  assert.match(darkLaunchMark, /width="256" height="256"/);
+  assert.doesNotMatch(launchMark, /<rect\b/,
+    '启动标记应保持透明底，让启动窗背景和首页首帧自然衔接');
 });
 });
