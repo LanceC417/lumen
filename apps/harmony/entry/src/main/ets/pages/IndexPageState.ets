@@ -277,6 +277,8 @@ export class EditorChromePageState {
   editorCropRightPercent: number = 0;
   editorCropBottomPercent: number = 0;
   editorCropRotationDegrees: number = 0;
+  /** 0 表示自由裁切；正数表示拖动边框时锁定的最终像素宽高比。 */
+  editorCropAspectRatio: number = 0;
   showShadowClippingWarning: boolean = false;
   showHighlightClippingWarning: boolean = false;
   showAdjustmentPresetDialog: boolean = false;

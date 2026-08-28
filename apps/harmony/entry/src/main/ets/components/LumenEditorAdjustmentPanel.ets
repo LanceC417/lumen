@@ -117,6 +117,7 @@ export struct LumenEditorAdjustmentPanel {
   @Prop cropRightValue: number = 0;
   @Prop cropBottomValue: number = 0;
   @Prop cropRotationValue: number = 0;
+  @Prop cropAspectRatioValue: number = 0;
   @Prop histogramBins: number[] = [];
   @Prop histogramRedBins: number[] = [];
   @Prop histogramGreenBins: number[] = [];
@@ -182,6 +183,7 @@ export struct LumenEditorAdjustmentPanel {
   onResetAll: () => void = (): void => {};
   onApplyCropRatio: (width: number, height: number) => void =
     (_width: number, _height: number): void => {};
+  onSetCropFree: () => void = (): void => {};
   onApplyCrop: () => void = (): void => {};
   onCancelCrop: () => void = (): void => {};
 
@@ -525,36 +527,56 @@ export struct LumenEditorAdjustmentPanel {
       .backgroundColor(this.tokens().control).borderRadius(10).onClick(() => this.onCycleBlendMode())
   }
 
+  private cropRatioSelected(width: number, height: number): boolean {
+    if (width <= 0 || height <= 0) return this.cropAspectRatioValue <= 0;
+    return Math.abs(this.cropAspectRatioValue - width / height) < 0.002;
+  }
+
   @Builder
   private cropRatioButton(label: string, width: number, height: number) {
     Button(label)
       .height(48)
       .padding({ left: 12, right: 12 })
       .fontSize(LUMEN_METRICS.fontSm)
-      .fontColor(this.tokens().textPrimary)
-      .backgroundColor(this.tokens().control)
+      .fontColor(this.cropRatioSelected(width, height) ? this.tokens().accentText : this.tokens().textPrimary)
+      .backgroundColor(this.cropRatioSelected(width, height) ? this.tokens().accent : this.tokens().control)
       .borderRadius(10)
-      .onClick(() => this.onApplyCropRatio(width, height))
+      .onClick(() => {
+        if (width <= 0 || height <= 0) this.onSetCropFree();
+        else this.onApplyCropRatio(width, height);
+      })
   }
 
   @Builder
   private geometryControls() {
     if (this.basicOnly) {
-      Text('独立调整四边实现自由裁切，也可选常用比例。双击参数名可复位。')
-        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      Text('在画布上拖动四边或四角裁切；拖动框内可移动取景范围。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
       Scroll() {
         Row({ space: 6 }) {
-          this.cropRatioButton('原图', 0, 0)
+          this.cropRatioButton('自由', 0, 0)
           this.cropRatioButton('1:1', 1, 1)
           this.cropRatioButton('4:3', 4, 3)
           this.cropRatioButton('3:2', 3, 2)
           this.cropRatioButton('16:9', 16, 9)
         }
       }.width('100%').height(48).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-      this.precisionSlider('左边', 'geometry-crop-left', this.cropLeftValue, 0, 45, '%')
-      this.precisionSlider('上边', 'geometry-crop-top', this.cropTopValue, 0, 45, '%')
-      this.precisionSlider('右边', 'geometry-crop-right', this.cropRightValue, 0, 45, '%')
-      this.precisionSlider('下边', 'geometry-crop-bottom', this.cropBottomValue, 0, 45, '%')
+      Row() {
+        Column({ space: 3 }) {
+          Text('当前取景范围').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+          Text(`${Math.max(4, 100 - this.cropLeftValue - this.cropRightValue).toFixed(0)}% × ` +
+            `${Math.max(4, 100 - this.cropTopValue - this.cropBottomValue).toFixed(0)}%`)
+            .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary)
+        }.alignItems(HorizontalAlign.Start)
+        Blank()
+        Button('恢复完整画面', { type: ButtonType.Normal })
+          .height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
+          .borderRadius(10).onClick(() => this.onApplyCropRatio(0, 0))
+      }
+      .width('100%').padding({ left: 12, right: 8, top: 8, bottom: 8 })
+      .borderRadius(12).backgroundColor(this.tokens().panelMuted)
       this.precisionSlider('旋转', 'layer-rotation', this.cropRotationValue, -180, 180, '°')
       Row({ space: 8 }) {
         Button('左转 90°').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)

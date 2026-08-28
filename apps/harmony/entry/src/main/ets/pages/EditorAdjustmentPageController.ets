@@ -13,6 +13,7 @@ import {
 } from '../models/GeometryContracts';
 import { EditorAdjustmentController } from '../services/editor/EditorAdjustmentController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
+import { cropFrameFromMargins, cropMarginsFromFrame } from '../models/CropFrameMath';
 import { EditorPageQuery } from './EditorPageQuery';
 import { EditorChromePageState } from './IndexPageState';
 
@@ -265,9 +266,45 @@ export class EditorAdjustmentPageController {
     bridge.chrome.editorCropRightPercent = right * 100;
     bridge.chrome.editorCropBottomPercent = bottom * 100;
     bridge.chrome.editorCropRotationDegrees = layer.rotation;
-    bridge.requestInteractiveGeometryPreview();
     bridge.chrome.editorStatusMessage = width > 0 && height > 0
       ? `已设为 ${width}:${height} 比例` : '已恢复原图比例';
+  }
+
+  /** 裁切框松手时一次性写入四边，拖动帧本身只更新 Chrome 轻量状态。 */
+  setCropMargins(bridge: EditorAdjustmentPageBridge, left: number, top: number,
+    right: number, bottom: number, requestPreview: boolean = false): void {
+    const session = bridge.getSession();
+    const layer = EditorPageQuery.layer(session, session.selectedLayerId);
+    if (layer === undefined || !this.canEdit(bridge, layer.id)) return;
+    const margins = cropMarginsFromFrame(cropFrameFromMargins({ left, top, right, bottom }));
+    const geometry = EditorSessionService.getLayerGeometry(session, layer.id);
+    geometry.crop = {
+      left: margins.left,
+      top: margins.top,
+      right: margins.right,
+      bottom: margins.bottom
+    };
+    bridge.updateSession(EditorSessionService.setLayerGeometry(session, layer.id, geometry), false);
+    bridge.chrome.editorCropLeftPercent = margins.left * 100;
+    bridge.chrome.editorCropTopPercent = margins.top * 100;
+    bridge.chrome.editorCropRightPercent = margins.right * 100;
+    bridge.chrome.editorCropBottomPercent = margins.bottom * 100;
+    if (requestPreview) bridge.requestInteractiveGeometryPreview();
+    bridge.chrome.editorStatusMessage = '已更新裁切范围';
+  }
+
+  previewCropMargins(chrome: EditorChromePageState, left: number, top: number,
+    right: number, bottom: number): void {
+    chrome.editorCropLeftPercent = left * 100;
+    chrome.editorCropTopPercent = top * 100;
+    chrome.editorCropRightPercent = right * 100;
+    chrome.editorCropBottomPercent = bottom * 100;
+  }
+
+  commitCropMargins(bridge: EditorAdjustmentPageBridge): void {
+    this.setCropMargins(bridge, bridge.chrome.editorCropLeftPercent / 100,
+      bridge.chrome.editorCropTopPercent / 100, bridge.chrome.editorCropRightPercent / 100,
+      bridge.chrome.editorCropBottomPercent / 100, false);
   }
 
   syncCropValues(bridge: EditorAdjustmentPageBridge): void {

@@ -1045,7 +1045,7 @@ struct Index {
     if (this.chromeState.editorDockGroup === 'crop' && group !== 'crop') {
       this.cancelCropDraft(false);
     }
-    if (group === 'crop') this.ensureCropDraft();
+    if (group === 'crop') { this.ensureCropDraft(); this.chromeState.editorCropAspectRatio = 0; }
     this.chromeState.editorDockGroup = group;
     this.chromeState.editorDockExpanded = false;
     this.chromeState.editorAdjustSection = group === 'crop' ? 'geometry' :
@@ -1071,6 +1071,7 @@ struct Index {
     }
     this.pushHistory(this.editorSession);
     this.chromeState.editorStatusMessage = '已应用裁切';
+    this.requestSelectedAdjustmentPreview(0); this.requestCanvasCompositePreview(this.editorSession, 0, true);
     if (persist) void this.projectPageController.save(this.projectPageBridge(), true);
   }
   private cancelCropDraft(continueEditing: boolean): void {
@@ -1079,7 +1080,7 @@ struct Index {
     this.cropDraftBase = undefined;
     this.updateEditorSession(EditorSessionService.cloneSession(base), false);
     this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
-    this.chromeState.editorAdjustmentUiNonce += 1;
+    this.chromeState.editorAdjustmentUiNonce += 1; this.chromeState.editorCropAspectRatio = 0;
     this.requestSelectedAdjustmentPreview(0);
     this.requestCanvasCompositePreview(this.editorSession, 0, true);
     this.chromeState.editorStatusMessage = '已取消本次裁切，项目未更改';
@@ -1498,10 +1499,8 @@ struct Index {
       onCanvasClick: (): void => {},
       onCanvasTouch: (event: TouchEvent): void =>
         this.editorCanvasInteractionController.updateInputMode(this.chromeState, event),
-      onCanvasMouse: (event: MouseEvent): void =>
-        this.editorCanvasInteractionController.handleMouse(bridge, event),
-      onCanvasAxis: (event: AxisEvent): void =>
-        this.editorCanvasInteractionController.handleAxis(bridge, event),
+      onCanvasMouse: (event: MouseEvent): void => this.editorCanvasInteractionController.handleMouse(bridge, event),
+      onCanvasAxis: (event: AxisEvent): void => this.editorCanvasInteractionController.handleAxis(bridge, event),
       onPanStart: (event: GestureEvent): void => this.editorCanvasInteractionController.beginPan(bridge, event),
       onPanUpdate: (event: GestureEvent): void => this.editorCanvasInteractionController.updatePan(bridge, event),
       onPanEnd: (): void => this.editorCanvasInteractionController.finishPan(bridge),
@@ -1541,7 +1540,10 @@ struct Index {
       onCancelPreview: (): void => this.editorDocumentPageController.cancelCanvasPreview(
         this.editorDocumentPageBridge()),
       onCancelImport: (): void => this.importPageController.cancelFile(this.importPageBridge()),
-      onContinueImport: (): void => this.importPageController.continueWaiting(this.importPageBridge())
+      onContinueImport: (): void => this.importPageController.continueWaiting(this.importPageBridge()),
+      onCropFrameChange: (left: number, top: number, right: number, bottom: number): void =>
+        this.editorAdjustmentPageController.previewCropMargins(this.chromeState, left, top, right, bottom),
+      onCropFrameCommit: (): void => { this.ensureCropDraft(); this.editorAdjustmentPageController.commitCropMargins(this.editorAdjustmentPageBridge()); }
     };
   }
 
@@ -1706,8 +1708,7 @@ struct Index {
       cropLeftValue: this.chromeState.editorCropLeftPercent,
       cropTopValue: this.chromeState.editorCropTopPercent,
       cropRightValue: this.chromeState.editorCropRightPercent,
-      cropBottomValue: this.chromeState.editorCropBottomPercent,
-      cropRotationValue: this.chromeState.editorCropRotationDegrees,
+      cropBottomValue: this.chromeState.editorCropBottomPercent, cropRotationValue: this.chromeState.editorCropRotationDegrees, cropAspectRatioValue: this.chromeState.editorCropAspectRatio,
       histogramBins: this.previewState.histogramBins,
       histogramRedBins: this.previewState.histogramRedBins, histogramGreenBins: this.previewState.histogramGreenBins,
       histogramBlueBins: this.previewState.histogramBlueBins, histogramRedMean: this.previewState.histogramRedMean,
@@ -1764,16 +1765,15 @@ struct Index {
         this.editorAdjustmentPageController.resetSection(
           this.editorAdjustmentPageBridge(), this.chromeState.editorDockGroup !== 'crop'
         );
-        this.chromeState.editorAdjustmentUiNonce += 1;
+        this.chromeState.editorAdjustmentUiNonce += 1; if (this.chromeState.editorDockGroup === 'crop') this.chromeState.editorCropAspectRatio = 0;
       },
       onResetAll: () => { this.editorAdjustmentPageController.resetAll(this.editorAdjustmentPageBridge()); this.chromeState.editorAdjustmentUiNonce += 1; },
       onApplyCropRatio: (width: number, height: number) => {
-        this.ensureCropDraft();
-        this.editorAdjustmentPageController.applyCropRatio(this.editorAdjustmentPageBridge(), width, height);
-        this.chromeState.editorAdjustmentUiNonce += 1;
+        this.ensureCropDraft(); this.chromeState.editorCropAspectRatio = width > 0 && height > 0 ? width / height : 0;
+        this.editorAdjustmentPageController.applyCropRatio(this.editorAdjustmentPageBridge(), width, height); this.chromeState.editorAdjustmentUiNonce += 1;
       },
-      onApplyCrop: () => this.applyCropDraft(true),
-      onCancelCrop: () => this.cancelCropDraft(true)
+      onSetCropFree: () => { this.chromeState.editorCropAspectRatio = 0; this.chromeState.editorStatusMessage = '已切换为自由裁切'; },
+      onApplyCrop: () => this.applyCropDraft(true), onCancelCrop: () => this.cancelCropDraft(true)
     })
   }
 

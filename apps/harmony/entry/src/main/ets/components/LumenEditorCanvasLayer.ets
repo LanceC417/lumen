@@ -2,6 +2,7 @@ import { image } from '@kit.ImageKit';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { EditorCanvasInteractiveState } from '../models/EditorCanvasInteractiveState';
 import { EditorLayer } from '../models/EditorSession';
+import { LumenEditorCropOverlay } from './LumenEditorCropOverlay';
 
 /**
  * 画布图层视图只负责像素节点常驻、GPU 交互预览和图层手势。
@@ -318,6 +319,17 @@ export interface LumenEditorCanvasSurfaceState {
   importCanChooseWait: boolean;
   importCancelRequested: boolean;
   hasTransparentContent: boolean;
+  cropEditing: boolean;
+  cropLeft: number;
+  cropTop: number;
+  cropRight: number;
+  cropBottom: number;
+  cropSourceAspect: number;
+  cropTargetAspect: number;
+  cropImageX: number;
+  cropImageY: number;
+  cropImageWidth: number;
+  cropImageHeight: number;
 }
 
 /** 画布只上报语义动作，不直接依赖页面、会话服务或持久化实现。 */
@@ -355,6 +367,8 @@ export interface LumenEditorCanvasActions {
   onCancelPreview: () => void;
   onCancelImport: () => void;
   onContinueImport: () => void;
+  onCropFrameChange: (left: number, top: number, right: number, bottom: number) => void;
+  onCropFrameCommit: () => void;
 }
 
 /**
@@ -399,7 +413,9 @@ export struct LumenEditorCanvasSurface {
     onRetryPreview: (): void => {},
     onCancelPreview: (): void => {},
     onCancelImport: (): void => {},
-    onContinueImport: (): void => {}
+    onContinueImport: (): void => {},
+    onCropFrameChange: (_left: number, _top: number, _right: number, _bottom: number): void => {},
+    onCropFrameCommit: (): void => {}
   };
 
   private tokens(): LumenThemeTokens {
@@ -463,7 +479,8 @@ export struct LumenEditorCanvasSurface {
       exactPreviewUri: presentation.exactPreviewUri,
       exactPreviewPixelMap: presentation.exactPreviewPixelMap,
       exactPreviewFrameKey: presentation.exactPreviewFrameKey,
-      showExactPreview: presentation.showExactPreview,
+      // 裁切框必须覆盖未裁切的完整画面；否则已生成的几何帧会被再次缩放，框与像素不再同坐标。
+      showExactPreview: presentation.showExactPreview && !this.state.cropEditing,
       liveBrightness: presentation.liveBrightness,
       liveContrast: presentation.liveContrast,
       liveSaturation: presentation.liveSaturation,
@@ -623,6 +640,24 @@ export struct LumenEditorCanvasSurface {
           .border({ width: 1, color: this.tokens().border })
           .position({ x: 280, y: 210 })
         }
+
+        if (this.state.cropEditing && this.state.hasImportedAsset) {
+          LumenEditorCropOverlay({
+            leftMargin: this.state.cropLeft,
+            topMargin: this.state.cropTop,
+            rightMargin: this.state.cropRight,
+            bottomMargin: this.state.cropBottom,
+            contentWidth: this.state.cropImageWidth,
+            contentHeight: this.state.cropImageHeight,
+            interactionScale: this.state.fitScale * this.state.viewportZoom,
+            sourceAspect: this.state.cropSourceAspect,
+            targetAspect: this.state.cropTargetAspect,
+            onFrameChange: (left: number, top: number, right: number, bottom: number): void =>
+              this.actions.onCropFrameChange(left, top, right, bottom),
+            onFrameCommit: (): void => this.actions.onCropFrameCommit()
+          })
+          .position({ x: this.state.cropImageX, y: this.state.cropImageY })
+        }
       }
       .width(900).height(600).backgroundColor(this.tokens().canvas)
       .scale({ x: this.state.fitScale * this.state.viewportZoom, y: this.state.fitScale * this.state.viewportZoom })
@@ -642,23 +677,24 @@ export struct LumenEditorCanvasSurface {
     .backgroundColor(this.tokens().canvas)
     .onClick(() => this.actions.onCanvasClick())
     .onTouch((event: TouchEvent) => this.actions.onCanvasTouch(event))
-    .onMouse((event: MouseEvent) => this.actions.onCanvasMouse(event))
-    .onAxisEvent((event: AxisEvent) => this.actions.onCanvasAxis(event))
+    .onMouse((event: MouseEvent) => { if (!this.state.cropEditing) this.actions.onCanvasMouse(event); })
+    .onAxisEvent((event: AxisEvent) => { if (!this.state.cropEditing) this.actions.onCanvasAxis(event); })
     .bindContextMenu(this.contextMenu, ResponseType.RightClick)
     .gesture(
       GestureGroup(GestureMode.Parallel,
         // 浏览模式遵循系统照片应用：单指平移视口、双指缩放。图层变换仅由显式工具触发，
         // 避免普通浏览手势误改图层并把照片移出画布。
         PanGesture({ fingers: 1, direction: PanDirection.All })
-          .onActionStart((event: GestureEvent) => this.actions.onPanStart(event))
-          .onActionUpdate((event: GestureEvent) => this.actions.onPanUpdate(event))
-          .onActionEnd(() => this.actions.onPanEnd())
-          .onActionCancel(() => this.actions.onPanCancel()),
+          .onActionStart((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPanStart(event); })
+          .onActionUpdate((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPanUpdate(event); })
+          .onActionEnd(() => { if (!this.state.cropEditing) this.actions.onPanEnd(); })
+          .onActionCancel(() => { if (!this.state.cropEditing) this.actions.onPanCancel(); }),
         PinchGesture({ fingers: 2, distance: 5 })
-          .onActionStart(() => this.actions.onPinchStart())
-          .onActionUpdate((event: GestureEvent) => this.actions.onPinchUpdate(event))
-          .onActionEnd(() => this.actions.onPinchEnd()),
-        TapGesture({ fingers: 1, count: 2 }).onAction(() => this.actions.onDoubleTap())
+          .onActionStart(() => { if (!this.state.cropEditing) this.actions.onPinchStart(); })
+          .onActionUpdate((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPinchUpdate(event); })
+          .onActionEnd(() => { if (!this.state.cropEditing) this.actions.onPinchEnd(); }),
+        TapGesture({ fingers: 1, count: 2 })
+          .onAction(() => { if (!this.state.cropEditing) this.actions.onDoubleTap(); })
       )
     )
   }

@@ -25,6 +25,21 @@ import { EditorPageQuery } from './EditorPageQuery';
 
 /** 编辑画布的只读展示投影，不执行文件、历史或渲染副作用。 */
 export class EditorCanvasPageViewModel {
+  private static cropSourceAspect(session: EditorSession): number {
+    const selected = EditorPageQuery.layer(session, session.selectedLayerId);
+    if (selected === undefined) return 1.5;
+    let width = selected.rasterWidth === undefined ? selected.width : selected.rasterWidth;
+    let height = selected.rasterHeight === undefined ? selected.height : selected.rasterHeight;
+    const imported = session.document.importedAsset;
+    if (selected.assetUri === imported.uri && imported.pixelWidth !== undefined && imported.pixelHeight !== undefined) {
+      width = imported.pixelWidth;
+      height = imported.pixelHeight;
+    }
+    let aspect = Math.max(1, width) / Math.max(1, height);
+    if (Math.abs(Math.round(selected.rotation / 90)) % 2 === 1) aspect = 1 / aspect;
+    return aspect;
+  }
+
   private static hasTransparentContent(session: EditorSession): boolean {
     for (let index = 0; index < session.document.layers.length; index += 1) {
       const layer = session.document.layers[index];
@@ -171,17 +186,21 @@ export class EditorCanvasPageViewModel {
     const structured = EditorPreviewCoordinator.hasStructuredLayers(session);
     // 基础调节始终有原始显示代理和 GPU 实时反馈；精确化在后台完成，不阻塞画布。
     const awaitingAdjustmentPreview = false;
+    const cropSourceAspect = EditorCanvasPageViewModel.cropSourceAspect(session);
+    const cropImageWidth = cropSourceAspect >= 1.5 ? 900 : 600 * cropSourceAspect;
+    const cropImageHeight = cropSourceAspect >= 1.5 ? 900 / cropSourceAspect : 600;
     return {
       isDarkMode,
       presentations: EditorCanvasPageViewModel.presentations(session, preview),
       compositePreviewUri: EditorPageQuery.displayImageUri(preview.canvasCompositePreviewUri),
-      showCompositePreview: preview.canvasCompositePreviewUri !== '' && !preview.previewUnadjustedColor &&
+      showCompositePreview: chrome.editorDockGroup !== 'crop' && preview.canvasCompositePreviewUri !== '' &&
+        !preview.previewUnadjustedColor &&
         (!preview.canvasCompositePreviewStale || structured),
       compositePreviewStale: preview.canvasCompositePreviewStale,
       requiresCompositePreview: structured,
       previewPhase: preview.canvasPreviewPhase,
       previewMessage: preview.canvasPreviewMessage,
-      awaitingCompositePreview: structured && !preview.previewUnadjustedColor &&
+      awaitingCompositePreview: chrome.editorDockGroup !== 'crop' && structured && !preview.previewUnadjustedColor &&
         (preview.canvasPreviewPhase === 'resolvingSource' || preview.canvasPreviewPhase === 'renderingPreview'),
       awaitingAdjustmentPreview,
       hasImportedAsset: session.document.hasImportedAsset,
@@ -212,7 +231,18 @@ export class EditorCanvasPageViewModel {
       importCanCancel: project.importCanCancel,
       importCanChooseWait: project.importCanChooseWait,
       importCancelRequested: project.importCancelRequested,
-      hasTransparentContent: EditorCanvasPageViewModel.hasTransparentContent(session)
+      hasTransparentContent: EditorCanvasPageViewModel.hasTransparentContent(session),
+      cropEditing: chrome.editorDockGroup === 'crop',
+      cropLeft: chrome.editorCropLeftPercent / 100,
+      cropTop: chrome.editorCropTopPercent / 100,
+      cropRight: chrome.editorCropRightPercent / 100,
+      cropBottom: chrome.editorCropBottomPercent / 100,
+      cropSourceAspect,
+      cropTargetAspect: chrome.editorCropAspectRatio,
+      cropImageX: (900 - cropImageWidth) / 2,
+      cropImageY: (600 - cropImageHeight) / 2,
+      cropImageWidth,
+      cropImageHeight
     };
   }
 
