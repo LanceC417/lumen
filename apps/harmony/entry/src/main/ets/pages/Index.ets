@@ -1054,7 +1054,6 @@ struct Index {
     this.chromeState.editorInspectorVisible = true;
     this.selectEditorPanel('检查器');
   }
-
   private ensureCropDraft(): void {
     if (this.cropDraftBase === undefined) {
       this.cropDraftBase = EditorSessionService.cloneSession(this.editorSession);
@@ -1063,6 +1062,7 @@ struct Index {
   private applyCropDraft(persist: boolean = true): void {
     const base = this.cropDraftBase;
     if (base === undefined) return;
+    this.editorAdjustmentPageController.syncSinglePhotoDocumentToCrop(this.editorAdjustmentPageBridge());
     this.cropDraftBase = undefined;
     if (this.editorDocumentPageController.documentSignature(this.editorSession) ===
       this.editorDocumentPageController.documentSignature(base)) {
@@ -1773,7 +1773,7 @@ struct Index {
         this.editorAdjustmentPageController.applyCropRatio(this.editorAdjustmentPageBridge(), width, height); this.chromeState.editorAdjustmentUiNonce += 1;
       },
       onSetCropFree: () => { this.chromeState.editorCropAspectRatio = 0; this.chromeState.editorStatusMessage = '已切换为自由裁切'; },
-      onApplyCrop: () => this.applyCropDraft(true), onCancelCrop: () => this.cancelCropDraft(true)
+      onApplyCrop: () => { this.applyCropDraft(true); this.editorAdjustmentPageController.exitCropEditing(this.editorAdjustmentPageBridge()); }, onCancelCrop: () => { this.cancelCropDraft(false); this.editorAdjustmentPageController.exitCropEditing(this.editorAdjustmentPageBridge()); }
     })
   }
 

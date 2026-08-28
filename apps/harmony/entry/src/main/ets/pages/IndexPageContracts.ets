@@ -76,6 +76,8 @@ export interface AdjustmentPreviewEntry {
   pixelMap?: image.PixelMap;
   frameKey: string;
   version: number;
+  width: number;
+  height: number;
   /** 精确帧只在参数签名仍匹配时覆盖实时代理，避免显示上一组参数。 */
   signature: string;
   histogram?: LuminanceHistogram;

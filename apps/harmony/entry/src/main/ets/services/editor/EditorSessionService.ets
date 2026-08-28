@@ -1513,6 +1513,26 @@ export class EditorSessionService {
     };
   }
 
+  /** 裁切提交时同步文档像素边界；源素材尺寸仍保留在 importedAsset / rasterWidth 中。 */
+  static setDocumentDimensions(session: EditorSession, width: number, height: number): EditorSession {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return session;
+    const nextWidth = Math.max(1, Math.round(width));
+    const nextHeight = Math.max(1, Math.round(height));
+    if (session.document.width === nextWidth && session.document.height === nextHeight) return session;
+    const nextDocument = EditorSessionService.copyDocument(session.document);
+    nextDocument.width = nextWidth;
+    nextDocument.height = nextHeight;
+    return {
+      document: nextDocument,
+      viewport: EditorSessionService.copyViewport(session.viewport),
+      selectedLayerId: session.selectedLayerId,
+      selectedLayerIds: EditorSessionService.copySelectedLayerIds(session),
+      activeTool: session.activeTool,
+      activePanel: session.activePanel,
+      dirty: true
+    };
+  }
+
   static cloneSession(session: EditorSession): EditorSession {
     const document = EditorSessionService.copyDocument(session.document);
     document.importedAsset = EditorSessionService.copyImportedAsset(session.document.importedAsset);

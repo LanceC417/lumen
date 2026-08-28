@@ -244,6 +244,7 @@ export class AdjustmentPreviewService {
     AdjustmentPreviewService.validateRequest(layer, targetLongestEdge, token);
     const request = AdjustmentPreviewService.registerRequest(layer.id, token.version);
     let createdPixelMap: image.PixelMap | undefined = undefined;
+    let createdPreviewUri: string = '';
     try {
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
       const previewSourceUri = AdjustmentPreviewService.previewSourceUri(layer);
@@ -321,12 +322,18 @@ export class AdjustmentPreviewService {
         pixels, previewWidth, previewHeight
       );
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
-      const publishedPixelMap = createdPixelMap;
+      // Native PixelMap passed through nested @Prop objects is not a reliable ArkUI image source on
+      // every HarmonyOS build. Publish a completed PNG URI so the exact frame never falls back to the
+      // uncropped display proxy and stretch the full photograph into the crop bounds.
+      createdPreviewUri = await AdjustmentPreviewService.writePreviewPng(
+        context, createdPixelMap, layer.id, request.requestId
+      );
+      AdjustmentPreviewService.assertCurrent(layer.id, request, token);
+      try { await createdPixelMap.release(); } catch (_releaseError) {}
       createdPixelMap = undefined;
       return {
-        uri: '',
-        pixelMap: publishedPixelMap,
-        frameKey: `memory-${request.requestId}`,
+        uri: createdPreviewUri,
+        frameKey: `file-${request.requestId}`,
         width: previewWidth,
         height: previewHeight,
         sourceUri: layer.assetUri,
@@ -339,6 +346,7 @@ export class AdjustmentPreviewService {
       if (createdPixelMap !== undefined) {
         try { await createdPixelMap.release(); } catch (_releaseError) {}
       }
+      if (createdPreviewUri !== '') AdjustmentPreviewService.removeFileIfPresent(createdPreviewUri);
       if ((error as AdjustmentPreviewError).code !== undefined) {
         throw error as AdjustmentPreviewError;
       }
@@ -818,6 +826,36 @@ export class AdjustmentPreviewService {
         `无法创建内存精调帧：${(error as Error).message}`,
         true
       );
+    }
+  }
+
+  private static async writePreviewPng(context: common.Context, pixelMap: image.PixelMap,
+    layerId: string, requestId: string): Promise<string> {
+    const directory = AdjustmentPreviewService.directory(context);
+    if (!fileIo.accessSync(directory)) fileIo.mkdirSync(directory);
+    const path = `${directory}/preview-${AdjustmentPreviewService.safeSegment(layerId)}-${requestId}.png`;
+    let target: fileIo.File | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    try {
+      target = fileIo.openSync(
+        path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+      );
+      packer = image.createImagePacker();
+      await packer.packToFile(pixelMap, target.fd, { format: 'image/png', quality: 100 });
+      if (fileIo.statSync(path).size <= 8) throw new Error('精确预览编码结果为空');
+      return path;
+    } catch (error) {
+      AdjustmentPreviewService.removeFileIfPresent(path);
+      throw new AdjustmentPreviewError(
+        'PREVIEW_ENCODE_FAILED', `无法发布精确预览：${(error as Error).message}`
+      );
+    } finally {
+      if (target !== undefined) {
+        try { fileIo.closeSync(target); } catch (_closeError) {}
+      }
+      if (packer !== undefined) {
+        try { await packer.release(); } catch (_releaseError) {}
+      }
     }
   }
 

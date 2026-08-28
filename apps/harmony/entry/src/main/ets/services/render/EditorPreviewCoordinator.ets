@@ -84,7 +84,7 @@ export class EditorPreviewCoordinator {
     }
   }
 
-  static adjustmentSignature(layer: EditorLayer, documentVersion: number): string {
+  static adjustmentSignature(layer: EditorLayer, _documentVersion: number): string {
     try {
       return JSON.stringify({
         assetUri: layer.assetUri,
@@ -104,7 +104,9 @@ export class EditorPreviewCoordinator {
         maskDensity: layer.maskDensity
       });
     } catch (_error) {
-      return `${layer.id}-${documentVersion}`;
+      // documentVersion 会在自动保存时递增，但保存本身没有改变任何像素参数。
+      // 精确帧只由图层源和渲染参数决定，不能因此把刚完成的裁切帧误判为过期。
+      return `${layer.id}-${layer.assetUri}-${layer.displayAssetUri === undefined ? '' : layer.displayAssetUri}`;
     }
   }
 
@@ -366,7 +368,9 @@ export class EditorPreviewCoordinator {
         hostContext, layer, longestEdge, token,
         EditorPreviewCoordinator.previewPriority(session, layer, profile)
       );
-      hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'render completed exposure=%{public}s', String(layer.exposure));
+      hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
+        'render completed exposure=%{public}s size=%{public}dx%{public}d',
+        String(layer.exposure), result.width, result.height);
       if (token.cancelled || this.adjustmentTokens.get(layerId) !== token) {
         await EditorPreviewCoordinator.releaseResult(result);
         return;

@@ -16,6 +16,11 @@ export interface CropMargins {
   bottom: number;
 }
 
+export interface CropOutputSize {
+  width: number;
+  height: number;
+}
+
 export type CropFrameHandle =
   'move' | 'left' | 'top' | 'right' | 'bottom' |
   'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -41,6 +46,26 @@ export function cropMarginsFromFrame(frame: CropFrame): CropMargins {
     top: normalized.top,
     right: 1 - normalized.right,
     bottom: 1 - normalized.bottom
+  };
+}
+
+/**
+ * 应用裁切后的文档像素尺寸。旋转发生在裁切之后，因此非零角度使用旋转外接矩形；
+ * 这样编辑画布、项目尺寸和最终导出不会继续沿用原图宽高比而产生留白。
+ */
+export function cropOutputSize(sourceWidth: number, sourceHeight: number,
+  margins: CropMargins, rotationDegrees: number = 0): CropOutputSize {
+  const safeWidth = Math.max(1, Number.isFinite(sourceWidth) ? sourceWidth : 1);
+  const safeHeight = Math.max(1, Number.isFinite(sourceHeight) ? sourceHeight : 1);
+  const frame = cropFrameFromMargins(margins);
+  const croppedWidth = safeWidth * (frame.right - frame.left);
+  const croppedHeight = safeHeight * (frame.bottom - frame.top);
+  const radians = (Number.isFinite(rotationDegrees) ? rotationDegrees : 0) * Math.PI / 180;
+  const cosine = Math.abs(Math.cos(radians));
+  const sine = Math.abs(Math.sin(radians));
+  return {
+    width: Math.max(1, Math.round(croppedWidth * cosine + croppedHeight * sine)),
+    height: Math.max(1, Math.round(croppedWidth * sine + croppedHeight * cosine))
   };
 }
 
@@ -141,4 +166,3 @@ export function resizeCropFrame(frame: CropFrame, handle: CropFrameHandle,
     centeredRatioFrame(source, width, height, horizontalAnchor, verticalAnchor), minimumSize
   );
 }
-

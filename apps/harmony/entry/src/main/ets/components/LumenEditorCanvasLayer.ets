@@ -17,7 +17,16 @@ export struct LumenEditorCanvasLayer {
   @Prop exactPreviewUri: string = '';
   @Prop exactPreviewPixelMap?: image.PixelMap = undefined;
   @Prop exactPreviewFrameKey: string = '';
+  @Prop exactPreviewWidth: number = 0;
+  @Prop exactPreviewHeight: number = 0;
   @Prop showExactPreview: boolean = false;
+  @Prop showCropProxy: boolean = false;
+  @Prop cropProxyUri: string = '';
+  @Prop cropSourceAspect: number = 1.5;
+  @Prop cropLeft: number = 0;
+  @Prop cropTop: number = 0;
+  @Prop cropRight: number = 0;
+  @Prop cropBottom: number = 0;
   @Prop liveBrightness: number = 1;
   @Prop liveContrast: number = 1;
   @Prop liveSaturation: number = 1;
@@ -73,6 +82,73 @@ export struct LumenEditorCanvasLayer {
     return this.exactPreviewPixelMap === undefined ? this.exactPreviewUri : this.exactPreviewPixelMap;
   }
 
+  private exactFrameWidth(): number {
+    if (this.exactPreviewWidth <= 0 || this.exactPreviewHeight <= 0) return this.layer.width;
+    const sourceAspect = this.exactPreviewWidth / this.exactPreviewHeight;
+    const layerAspect = this.layer.width / Math.max(1, this.layer.height);
+    return sourceAspect >= layerAspect ? this.layer.width : this.layer.height * sourceAspect;
+  }
+
+  private exactFrameHeight(): number {
+    if (this.exactPreviewWidth <= 0 || this.exactPreviewHeight <= 0) return this.layer.height;
+    const sourceAspect = this.exactPreviewWidth / this.exactPreviewHeight;
+    const layerAspect = this.layer.width / Math.max(1, this.layer.height);
+    return sourceAspect >= layerAspect ? this.layer.width / sourceAspect : this.layer.height;
+  }
+
+  private exactFrameX(): number { return (this.layer.width - this.exactFrameWidth()) / 2; }
+  private exactFrameY(): number { return (this.layer.height - this.exactFrameHeight()) / 2; }
+
+  private proxySourceWidth(): number {
+    return this.cropSourceAspect >= this.layer.width / Math.max(1, this.layer.height)
+      ? this.layer.width : this.layer.height * this.cropSourceAspect;
+  }
+
+  private proxySourceHeight(): number {
+    return this.cropSourceAspect >= this.layer.width / Math.max(1, this.layer.height)
+      ? this.layer.width / this.cropSourceAspect : this.layer.height;
+  }
+
+  private proxyFrameWidth(): number {
+    const aspect = this.cropSourceAspect * Math.max(0.04, 1 - this.cropLeft - this.cropRight) /
+      Math.max(0.04, 1 - this.cropTop - this.cropBottom);
+    return aspect >= this.layer.width / Math.max(1, this.layer.height)
+      ? this.layer.width : this.layer.height * aspect;
+  }
+
+  private proxyFrameHeight(): number {
+    const aspect = this.cropSourceAspect * Math.max(0.04, 1 - this.cropLeft - this.cropRight) /
+      Math.max(0.04, 1 - this.cropTop - this.cropBottom);
+    return aspect >= this.layer.width / Math.max(1, this.layer.height)
+      ? this.layer.width / aspect : this.layer.height;
+  }
+
+  private proxyScale(): number {
+    const croppedWidth = this.proxySourceWidth() * Math.max(0.04, 1 - this.cropLeft - this.cropRight);
+    return this.proxyFrameWidth() / Math.max(1, croppedWidth);
+  }
+
+  @Builder
+  private cropProxyContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Image(this.cropProxyUri)
+        .width(this.proxySourceWidth() * this.proxyScale())
+        .height(this.proxySourceHeight() * this.proxyScale()).objectFit(ImageFit.Fill)
+        .interpolation(ImageInterpolation.High).syncLoad(true)
+        .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
+        .saturate(this.displayedSaturation()).colorFilter(this.liveFilter()).blur(this.displayedBlur())
+        .position({
+          x: -this.cropLeft * this.proxySourceWidth() * this.proxyScale(),
+          y: -this.cropTop * this.proxySourceHeight() * this.proxyScale()
+        })
+    }
+    .width(this.proxyFrameWidth()).height(this.proxyFrameHeight()).clip(true)
+    .position({
+      x: (this.layer.width - this.proxyFrameWidth()) / 2,
+      y: (this.layer.height - this.proxyFrameHeight()) / 2
+    })
+  }
+
   @Builder
   private imageContent() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -81,48 +157,54 @@ export struct LumenEditorCanvasLayer {
         .width(900).height(600).objectFit(ImageFit.Contain).interpolation(ImageInterpolation.High).syncLoad(true)
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation()).colorFilter(this.liveFilter()).blur(this.displayedBlur())
-        .backgroundColor(Color.Transparent)
+        .backgroundColor(Color.Transparent).opacity(this.showExactPreview || this.showCropProxy ? 0 : 1)
         .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
 
-      // 精确帧是已经解码完成的内存 PixelMap；底图常驻，换帧时不再等待文件编码/读取。
+      if (this.showCropProxy && !this.showExactPreview) this.cropProxyContent()
+
+      // 精确帧在发布前已经完整生成；轻量代理常驻，换帧时不会先回退到完整原图。
       Image(this.exactPreviewSource())
-        .width(900).height(600).objectFit(ImageFit.Contain).interpolation(ImageInterpolation.High)
+        .width(this.exactFrameWidth()).height(this.exactFrameHeight()).objectFit(ImageFit.Fill)
+        .interpolation(ImageInterpolation.High)
         .alt(this.basePreviewUri).syncLoad(false)
         // 拖动阶段如果已有精确帧，就在该帧上叠加相对 GPU 增量；不再先闪回原始代理。
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation()).colorFilter(this.liveFilter()).blur(this.displayedBlur())
         .backgroundColor(Color.Transparent).opacity(this.showExactPreview ? 1 : 0)
-        .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
+        .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
       Image(this.exactPreviewSource())
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(false)
+        .width(this.exactFrameWidth()).height(this.exactFrameHeight()).objectFit(ImageFit.Fill)
+        .alt(this.basePreviewUri).syncLoad(false)
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(1 + this.glow * 0.1).opacity(Math.min(0.42, this.glow / 240))
         .visibility(this.glow > 0 ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
-        .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
+        .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
       Image(this.exactPreviewSource())
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(false)
+        .width(this.exactFrameWidth()).height(this.exactFrameHeight()).objectFit(ImageFit.Fill)
+        .alt(this.basePreviewUri).syncLoad(false)
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(2 + this.highlightBloom * 0.08).opacity(Math.min(0.3, this.highlightBloom / 300))
         .visibility(this.highlightBloom > 0 ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
-        .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
+        .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
       Image(this.exactPreviewSource())
-        .width(900).height(600).objectFit(ImageFit.Contain).alt(this.basePreviewUri).syncLoad(false)
+        .width(this.exactFrameWidth()).height(this.exactFrameHeight()).objectFit(ImageFit.Fill)
+        .alt(this.basePreviewUri).syncLoad(false)
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(0.5 + this.gradientSmoothing * 0.025)
         .opacity(Math.min(0.2, this.gradientSmoothing / 500))
         .visibility(this.gradientSmoothing > 0 ? Visibility.Visible : Visibility.None)
-        .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
+        .position({ x: this.exactFrameX(), y: this.exactFrameY() })
     }
     .width(this.layer.width).height(this.layer.height).clip(true)
   }
@@ -267,7 +349,16 @@ export interface LumenEditorCanvasPresentation {
   exactPreviewUri: string;
   exactPreviewPixelMap?: image.PixelMap;
   exactPreviewFrameKey: string;
+  exactPreviewWidth: number;
+  exactPreviewHeight: number;
   showExactPreview: boolean;
+  showCropProxy: boolean;
+  cropProxyUri: string;
+  cropSourceAspect: number;
+  cropLeft: number;
+  cropTop: number;
+  cropRight: number;
+  cropBottom: number;
   liveBrightness: number;
   liveContrast: number;
   liveSaturation: number;
@@ -479,8 +570,17 @@ export struct LumenEditorCanvasSurface {
       exactPreviewUri: presentation.exactPreviewUri,
       exactPreviewPixelMap: presentation.exactPreviewPixelMap,
       exactPreviewFrameKey: presentation.exactPreviewFrameKey,
+      exactPreviewWidth: presentation.exactPreviewWidth,
+      exactPreviewHeight: presentation.exactPreviewHeight,
       // 裁切框必须覆盖未裁切的完整画面；否则已生成的几何帧会被再次缩放，框与像素不再同坐标。
       showExactPreview: presentation.showExactPreview && !this.state.cropEditing,
+      showCropProxy: presentation.showCropProxy && !this.state.cropEditing,
+      cropProxyUri: presentation.cropProxyUri,
+      cropSourceAspect: presentation.cropSourceAspect,
+      cropLeft: presentation.cropLeft,
+      cropTop: presentation.cropTop,
+      cropRight: presentation.cropRight,
+      cropBottom: presentation.cropBottom,
       liveBrightness: presentation.liveBrightness,
       liveContrast: presentation.liveContrast,
       liveSaturation: presentation.liveSaturation,

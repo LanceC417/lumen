@@ -3,7 +3,7 @@ import {
   LumenEditorAdjustmentValues
 } from '../components/LumenEditorAdjustmentPanel';
 import { LayerLutSettings } from '../models/CubeLut';
-import { EditorSession } from '../models/EditorSession';
+import { EditorLayer, EditorSession } from '../models/EditorSession';
 import {
   BrownConradyCorrection,
   GeometryCrop,
@@ -13,7 +13,7 @@ import {
 } from '../models/GeometryContracts';
 import { EditorAdjustmentController } from '../services/editor/EditorAdjustmentController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
-import { cropFrameFromMargins, cropMarginsFromFrame } from '../models/CropFrameMath';
+import { cropFrameFromMargins, cropMarginsFromFrame, cropOutputSize } from '../models/CropFrameMath';
 import { EditorPageQuery } from './EditorPageQuery';
 import { EditorChromePageState } from './IndexPageState';
 
@@ -28,6 +28,11 @@ export interface EditorAdjustmentPageBridge {
   requestInteractivePreview: () => void;
   requestInteractiveGeometryPreview: () => void;
   selectedNeedsRasterPreview: () => boolean;
+}
+
+interface CropSourceSize {
+  width: number;
+  height: number;
 }
 
 /**
@@ -236,8 +241,9 @@ export class EditorAdjustmentPageController {
     const session = bridge.getSession();
     const layer = EditorPageQuery.layer(session, session.selectedLayerId);
     if (layer === undefined || !this.canEdit(bridge, layer.id)) return;
-    const sourceWidth = Math.max(1, layer.rasterWidth === undefined ? layer.width : layer.rasterWidth);
-    const sourceHeight = Math.max(1, layer.rasterHeight === undefined ? layer.height : layer.rasterHeight);
+    const source = this.cropSourceSize(session, layer);
+    const sourceWidth = source.width;
+    const sourceHeight = source.height;
     const normalizedRotation = Math.abs(Math.round(layer.rotation / 90)) % 2;
     const rotatedWidth = normalizedRotation === 1 ? sourceHeight : sourceWidth;
     const rotatedHeight = normalizedRotation === 1 ? sourceWidth : sourceHeight;
@@ -307,6 +313,41 @@ export class EditorAdjustmentPageController {
       bridge.chrome.editorCropBottomPercent / 100, false);
   }
 
+  /**
+   * S0 单照片裁切同时改变文档像素边界。多图层工程仍只裁当前图层，避免一个图层
+   * 未经确认就破坏其他图层的画布坐标；后续图层阶段再提供独立“裁切画布”命令。
+   */
+  syncSinglePhotoDocumentToCrop(bridge: EditorAdjustmentPageBridge): void {
+    const session = bridge.getSession();
+    const layer = EditorPageQuery.layer(session, session.selectedLayerId);
+    if (layer === undefined || layer.assetUri.trim() === '') return;
+    let rasterLayerCount = 0;
+    for (let index = 0; index < session.document.layers.length; index += 1) {
+      if (session.document.layers[index].assetUri.trim() !== '') rasterLayerCount += 1;
+    }
+    if (rasterLayerCount !== 1) return;
+    const geometry = EditorSessionService.getLayerGeometry(session, layer.id);
+    const margins = cropMarginsFromFrame(cropFrameFromMargins({
+      left: geometry.crop === undefined || geometry.crop.left === undefined ? 0 : geometry.crop.left,
+      top: geometry.crop === undefined || geometry.crop.top === undefined ? 0 : geometry.crop.top,
+      right: geometry.crop === undefined || geometry.crop.right === undefined ? 0 : geometry.crop.right,
+      bottom: geometry.crop === undefined || geometry.crop.bottom === undefined ? 0 : geometry.crop.bottom
+    }));
+    const source = this.cropSourceSize(session, layer);
+    const output = cropOutputSize(source.width, source.height, margins, layer.rotation);
+    bridge.updateSession(EditorSessionService.setDocumentDimensions(session, output.width, output.height), false);
+  }
+
+  /** 应用或取消都结束模态裁切会话并回到基础调整，不让遮罩继续覆盖已提交结果。 */
+  exitCropEditing(bridge: EditorAdjustmentPageBridge): void {
+    bridge.chrome.editorDockGroup = 'adjust';
+    bridge.chrome.editorAdjustSection = 'tone';
+    bridge.chrome.editorDockExpanded = false;
+    bridge.chrome.editorInspectorVisible = true;
+    bridge.chrome.editorCropAspectRatio = 0;
+    bridge.chrome.editorAdjustmentUiNonce += 1;
+  }
+
   syncCropValues(bridge: EditorAdjustmentPageBridge): void {
     const session = bridge.getSession();
     const geometry = EditorSessionService.getLayerGeometry(session, session.selectedLayerId);
@@ -316,6 +357,20 @@ export class EditorAdjustmentPageController {
     bridge.chrome.editorCropRightPercent = (crop.right === undefined ? 0 : crop.right) * 100;
     bridge.chrome.editorCropBottomPercent = (crop.bottom === undefined ? 0 : crop.bottom) * 100;
     bridge.chrome.editorCropRotationDegrees = EditorPageQuery.selectedNumber(session, 'rotation');
+  }
+
+  private cropSourceSize(session: EditorSession, layer: EditorLayer): CropSourceSize {
+    const imported = session.document.importedAsset;
+    if (layer.assetUri === imported.uri && imported.pixelWidth !== undefined && imported.pixelHeight !== undefined &&
+      imported.pixelWidth > 0 && imported.pixelHeight > 0) {
+      return { width: imported.pixelWidth, height: imported.pixelHeight };
+    }
+    return {
+      width: Math.max(1, layer.rasterWidth === undefined ?
+        (session.document.width > 0 ? session.document.width : layer.width) : layer.rasterWidth),
+      height: Math.max(1, layer.rasterHeight === undefined ?
+        (session.document.height > 0 ? session.document.height : layer.height) : layer.rasterHeight)
+    };
   }
 
   private canEdit(bridge: EditorAdjustmentPageBridge, layerId: string): boolean {

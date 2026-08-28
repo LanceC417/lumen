@@ -524,6 +524,8 @@ export class EditorDocumentPageController {
         pixelMap: result.pixelMap,
         frameKey: result.frameKey,
         version: result.version,
+        width: result.width,
+        height: result.height,
         signature,
         histogram: result.histogram
       });

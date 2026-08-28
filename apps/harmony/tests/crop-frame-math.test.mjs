@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import {
   cropFrameFromMargins,
   cropMarginsFromFrame,
+  cropOutputSize,
   moveCropFrame,
   resizeCropFrame
 } from '../entry/src/main/ets/models/CropFrameMath.ts';
@@ -41,5 +42,14 @@ describe('画布裁切框数学', () => {
     assert.ok(Math.abs(normalizedWidth * 1.5 / normalizedHeight - 1) < 1e-9);
     assert.ok(Math.abs(resized.left - 0.1) < 1e-9);
     assert.ok(Math.abs(resized.top - 0.1) < 1e-9);
+  });
+
+  test('应用裁切同步改变文档像素尺寸并计入旋转后的外接范围', () => {
+    assert.deepEqual(cropOutputSize(4000, 3000, {
+      left: 0.1, top: 0.2, right: 0.15, bottom: 0.1
+    }), { width: 3000, height: 2100 });
+    assert.deepEqual(cropOutputSize(4000, 3000, {
+      left: 0.1, top: 0.2, right: 0.15, bottom: 0.1
+    }, 90), { width: 2100, height: 3000 });
   });
 });

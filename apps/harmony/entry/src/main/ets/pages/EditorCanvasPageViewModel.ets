@@ -3,6 +3,7 @@ import {
   LumenEditorCanvasSurfaceState
 } from '../components/LumenEditorCanvasLayer';
 import { EditorLayer, EditorSession, LayerAdjustments } from '../models/EditorSession';
+import { GeometryCrop } from '../models/GeometryContracts';
 import {
   EditorCanvasLiveEffects,
   resolveEditorCanvasLiveEffectDelta,
@@ -25,19 +26,22 @@ import { EditorPageQuery } from './EditorPageQuery';
 
 /** 编辑画布的只读展示投影，不执行文件、历史或渲染副作用。 */
 export class EditorCanvasPageViewModel {
-  private static cropSourceAspect(session: EditorSession): number {
-    const selected = EditorPageQuery.layer(session, session.selectedLayerId);
-    if (selected === undefined) return 1.5;
-    let width = selected.rasterWidth === undefined ? selected.width : selected.rasterWidth;
-    let height = selected.rasterHeight === undefined ? selected.height : selected.rasterHeight;
+  private static layerSourceAspect(session: EditorSession, layer: EditorLayer): number {
+    let width = layer.rasterWidth === undefined ? layer.width : layer.rasterWidth;
+    let height = layer.rasterHeight === undefined ? layer.height : layer.rasterHeight;
     const imported = session.document.importedAsset;
-    if (selected.assetUri === imported.uri && imported.pixelWidth !== undefined && imported.pixelHeight !== undefined) {
+    if (layer.assetUri === imported.uri && imported.pixelWidth !== undefined && imported.pixelHeight !== undefined) {
       width = imported.pixelWidth;
       height = imported.pixelHeight;
     }
     let aspect = Math.max(1, width) / Math.max(1, height);
-    if (Math.abs(Math.round(selected.rotation / 90)) % 2 === 1) aspect = 1 / aspect;
+    if (Math.abs(Math.round(layer.rotation / 90)) % 2 === 1) aspect = 1 / aspect;
     return aspect;
+  }
+
+  private static cropSourceAspect(session: EditorSession): number {
+    const selected = EditorPageQuery.layer(session, session.selectedLayerId);
+    return selected === undefined ? 1.5 : EditorCanvasPageViewModel.layerSourceAspect(session, selected);
   }
 
   private static hasTransparentContent(session: EditorSession): boolean {
@@ -153,6 +157,12 @@ export class EditorCanvasPageViewModel {
         );
       }
       const basePreviewUri = EditorCanvasPageViewModel.basePreviewUri(session, source);
+      const crop: GeometryCrop = source.geometry === undefined || source.geometry.crop === undefined
+        ? {} : source.geometry.crop;
+      const cropLeft = crop.left === undefined ? 0 : crop.left;
+      const cropTop = crop.top === undefined ? 0 : crop.top;
+      const cropRight = crop.right === undefined ? 0 : crop.right;
+      const cropBottom = crop.bottom === undefined ? 0 : crop.bottom;
       result.push({
         layer: source,
         basePreviewUri,
@@ -162,7 +172,19 @@ export class EditorCanvasPageViewModel {
           ? undefined : displayedExactPreview.pixelMap,
         exactPreviewFrameKey: displayedExactPreview === undefined
           ? `base-${source.id}` : displayedExactPreview.frameKey,
+        exactPreviewWidth: displayedExactPreview === undefined ? 0 : displayedExactPreview.width,
+        exactPreviewHeight: displayedExactPreview === undefined ? 0 : displayedExactPreview.height,
         showExactPreview: !preview.previewUnadjustedColor && displayedExactPreview !== undefined,
+        showCropProxy: !preview.previewUnadjustedColor && displayedExactPreview === undefined &&
+          source.id === session.selectedLayerId && cropLeft + cropTop + cropRight + cropBottom > 0.000001,
+        // displayAssetUri may already contain the committed crop; proxy from the immutable source so
+        // its crop coordinates match the later exact render and the picture does not jump between frames.
+        cropProxyUri: EditorPageQuery.displayImageUri(source.assetUri),
+        cropSourceAspect: EditorCanvasPageViewModel.layerSourceAspect(session, source),
+        cropLeft,
+        cropTop,
+        cropRight,
+        cropBottom,
         liveBrightness: liveEffects.brightness,
         liveContrast: liveEffects.contrast,
         liveSaturation: liveEffects.saturation,

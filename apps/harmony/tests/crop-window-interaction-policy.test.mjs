@@ -35,4 +35,32 @@ describe('裁切窗口交互策略', () => {
     assert.match(page, /onCropFrameCommit:[\s\S]*commitCropMargins/);
     assert.match(controller, /if \(requestPreview\) bridge\.requestInteractiveGeometryPreview\(\)/);
   });
+
+  test('应用和取消都结束裁切模式，应用同时同步文档边界', () => {
+    const page = readFileSync(new URL('pages/Index.ets', root), 'utf8');
+    const controller = readFileSync(new URL('pages/EditorAdjustmentPageController.ets', root), 'utf8');
+    const canvas = readFileSync(new URL('components/LumenEditorCanvasLayer.ets', root), 'utf8');
+    const coordinator = readFileSync(new URL('services/render/EditorPreviewCoordinator.ets', root), 'utf8');
+    const previewService = readFileSync(new URL('services/render/AdjustmentPreviewService.ets', root), 'utf8');
+    assert.match(controller, /exitCropEditing[\s\S]*editorDockGroup = 'adjust'/);
+    assert.match(page, /onApplyCrop:[^\n]*applyCropDraft\(true\)[^\n]*exitCropEditing/);
+    assert.match(page, /onCancelCrop:[^\n]*cancelCropDraft\(false\)[^\n]*exitCropEditing/);
+    assert.match(page, /syncSinglePhotoDocumentToCrop/);
+    assert.match(controller, /setDocumentDimensions\(session, output\.width, output\.height\)/);
+    assert.match(canvas, /opacity\(this\.showExactPreview \|\| this\.showCropProxy \? 0 : 1\)/,
+      '精确裁切帧显示后必须隐藏完整底图，避免被裁区域从底层透出');
+    assert.match(canvas, /exactPreviewWidth/);
+    assert.match(canvas, /width\(this\.exactFrameWidth\(\)\)\.height\(this\.exactFrameHeight\(\)\)/,
+      '裁切精确帧必须按真实输出宽高比布局，不能强制拉伸回 900×600');
+    assert.match(canvas, /showCropProxy && !this\.showExactPreview/,
+      '高清裁切帧生成期间必须立即展示轻量裁切代理，不能继续显示完整原图');
+    assert.match(canvas, /Image\(this\.cropProxyUri\)/,
+      '轻量裁切代理必须从原始资源取样，不能对已裁切 displayAssetUri 再裁一次');
+    assert.match(previewService, /writePreviewPng[\s\S]*frameKey: `file-/,
+      '精确裁切帧必须发布为 ArkUI 可稳定显示的本地 URI，不能回退到完整底图');
+    assert.match(canvas, /clip\(true\)[\s\S]*proxyFrameWidth/);
+    assert.match(coordinator, /adjustmentSignature\(layer: EditorLayer, _documentVersion: number\)/);
+    assert.doesNotMatch(coordinator, /return `\$\{layer\.id\}-\$\{documentVersion\}`/,
+      '自动保存只递增文档版本，不能让刚生成的裁切帧失效');
+  });
 });
