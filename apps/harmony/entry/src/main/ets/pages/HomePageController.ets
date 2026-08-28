@@ -41,7 +41,7 @@ export class HomePageController {
         updatedLabel: bridge.formatProjectDate(project.updatedAt),
         onRename: (name: string): void => bridge.renameProject(project.projectId, name),
         onDuplicate: (): void => bridge.duplicateProject(project.projectId),
-        onDelete: (): void => bridge.requestDeleteProject(project.projectId)
+        onRequestDelete: (): void => bridge.requestDeleteProject(project.projectId)
       });
     }
     return result;

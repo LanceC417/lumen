@@ -802,7 +802,7 @@ struct Index {
         this.projectPageController.duplicate(this.projectPageBridge(), projectId),
       renameProject: (projectId: string, name: string): void => this.projectPageController.rename(
         this.projectPageBridge(), projectId, name),
-      requestDeleteProject: (projectId: string): void => { this.projectState.pendingDeleteProjectId = projectId; },
+      requestDeleteProject: (projectId: string): void => { this.projectState.pendingDeleteProjectId = projectId; this.currentView = 'home-delete'; },
       openRecent: (): void => this.editorProjectLifecycleController.openRecent(this.editorProjectLifecycleBridge()),
       importFile: (): void => { void this.importPageController.file(this.importPageBridge()); },
       importGallery: (): void => { void this.importPageController.photo(this.importPageBridge()); },
@@ -1286,7 +1286,6 @@ struct Index {
   private getExportPreviewUri(): string {
     return EditorCanvasPageViewModel.exportPreviewUri(this.editorSession, this.previewState);
   }
-
   private editorAdjustmentPanelValues(): LumenEditorAdjustmentValues {
     return this.editorAdjustmentPageController.values(
       this.editorAdjustmentPageBridge(),
@@ -1412,6 +1411,7 @@ struct Index {
         contextualFailureContent: this.contextualFailureDialog,
         feedbackContent: this.feedbackDialog
       })
+      if (this.currentView === 'home-delete') this.deleteProjectDialog()
     }
     .width('100%')
     .height('100%')
@@ -2178,10 +2178,10 @@ struct Index {
       busy: this.projectState.projectDeleteBusy,
       onCancel: () => {
         if (!this.projectState.projectDeleteBusy) {
-          this.projectState.pendingDeleteProjectId = '';
+          this.projectState.pendingDeleteProjectId = ''; this.currentView = 'home';
         }
       },
-      onConfirm: () => this.confirmDeleteProject()
+      onConfirm: () => { this.currentView = 'home'; this.confirmDeleteProject(); }
     })
   }
 

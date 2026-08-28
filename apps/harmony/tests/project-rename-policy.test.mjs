@@ -18,7 +18,7 @@ describe('project rename safety contract', () => {
   });
 
   test('最近项目菜单提供触控可用的重命名编辑器', () => {
-    assert.match(home, /value: '重命名'/);
+    assert.match(home, /MenuItem\(\{ content: '重命名' \}\)/);
     assert.match(home, /TextInput\(\{ text: this\.nameDraft/);
     assert.match(home, /this\.onRename\(this\.nameDraft\)/);
     assert.match(home, /height\(48\)/);

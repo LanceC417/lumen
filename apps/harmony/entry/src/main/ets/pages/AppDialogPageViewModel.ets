@@ -55,7 +55,6 @@ export class AppDialogPageViewModel {
     if (workflow.showTemporalCandidateDialog) return 'temporal-candidate';
     if (workflow.showDeepSpaceInfo) return 'deep-space-info';
     if (workflow.selectedWorkflowKind !== '') return 'workflow-start';
-    if (project.pendingDeleteProjectId !== '') return 'delete-project';
     if (shell.showLeaveProjectDialog) return 'leave-project';
     if (raw.showRawDevelopmentDialog) return 'raw-development';
     if (shell.showNewCanvasDialog) return 'new-canvas';

@@ -206,18 +206,20 @@ export struct LumenHomeProjectTile {
   action: () => void = () => {};
   onRename: (name: string) => void = (_name: string): void => {};
   onDuplicate: () => void = (): void => {};
-  onDelete: () => void = (): void => {};
+  onRequestDelete: () => void = (): void => {};
 
   private tokens(): LumenThemeTokens {
     return resolveLumenTheme(this.isDarkMode);
   }
 
-  private projectMenu(): MenuElement[] {
-    return [
-      { value: '重命名', action: (): void => { this.nameDraft = this.projectName; this.renaming = true; } },
-      { value: '制作副本', action: (): void => this.onDuplicate() },
-      { value: '删除项目', action: (): void => this.onDelete() }
-    ];
+  @Builder
+  private projectMenu() {
+    Menu() {
+      MenuItem({ content: '重命名' })
+        .onClick(() => { this.nameDraft = this.projectName; this.renaming = true; })
+      MenuItem({ content: '制作副本' }).onClick(() => this.onDuplicate())
+      MenuItem({ content: '删除项目' }).onClick(() => this.onRequestDelete())
+    }
   }
 
   build() {
@@ -248,7 +250,7 @@ export struct LumenHomeProjectTile {
           .borderRadius(24)
           .backgroundColor('#66000000')
           .position({ x: 200, y: 8 })
-          .bindMenu(this.projectMenu(), { placement: Placement.BottomRight })
+          .bindMenu(this.projectMenu, { placement: Placement.BottomRight })
       }
       .width('100%')
       .height(128)
@@ -365,7 +367,7 @@ export interface LumenHomeProjectPresentation {
   updatedLabel: string;
   onRename: (name: string) => void;
   onDuplicate: () => void;
-  onDelete: () => void;
+  onRequestDelete: () => void;
 }
 
 export interface LumenHomeWorkflowPresentation {
@@ -570,7 +572,7 @@ export struct LumenHomeShell {
                   isDarkMode: this.isDarkMode, coverAssetUri: project.coverAssetUri,
                   raw: project.raw, projectName: project.projectName, layerCount: project.layerCount,
                   updatedLabel: project.updatedLabel, onRename: project.onRename,
-                  onDuplicate: project.onDuplicate, onDelete: project.onDelete,
+                  onDuplicate: project.onDuplicate, onRequestDelete: project.onRequestDelete,
                   action: (): void => this.onOpenProject(project.projectId)
                 })
               }, (project: LumenHomeProjectPresentation): string => project.reuseKey)
