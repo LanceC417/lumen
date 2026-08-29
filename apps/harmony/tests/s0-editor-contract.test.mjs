@@ -92,6 +92,21 @@ describe('S0 editor interaction contract', () => {
     assert.match(panelSource,
       /const gestureBase = mode !== SliderChangeMode\.Click[\s\S]{0,260}const changed = Math\.abs\(nextValue - gestureBase\)[\s\S]{0,100}completed && changed/,
       'a vertical scroll or released no-op must not create an adjustment history node');
+    for (const field of ['texture', 'clarity', 'dehaze', 'sharpening', 'noiseReduction',
+      'vignette', 'glow', 'highlightBloom', 'gradientSmoothing', 'geometryK1', 'geometryK2',
+      'geometryK3', 'geometryP1', 'geometryP2', 'geometryRedScale', 'geometryBlueScale',
+      'geometryVignetteAmount', 'geometryVignetteFalloff', 'geometryHorizon',
+      'geometryVerticalPerspective', 'geometryHorizontalPerspective', 'geometryScale',
+      'layerX', 'layerY', 'layerScale', 'layerRotation']) {
+      assert.match(panelSource, new RegExp(`@Prop ${field}Value: number`));
+      assert.match(pageSource, new RegExp(`${field}Value:`));
+    }
+    assert.match(panelSource,
+      /precisionSlider\('纹理', 'texture', this\.textureValue,[\s\S]*?precisionSlider\('清晰度', 'clarity', this\.clarityValue,/,
+      'detail controls must not depend on a stale nested values snapshot');
+    assert.match(panelSource,
+      /precisionSlider\('桶形 \/ 枕形 k1', 'geometry-k1', this\.geometryK1Value,[\s\S]*?precisionSlider\('高阶畸变 k2', 'geometry-k2', this\.geometryK2Value,/,
+      'optics controls must not depend on a stale nested values snapshot');
   });
 
   test('裁切提供四边自由调整、常用比例与应用取消事务', () => {

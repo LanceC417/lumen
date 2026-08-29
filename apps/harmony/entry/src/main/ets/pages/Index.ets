@@ -464,6 +464,8 @@ struct Index {
         this.requestSelectedAdjustmentPreview(delay === undefined ? 120 : delay),
       requestInteractivePreview: (): void => this.requestInteractiveAdjustmentPreview(),
       requestInteractiveGeometryPreview: (): void => this.requestInteractiveGeometryPreview(),
+      requestInteractiveDraftPreview: (session: EditorSession, controlId: string, baseValue: number, value: number,
+        begin: boolean): void => this.editorDocumentPageController.previewInteractiveAdjustment(this.editorDocumentPageBridge(), controlId, baseValue, value, begin, session),
       resetNeutralPreview: (layerId: string, session: EditorSession): void => this.editorDocumentPageController.resetNeutralAdjustmentPreview(this.editorDocumentPageBridge(), layerId, session),
       selectedNeedsRasterPreview: (): boolean => EditorCanvasPageViewModel.selectedNeedsRasterPreview(this.editorSession)
     };
@@ -1706,6 +1708,15 @@ struct Index {
       exposureValue: EditorPageQuery.selectedNumber(this.editorSession, 'exposure'), brightnessValue: EditorPageQuery.selectedNumber(this.editorSession, 'brightness'), contrastValue: EditorPageQuery.selectedNumber(this.editorSession, 'contrast'),
       highlightsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).highlights, shadowsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).shadows, whitesValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).whites, blacksValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).blacks,
       temperatureValue: EditorPageQuery.selectedNumber(this.editorSession, 'temperature'), tintValue: EditorPageQuery.selectedNumber(this.editorSession, 'tint'), vibranceValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).vibrance, saturationValue: EditorPageQuery.selectedNumber(this.editorSession, 'saturation'),
+      textureValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).texture, clarityValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).clarity, dehazeValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).dehaze,
+      sharpeningValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).sharpening, noiseReductionValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).noiseReduction, vignetteValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).vignette,
+      glowValue: EditorPageQuery.selectedNumber(this.editorSession, 'glow'), highlightBloomValue: EditorPageQuery.selectedNumber(this.editorSession, 'highlightBloom'), gradientSmoothingValue: EditorPageQuery.selectedNumber(this.editorSession, 'gradientSmoothing'),
+      geometryK1Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryK1, geometryK2Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryK2, geometryK3Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryK3,
+      geometryP1Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryP1, geometryP2Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryP2, geometryRedScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryRedScale,
+      geometryBlueScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryBlueScale, geometryVignetteAmountValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVignetteAmount, geometryVignetteFalloffValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVignetteFalloff,
+      geometryHorizonValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryHorizon, geometryVerticalPerspectiveValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVerticalPerspective, geometryHorizontalPerspectiveValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryHorizontalPerspective,
+      geometryScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryScale, layerXValue: EditorPageQuery.selectedNumber(this.editorSession, 'x'), layerYValue: EditorPageQuery.selectedNumber(this.editorSession, 'y'),
+      layerScaleValue: EditorPageQuery.selectedNumber(this.editorSession, 'scalePercent'), layerRotationValue: EditorPageQuery.selectedNumber(this.editorSession, 'rotation'),
       values: this.editorAdjustmentPanelValues(),
       onSelectSection: (section: string) => { this.chromeState.editorAdjustSection = section; },
       onSelectCurveChannel: (channel: string) => { this.chromeState.editorCurveChannel = channel; }, onSelectHslChannel: (channel: string) => { this.chromeState.editorHslChannel = channel; },
@@ -1714,9 +1725,13 @@ struct Index {
         if (this.chromeState.editorDockGroup === 'crop') this.ensureCropDraft();
         this.editorAdjustmentPageController.apply(this.editorAdjustmentPageBridge(), id, value);
       },
-      onLiveValueChange: (id: LumenAdjustmentControlId, value: number, baseValue: number, begin: boolean) =>
-        this.editorDocumentPageController.previewInteractiveAdjustment(
-          this.editorDocumentPageBridge(), id, baseValue, value, begin),
+      onLiveValueChange: (id: LumenAdjustmentControlId, value: number, baseValue: number, begin: boolean) => {
+        if (this.editorAdjustmentPageController.requiresRasterDraft(id)) {
+          this.editorAdjustmentPageController.previewInteractive(this.editorAdjustmentPageBridge(), id, value, baseValue, begin);
+        } else {
+          this.editorDocumentPageController.previewInteractiveAdjustment(this.editorDocumentPageBridge(), id, baseValue, value, begin);
+        }
+      },
       onCommit: (id: LumenAdjustmentControlId, rasterPreviewOnCommit: boolean) => {
         if (this.chromeState.editorDockGroup === 'crop' && this.cropDraftBase !== undefined) {
           this.requestSelectedAdjustmentPreview(0);

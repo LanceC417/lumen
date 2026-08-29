@@ -149,6 +149,34 @@ export struct LumenEditorAdjustmentPanel {
   @Prop tintValue: number = 0;
   @Prop vibranceValue: number = 0;
   @Prop saturationValue: number = 0;
+  // 细节与光学同样使用独立标量。MatePad API 23 不保证观察 @Prop 对象内部字段，
+  // 若继续从 values 取值，Builder 会把滑轨冻结在首次构建值。
+  @Prop textureValue: number = 0;
+  @Prop clarityValue: number = 0;
+  @Prop dehazeValue: number = 0;
+  @Prop sharpeningValue: number = 0;
+  @Prop noiseReductionValue: number = 0;
+  @Prop vignetteValue: number = 0;
+  @Prop glowValue: number = 0;
+  @Prop highlightBloomValue: number = 0;
+  @Prop gradientSmoothingValue: number = 0;
+  @Prop geometryK1Value: number = 0;
+  @Prop geometryK2Value: number = 0;
+  @Prop geometryK3Value: number = 0;
+  @Prop geometryP1Value: number = 0;
+  @Prop geometryP2Value: number = 0;
+  @Prop geometryRedScaleValue: number = 1;
+  @Prop geometryBlueScaleValue: number = 1;
+  @Prop geometryVignetteAmountValue: number = 0;
+  @Prop geometryVignetteFalloffValue: number = 2;
+  @Prop geometryHorizonValue: number = 0;
+  @Prop geometryVerticalPerspectiveValue: number = 0;
+  @Prop geometryHorizontalPerspectiveValue: number = 0;
+  @Prop geometryScaleValue: number = 100;
+  @Prop layerXValue: number = 0;
+  @Prop layerYValue: number = 0;
+  @Prop layerScaleValue: number = 100;
+  @Prop layerRotationValue: number = 0;
   @Prop values: LumenEditorAdjustmentValues = EMPTY_VALUES;
   @State private liveControlId: string = '';
   @State private liveControlValue: number = 0;
@@ -259,46 +287,50 @@ export struct LumenEditorAdjustmentPanel {
     if (id === 'grading-luminance') return this.values.gradingLuminance;
     if (id === 'grading-balance') return this.values.gradingBalance;
     if (id === 'grading-blending') return this.values.gradingBlending;
-    if (id === 'texture') return this.values.texture;
-    if (id === 'clarity') return this.values.clarity;
-    if (id === 'dehaze') return this.values.dehaze;
-    if (id === 'sharpening') return this.values.sharpening;
-    if (id === 'noise-reduction') return this.values.noiseReduction;
-    if (id === 'vignette') return this.values.vignette;
-    if (id === 'glow') return this.values.glow;
-    if (id === 'highlight-bloom') return this.values.highlightBloom;
-    if (id === 'gradient-smoothing') return this.values.gradientSmoothing;
+    if (id === 'texture') return this.textureValue;
+    if (id === 'clarity') return this.clarityValue;
+    if (id === 'dehaze') return this.dehazeValue;
+    if (id === 'sharpening') return this.sharpeningValue;
+    if (id === 'noise-reduction') return this.noiseReductionValue;
+    if (id === 'vignette') return this.vignetteValue;
+    if (id === 'glow') return this.glowValue;
+    if (id === 'highlight-bloom') return this.highlightBloomValue;
+    if (id === 'gradient-smoothing') return this.gradientSmoothingValue;
     if (id === 'layer-opacity') return this.values.layerOpacity;
-    if (id === 'geometry-k1') return this.values.geometryK1;
-    if (id === 'geometry-k2') return this.values.geometryK2;
-    if (id === 'geometry-k3') return this.values.geometryK3;
-    if (id === 'geometry-p1') return this.values.geometryP1;
-    if (id === 'geometry-p2') return this.values.geometryP2;
-    if (id === 'geometry-red-scale') return this.values.geometryRedScale;
-    if (id === 'geometry-blue-scale') return this.values.geometryBlueScale;
-    if (id === 'geometry-vignette-amount') return this.values.geometryVignetteAmount;
-    if (id === 'geometry-vignette-falloff') return this.values.geometryVignetteFalloff;
-    if (id === 'geometry-horizon') return this.values.geometryHorizon;
-    if (id === 'geometry-vertical-perspective') return this.values.geometryVerticalPerspective;
-    if (id === 'geometry-horizontal-perspective') return this.values.geometryHorizontalPerspective;
-    if (id === 'geometry-scale') return this.values.geometryScale;
+    if (id === 'geometry-k1') return this.geometryK1Value;
+    if (id === 'geometry-k2') return this.geometryK2Value;
+    if (id === 'geometry-k3') return this.geometryK3Value;
+    if (id === 'geometry-p1') return this.geometryP1Value;
+    if (id === 'geometry-p2') return this.geometryP2Value;
+    if (id === 'geometry-red-scale') return this.geometryRedScaleValue;
+    if (id === 'geometry-blue-scale') return this.geometryBlueScaleValue;
+    if (id === 'geometry-vignette-amount') return this.geometryVignetteAmountValue;
+    if (id === 'geometry-vignette-falloff') return this.geometryVignetteFalloffValue;
+    if (id === 'geometry-horizon') return this.geometryHorizonValue;
+    if (id === 'geometry-vertical-perspective') return this.geometryVerticalPerspectiveValue;
+    if (id === 'geometry-horizontal-perspective') return this.geometryHorizontalPerspectiveValue;
+    if (id === 'geometry-scale') return this.geometryScaleValue;
     if (id === 'geometry-crop') return this.values.geometryCrop;
     if (id === 'geometry-crop-left') return this.cropLeftValue;
     if (id === 'geometry-crop-top') return this.cropTopValue;
     if (id === 'geometry-crop-right') return this.cropRightValue;
     if (id === 'geometry-crop-bottom') return this.cropBottomValue;
     if (id === 'layer-crop') return this.values.layerCrop;
-    if (id === 'layer-x') return this.values.layerX;
-    if (id === 'layer-y') return this.values.layerY;
-    if (id === 'layer-scale') return this.values.layerScale;
-    if (id === 'layer-rotation') return this.cropRotationValue;
+    if (id === 'layer-x') return this.layerXValue;
+    if (id === 'layer-y') return this.layerYValue;
+    if (id === 'layer-scale') return this.layerScaleValue;
+    if (id === 'layer-rotation') return this.basicOnly ? this.cropRotationValue : this.layerRotationValue;
     return fallback;
   }
 
-  private supportsGpuLive(id: LumenAdjustmentControlId): boolean {
+  private supportsDeferredLive(id: LumenAdjustmentControlId): boolean {
     return id === 'exposure' || id === 'brightness' || id === 'contrast' ||
       id === 'highlights' || id === 'shadows' || id === 'whites' || id === 'blacks' ||
-      id === 'temperature' || id === 'tint' || id === 'vibrance' || id === 'saturation';
+      id === 'temperature' || id === 'tint' || id === 'vibrance' || id === 'saturation' ||
+      id === 'texture' || id === 'clarity' || id === 'dehaze' || id === 'sharpening' ||
+      id === 'noise-reduction' || id === 'vignette' || id === 'glow' ||
+      id === 'highlight-bloom' || id === 'gradient-smoothing' || id.indexOf('geometry-') === 0 ||
+      id === 'layer-x' || id === 'layer-y' || id === 'layer-scale' || id === 'layer-rotation';
   }
 
   private acceptControlCommit(id: LumenAdjustmentControlId, value: number): boolean {
@@ -325,7 +357,7 @@ export struct LumenEditorAdjustmentPanel {
     if (accepted) {
       this.rememberControlValue(id, nextValue);
     }
-    if (!this.supportsGpuLive(id)) {
+    if (!this.supportsDeferredLive(id)) {
       if (!completed || accepted) this.onValueChange(id, nextValue);
       if (accepted) {
         this.onCommit(id, rasterPreviewOnCommit);
@@ -361,7 +393,7 @@ export struct LumenEditorAdjustmentPanel {
     const nextValue = Number(snapped.toFixed(decimals));
     this.publishLiveValue(id, nextValue);
     this.rememberControlValue(id, nextValue);
-    if (this.supportsGpuLive(id)) this.onLiveValueChange(id, nextValue, baseValue, true);
+    if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, nextValue, baseValue, true);
     this.onValueChange(id, nextValue);
     this.onCommit(id, rasterPreviewOnCommit);
     this.exactValueHint = Math.abs(parsed - nextValue) > 0.000001
@@ -375,7 +407,7 @@ export struct LumenEditorAdjustmentPanel {
     if (this.locked) return;
     this.publishLiveValue(id, resetValue);
     this.rememberControlValue(id, resetValue);
-    if (this.supportsGpuLive(id)) this.onLiveValueChange(id, resetValue, currentValue, true);
+    if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, resetValue, currentValue, true);
     this.onValueChange(id, resetValue);
     this.onCommit(id, rasterPreviewOnCommit);
     this.exactValueHint = '已重置当前参数';
@@ -618,17 +650,17 @@ export struct LumenEditorAdjustmentPanel {
 
   @Builder
   private effectsControls() {
-    this.precisionSlider('纹理', 'texture', this.values.texture, -100, 100, '', 1, 0, 0, true, true)
-    this.precisionSlider('清晰度', 'clarity', this.values.clarity, -100, 100, '', 1, 0, 0, true, true)
-    this.precisionSlider('去朦胧', 'dehaze', this.values.dehaze, -100, 100, '', 1, 0, 0, true, true)
-    this.precisionSlider('锐化', 'sharpening', this.values.sharpening, 0, 100, '', 1, 0, 0, true, true)
-    this.precisionSlider('降噪', 'noise-reduction', this.values.noiseReduction, 0, 100, '', 1, 0, 0, true, true)
-    this.precisionSlider('暗角', 'vignette', this.values.vignette, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('纹理', 'texture', this.textureValue, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('清晰度', 'clarity', this.clarityValue, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('去朦胧', 'dehaze', this.dehazeValue, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('锐化', 'sharpening', this.sharpeningValue, 0, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('降噪', 'noise-reduction', this.noiseReductionValue, 0, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('暗角', 'vignette', this.vignetteValue, -100, 100, '', 1, 0, 0, true, true)
     Text('风光光效').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary).margin({ top: 6 })
-    this.precisionSlider('Orton 柔光', 'glow', this.values.glow, 0, 100, '%')
-    this.precisionSlider('高光扩散', 'highlight-bloom', this.values.highlightBloom, 0, 100, '%')
-    this.precisionSlider('天空 / 雾气渐变平滑', 'gradient-smoothing', this.values.gradientSmoothing, 0, 100, '%')
+    this.precisionSlider('Orton 柔光', 'glow', this.glowValue, 0, 100, '%')
+    this.precisionSlider('高光扩散', 'highlight-bloom', this.highlightBloomValue, 0, 100, '%')
+    this.precisionSlider('天空 / 雾气渐变平滑', 'gradient-smoothing', this.gradientSmoothingValue, 0, 100, '%')
     Button(this.clipEnabled ? `✓ 剪贴到下方 · ${this.clipBaseName}` : `剪贴到下方 · ${this.clipBaseName}`)
       .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.clipEnabled ? this.tokens().accentText : this.tokens().textPrimary)
@@ -718,27 +750,27 @@ export struct LumenEditorAdjustmentPanel {
         .fontColor(this.tokens().textPrimary)
       Text('取景范围请使用底部“裁切”；这里仅校正镜头、透视与图层变换。')
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-    this.precisionSlider('桶形 / 枕形 k1', 'geometry-k1', this.values.geometryK1, -1, 1, '', 0.01, 2)
-    this.precisionSlider('高阶畸变 k2', 'geometry-k2', this.values.geometryK2, -1, 1, '', 0.01, 2)
-    this.precisionSlider('高阶畸变 k3', 'geometry-k3', this.values.geometryK3, -0.5, 0.5, '', 0.01, 2)
-    this.precisionSlider('切向畸变 p1', 'geometry-p1', this.values.geometryP1, -0.2, 0.2, '', 0.005, 3)
-    this.precisionSlider('切向畸变 p2', 'geometry-p2', this.values.geometryP2, -0.2, 0.2, '', 0.005, 3)
-    this.precisionSlider('红色差比例', 'geometry-red-scale', this.values.geometryRedScale, 0.95, 1.05, '', 0.001, 3, 1)
-    this.precisionSlider('蓝色差比例', 'geometry-blue-scale', this.values.geometryBlueScale, 0.95, 1.05, '', 0.001, 3, 1)
-    this.precisionSlider('镜头暗角补偿', 'geometry-vignette-amount', this.values.geometryVignetteAmount, 0, 3, '', 0.05, 2)
-    this.precisionSlider('暗角衰减', 'geometry-vignette-falloff', this.values.geometryVignetteFalloff, 0.25, 8, '', 0.05, 2, 2)
+    this.precisionSlider('桶形 / 枕形 k1', 'geometry-k1', this.geometryK1Value, -1, 1, '', 0.01, 2)
+    this.precisionSlider('高阶畸变 k2', 'geometry-k2', this.geometryK2Value, -1, 1, '', 0.01, 2)
+    this.precisionSlider('高阶畸变 k3', 'geometry-k3', this.geometryK3Value, -0.5, 0.5, '', 0.01, 2)
+    this.precisionSlider('切向畸变 p1', 'geometry-p1', this.geometryP1Value, -0.2, 0.2, '', 0.005, 3)
+    this.precisionSlider('切向畸变 p2', 'geometry-p2', this.geometryP2Value, -0.2, 0.2, '', 0.005, 3)
+    this.precisionSlider('红色差比例', 'geometry-red-scale', this.geometryRedScaleValue, 0.95, 1.05, '', 0.001, 3, 1)
+    this.precisionSlider('蓝色差比例', 'geometry-blue-scale', this.geometryBlueScaleValue, 0.95, 1.05, '', 0.001, 3, 1)
+    this.precisionSlider('镜头暗角补偿', 'geometry-vignette-amount', this.geometryVignetteAmountValue, 0, 3, '', 0.05, 2)
+    this.precisionSlider('暗角衰减', 'geometry-vignette-falloff', this.geometryVignetteFalloffValue, 0.25, 8, '', 0.05, 2, 2)
     Text('透视与拉平').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary).padding({ top: 8 })
-    this.precisionSlider('地平线', 'geometry-horizon', this.values.geometryHorizon, -45, 45, '°', 0.1, 1)
-    this.precisionSlider('垂直透视', 'geometry-vertical-perspective', this.values.geometryVerticalPerspective, -75, 75, '%')
-    this.precisionSlider('水平透视', 'geometry-horizontal-perspective', this.values.geometryHorizontalPerspective, -75, 75, '%')
-    this.precisionSlider('校正缩放', 'geometry-scale', this.values.geometryScale, 50, 200, '%', 1, 0, 100)
+    this.precisionSlider('地平线', 'geometry-horizon', this.geometryHorizonValue, -45, 45, '°', 0.1, 1)
+    this.precisionSlider('垂直透视', 'geometry-vertical-perspective', this.geometryVerticalPerspectiveValue, -75, 75, '%')
+    this.precisionSlider('水平透视', 'geometry-horizontal-perspective', this.geometryHorizontalPerspectiveValue, -75, 75, '%')
+    this.precisionSlider('校正缩放', 'geometry-scale', this.geometryScaleValue, 50, 200, '%', 1, 0, 100)
     Text('图层变换').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary).padding({ top: 8 })
-    this.precisionSlider('水平位置', 'layer-x', this.values.layerX, -900, 900)
-    this.precisionSlider('垂直位置', 'layer-y', this.values.layerY, -600, 600)
-    this.precisionSlider('缩放', 'layer-scale', this.values.layerScale, 20, 300, '%', 1, 0, 100)
-      this.precisionSlider('旋转', 'layer-rotation', this.values.layerRotation, -180, 180, '°')
+    this.precisionSlider('水平位置', 'layer-x', this.layerXValue, -900, 900)
+    this.precisionSlider('垂直位置', 'layer-y', this.layerYValue, -600, 600)
+    this.precisionSlider('缩放', 'layer-scale', this.layerScaleValue, 20, 300, '%', 1, 0, 100)
+      this.precisionSlider('旋转', 'layer-rotation', this.layerRotationValue, -180, 180, '°')
     }
   }
 

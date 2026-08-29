@@ -207,8 +207,25 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'interactive raster controls must forward their latest-only preview request to the page coordinator');
   assert.match(sliderChange, /SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click/,
     'an exact frame must be committed when a slider gesture ends');
-  assert.match(sliderChange, /this\.supportsGpuLive\(id\)[\s\S]*?this\.onLiveValueChange/,
-    'tone and color Moving samples must publish a lightweight live scalar instead of a project session');
+  assert.match(sliderChange, /this\.supportsDeferredLive\(id\)[\s\S]*?this\.onLiveValueChange/,
+    'tone, detail and optics Moving samples must publish lightweight live state instead of a project session');
+  assert.match(adjustmentPanel,
+    /supportsDeferredLive[\s\S]{0,900}id === 'texture'[\s\S]{0,300}id\.indexOf\('geometry-'\) === 0/,
+    'detail and lens controls must share the deferred commit path used by responsive basic controls');
+  assert.match(documentController, /private interactiveDraftSession: EditorSession \| undefined/,
+    'optics Moving samples must keep one latest-only draft outside the published project session');
+  assert.match(documentController,
+    /if \(draftSession !== undefined\) this\.interactiveDraftSession = draftSession;/,
+    'each optics sample must replace the previous transient draft');
+  assert.match(documentController,
+    /if \(draftSession !== undefined\) this\.requestInteractivePreview\(bridge\);/,
+    'the latest optics draft must drive one bounded raster-preview request');
+  assert.match(documentController,
+    /interactiveAdjustmentBaseValue = bridge\.preview\.interactiveAdjustmentValue/,
+    'publishing an exact moving draft must rebase the GPU proxy instead of applying distortion twice');
+  assert.match(adjustmentController,
+    /requiresRasterDraft[\s\S]{0,180}id === 'vignette'[\s\S]{0,100}id\.indexOf\('geometry-'\) === 0/,
+    'spatial detail and optics controls must request a draft frame without publishing every sample');
   assert.match(precisionSlider,
     /sliderInteractionMode\(SliderInteraction\.SLIDE_AND_CLICK_UP\)[\s\S]{0,120}minResponsiveDistance\(8\)/,
     'a vertical gesture beginning over a slider must remain available to the inspector scroll');
@@ -216,8 +233,10 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'an obsolete precise frame must never replace the current live parameter response');
   assert.match(canvasViewModel, /latestAdjustmentPreview[\s\S]*?resolveEditorCanvasLiveEffectDelta/,
     'dragging must retain the previous exact frame and apply only a relative GPU delta');
-  assert.match(documentController, /canvasInteractiveState[\s\S]{0,520}live\.active = true/,
-    'moving samples must publish into an observed canvas state owned outside the retained image node');
+  assert.match(documentController, /const live = bridge\.preview\.canvasInteractiveState;/,
+    'moving samples must target the observed canvas state owned outside the retained image node');
+  assert.match(documentController, /live\.active = true;/,
+    'moving samples must activate the retained canvas image state');
   assert.match(canvasViewModel, /const awaitingAdjustmentPreview = false/,
     'background precision work must not cover continuous GPU feedback with a permanent loading badge');
   for (const label of ['暗部', '中间调', '亮部', 'LUT 强度', '色相', '色段饱和度',

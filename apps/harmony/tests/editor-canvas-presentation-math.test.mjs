@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   editorBlendModeLabel,
+  resolveEditorCanvasOpticalProxy,
   resolveEditorCanvasInteractiveTransition,
   resolveEditorCanvasLiveEffectDelta,
   resolveEditorCanvasLiveEffects
@@ -95,4 +96,35 @@ test('常驻画布状态按精确帧存在与否选择相对或绝对 GPU 效果
     committed, 23, 'exposure', -0.5, 0.5, false
   );
   assert.ok(Math.abs(absolute.colorMatrix[0] - Math.pow(2, 0.5) * 1.23) < 1e-9);
+});
+
+test('细节参数拖动使用轻量 GPU 增量并保持画面即时变化', () => {
+  const committed = adjustments({ texture: 8, clarity: 5, dehaze: 2, sharpening: 10 });
+  const texture = resolveEditorCanvasInteractiveTransition(
+    committed, 0, 'texture', 8, 70, true
+  );
+  const clarity = resolveEditorCanvasInteractiveTransition(
+    committed, 0, 'clarity', 5, 65, true
+  );
+  const dehaze = resolveEditorCanvasInteractiveTransition(
+    committed, 0, 'dehaze', 2, 60, true
+  );
+  const denoise = resolveEditorCanvasInteractiveTransition(
+    committed, 0, 'noise-reduction', 0, 80, true
+  );
+  assert.ok(texture.contrast > 1);
+  assert.ok(clarity.contrast > 1);
+  assert.ok(dehaze.contrast > 1 && dehaze.saturation > 1);
+  assert.ok(denoise.blur > 0);
+});
+
+test('光学参数拖动先产生连续 GPU 几何代理', () => {
+  const begin = resolveEditorCanvasOpticalProxy('geometry-k1', -0.4, -0.4);
+  const moving = resolveEditorCanvasOpticalProxy('geometry-k1', -0.4, 0.6);
+  const horizon = resolveEditorCanvasOpticalProxy('geometry-horizon', 2, 17);
+  const perspective = resolveEditorCanvasOpticalProxy('geometry-vertical-perspective', 0, 60);
+  assert.deepEqual(begin, { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0, rotation: 0 });
+  assert.ok(moving.scaleX > 1 && moving.scaleY > 1);
+  assert.equal(horizon.rotation, 15);
+  assert.ok(perspective.scaleY > 1);
 });

@@ -27,6 +27,8 @@ export interface EditorAdjustmentPageBridge {
   requestFinalPreview: (delay?: number) => void;
   requestInteractivePreview: () => void;
   requestInteractiveGeometryPreview: () => void;
+  requestInteractiveDraftPreview: (session: EditorSession, controlId: string,
+    baseValue: number, value: number, begin: boolean) => void;
   resetNeutralPreview: (layerId: string, session: EditorSession) => void;
   selectedNeedsRasterPreview: () => boolean;
 }
@@ -41,6 +43,27 @@ interface CropSourceSize {
  * 页面只提交稳定控件 ID；锁定检查、权益判断、不可变会话写入和预览调度统一在这里完成。
  */
 export class EditorAdjustmentPageController {
+  requiresRasterDraft(id: LumenAdjustmentControlId): boolean {
+    return id === 'vignette' || id.indexOf('geometry-') === 0;
+  }
+
+  previewInteractive(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
+    value: number, baseValue: number, begin: boolean): void {
+    if (!this.requiresRasterDraft(id)) return;
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId)) return;
+    let draft = session;
+    if (id === 'vignette') {
+      draft = EditorSessionService.setLayerVignette(session, layerId, value);
+    } else {
+      const name = this.geometryName(id);
+      if (name === '') return;
+      draft = this.setGeometrySession(session, layerId, name, this.geometryStoredValue(id, value));
+    }
+    bridge.requestInteractiveDraftPreview(draft, id, baseValue, value, begin);
+  }
+
   values(bridge: EditorAdjustmentPageBridge, lut?: LayerLutSettings): LumenEditorAdjustmentValues {
     const session = bridge.getSession();
     const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
@@ -501,6 +524,12 @@ export class EditorAdjustmentPageController {
     const session = bridge.getSession();
     const layerId = session.selectedLayerId;
     if (!this.canEdit(bridge, layerId)) return;
+    bridge.updateSession(this.setGeometrySession(session, layerId, name, value), false);
+    bridge.chrome.editorStatusMessage = `${label}：${value.toFixed(2)}`;
+  }
+
+  private setGeometrySession(session: EditorSession, layerId: string,
+    name: string, value: number): EditorSession {
     const geometry: GeometryTransformParameters = EditorSessionService.getLayerGeometry(session, layerId);
     if (name === 'k1' || name === 'k2' || name === 'k3' || name === 'p1' || name === 'p2') {
       const lens: BrownConradyCorrection = geometry.lens === undefined ? {} : geometry.lens;
@@ -534,8 +563,29 @@ export class EditorAdjustmentPageController {
       else crop.bottom = value;
       geometry.crop = crop;
     }
-    bridge.updateSession(EditorSessionService.setLayerGeometry(session, layerId, geometry), false);
-    bridge.requestInteractiveGeometryPreview();
-    bridge.chrome.editorStatusMessage = `${label}：${value.toFixed(2)}`;
+    return EditorSessionService.setLayerGeometry(session, layerId, geometry);
+  }
+
+  private geometryName(id: LumenAdjustmentControlId): string {
+    if (id === 'geometry-k1') return 'k1';
+    if (id === 'geometry-k2') return 'k2';
+    if (id === 'geometry-k3') return 'k3';
+    if (id === 'geometry-p1') return 'p1';
+    if (id === 'geometry-p2') return 'p2';
+    if (id === 'geometry-red-scale') return 'redScale';
+    if (id === 'geometry-blue-scale') return 'blueScale';
+    if (id === 'geometry-vignette-amount') return 'vignetteAmount';
+    if (id === 'geometry-vignette-falloff') return 'vignetteFalloff';
+    if (id === 'geometry-horizon') return 'horizonDegrees';
+    if (id === 'geometry-vertical-perspective') return 'verticalPerspective';
+    if (id === 'geometry-horizontal-perspective') return 'horizontalPerspective';
+    if (id === 'geometry-scale') return 'scale';
+    return '';
+  }
+
+  private geometryStoredValue(id: LumenAdjustmentControlId, value: number): number {
+    if (id === 'geometry-vertical-perspective' || id === 'geometry-horizontal-perspective' ||
+      id === 'geometry-scale') return value / 100;
+    return value;
   }
 }

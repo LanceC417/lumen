@@ -8,7 +8,10 @@ import {
   EditorHistoryRestore
 } from '../services/editor/EditorHistoryController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
-import { resolveEditorCanvasInteractiveTransition } from '../services/editor/EditorCanvasPresentationMath';
+import {
+  resolveEditorCanvasInteractiveTransition,
+  resolveEditorCanvasOpticalProxy
+} from '../services/editor/EditorCanvasPresentationMath';
 import { AdjustmentPipelineService } from '../services/render/AdjustmentPipelineService';
 import {
   AdjustmentPreviewResult,
@@ -64,6 +67,9 @@ export class EditorDocumentPageController {
   private interactiveHistogramBase: InteractiveHistogramSnapshot | undefined = undefined;
   private interactiveHistogramTimer: number = -1;
   private interactiveSettleTimer: number = -1;
+  // 光学参数拖动时只保留 latest-only 草稿，不把每个触点发布成 ArkUI 文档状态。
+  // 预览协调器从这里读取最新草稿；松手后真正的 EditorSession 才成为唯一事实源。
+  private interactiveDraftSession: EditorSession | undefined = undefined;
 
   dispose(bridge?: EditorDocumentPageBridge): void {
     if (this.autoSaveTimer >= 0) {
@@ -81,6 +87,7 @@ export class EditorDocumentPageController {
     this.interactiveHistogramTimer = -1;
     this.interactiveSettleTimer = -1;
     this.interactiveHistogramBase = undefined;
+    this.interactiveDraftSession = undefined;
     this.neutralHistogramCache.clear();
     this.histogramVersion += 1;
     this.previewCoordinator.dispose();
@@ -152,6 +159,7 @@ export class EditorDocumentPageController {
       this.previewCoordinator.cancelAllAdjustments();
       this.releaseAllAdjustmentPreviews(bridge);
       this.neutralHistogramCache.clear();
+      this.interactiveDraftSession = undefined;
     }
     bridge.setSession(nextSession);
     bridge.chrome.projectSavePhase = nextSession.dirty ? 'dirty' : 'saved';
@@ -179,8 +187,8 @@ export class EditorDocumentPageController {
 
   /** 高频滑轨入口：只发布一个标量和约 10Hz 的 64 桶近似直方图，不碰 EditorSession。 */
   previewInteractiveAdjustment(bridge: EditorDocumentPageBridge, controlId: string,
-    baseValue: number, value: number, begin: boolean): void {
-    const session = bridge.getSession();
+    baseValue: number, value: number, begin: boolean, draftSession?: EditorSession): void {
+    const session = draftSession === undefined ? bridge.getSession() : draftSession;
     const selected = EditorPreviewCoordinator.selectedDisplayLayer(session);
     if (selected === undefined) return;
     const selectedLayerId = selected.id;
@@ -198,6 +206,7 @@ export class EditorDocumentPageController {
       bridge.preview.interactiveAdjustmentControlId = controlId;
       bridge.preview.interactiveAdjustmentBaseValue = baseValue;
     }
+    if (draftSession !== undefined) this.interactiveDraftSession = draftSession;
     bridge.preview.interactiveAdjustmentValue = value;
     let hasExactFrame = false;
     for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
@@ -210,7 +219,7 @@ export class EditorDocumentPageController {
     const effects = resolveEditorCanvasInteractiveTransition(
       AdjustmentPipelineService.fromLayer(selected),
       selected.brightness === undefined ? 0 : selected.brightness,
-      controlId, baseValue, value, hasExactFrame
+      controlId, bridge.preview.interactiveAdjustmentBaseValue, value, hasExactFrame
     );
     const live = bridge.preview.canvasInteractiveState;
     live.layerId = selectedLayerId;
@@ -219,15 +228,42 @@ export class EditorDocumentPageController {
     live.saturation = effects.saturation;
     live.blur = effects.blur;
     live.colorMatrix = effects.colorMatrix;
+    live.glow = selected.glow === undefined ? 0 : selected.glow;
+    live.highlightBloom = selected.highlightBloom === undefined ? 0 : selected.highlightBloom;
+    live.gradientSmoothing = selected.gradientSmoothing === undefined ? 0 : selected.gradientSmoothing;
+    live.x = selected.x;
+    live.y = selected.y;
+    live.scaleX = selected.scaleX;
+    live.scaleY = selected.scaleY;
+    live.rotation = selected.rotation;
+    const opticalProxy = resolveEditorCanvasOpticalProxy(
+      controlId, bridge.preview.interactiveAdjustmentBaseValue, value
+    );
+    live.opticalScaleX = opticalProxy.scaleX;
+    live.opticalScaleY = opticalProxy.scaleY;
+    live.opticalOffsetX = opticalProxy.offsetX * selected.width;
+    live.opticalOffsetY = opticalProxy.offsetY * selected.height;
+    live.opticalRotation = opticalProxy.rotation;
+    if (controlId === 'glow') live.glow = value;
+    else if (controlId === 'highlight-bloom') live.highlightBloom = value;
+    else if (controlId === 'gradient-smoothing') live.gradientSmoothing = value;
+    else if (controlId === 'layer-x') live.x = value;
+    else if (controlId === 'layer-y') live.y = value;
+    else if (controlId === 'layer-scale') {
+      live.scaleX = value / 100;
+      live.scaleY = value / 100;
+    } else if (controlId === 'layer-rotation') live.rotation = value;
     live.active = true;
     this.scheduleInteractiveHistogram(bridge);
+    if (draftSession !== undefined) this.requestInteractivePreview(bridge);
   }
 
   /** 松手后保留“旧精确帧 + GPU 增量”，直到新精确帧真正发布，避免中间闪回代理图。 */
   settleInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
     if (!bridge.preview.interactiveAdjustmentActive) return;
     const selected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
-    if (selected !== undefined && !EditorPreviewCoordinator.needsRasterPreview(selected)) {
+    if (selected !== undefined && !EditorPreviewCoordinator.needsRasterPreview(selected) &&
+      this.interactiveDraftSession === undefined) {
       this.clearInteractiveAdjustment(bridge);
       this.publishAdjustmentPreviewRemoval(bridge, selected.id, true);
       this.requestHistogramForSession(bridge, bridge.getSession(), true);
@@ -239,6 +275,8 @@ export class EditorDocumentPageController {
     setTimeout(() => {
       if (bridge.preview.interactiveAdjustmentActive &&
         bridge.preview.interactiveAdjustmentSettling) {
+        // 当前输入事件结束后 @State 会话才稳定可见；此时再释放光学草稿并启动最终帧。
+        this.interactiveDraftSession = undefined;
         this.requestAdjustmentPreview(bridge, 0);
       }
     }, 0);
@@ -297,6 +335,7 @@ export class EditorDocumentPageController {
     this.interactiveHistogramTimer = -1;
     this.interactiveSettleTimer = -1;
     this.interactiveHistogramBase = undefined;
+    this.interactiveDraftSession = undefined;
     bridge.preview.interactiveAdjustmentActive = false;
     bridge.preview.interactiveAdjustmentSettling = false;
     bridge.preview.interactiveAdjustmentLayerId = '';
@@ -310,6 +349,19 @@ export class EditorDocumentPageController {
     live.contrast = 1;
     live.saturation = 1;
     live.blur = 0;
+    live.glow = 0;
+    live.highlightBloom = 0;
+    live.gradientSmoothing = 0;
+    live.x = 0;
+    live.y = 0;
+    live.scaleX = 1;
+    live.scaleY = 1;
+    live.rotation = 0;
+    live.opticalScaleX = 1;
+    live.opticalScaleY = 1;
+    live.opticalOffsetX = 0;
+    live.opticalOffsetY = 0;
+    live.opticalRotation = 0;
     live.colorMatrix = [
       1, 0, 0, 0, 0,
       0, 1, 0, 0, 0,
@@ -350,7 +402,8 @@ export class EditorDocumentPageController {
 
   private previewBridge(bridge: EditorDocumentPageBridge): EditorPreviewCoordinatorBridge {
     return {
-      getSession: (): EditorSession => bridge.getSession(),
+      getSession: (): EditorSession => this.interactiveDraftSession === undefined
+        ? bridge.getSession() : this.interactiveDraftSession,
       getHostContext: (): common.Context | undefined => bridge.getContext(),
       getDeviceType: (): 'pc' | 'pad' | 'unknown' => bridge.getDeviceType(),
       onCanvasStale: (): void => { bridge.preview.canvasCompositePreviewStale = true; },
@@ -605,10 +658,21 @@ export class EditorDocumentPageController {
       });
     }
     bridge.preview.adjustmentPreviews = retained;
-    if (bridge.preview.interactiveAdjustmentActive &&
+    if (bridge.preview.interactiveAdjustmentActive && bridge.preview.interactiveAdjustmentSettling &&
       bridge.preview.interactiveAdjustmentLayerId === result.layerId) {
       this.clearInteractiveAdjustment(bridge);
       bridge.chrome.editorStatusMessage = '';
+    } else if (bridge.preview.interactiveAdjustmentActive &&
+      bridge.preview.interactiveAdjustmentLayerId === result.layerId) {
+      // 草稿精确覆盖到当前触点后从这一帧重新累计 GPU 增量，避免把相对手势起点的
+      // 几何代理再次叠加到已经校正过的草稿上，造成一次明显跳变。
+      bridge.preview.interactiveAdjustmentBaseValue = bridge.preview.interactiveAdjustmentValue;
+      const live = bridge.preview.canvasInteractiveState;
+      live.opticalScaleX = 1;
+      live.opticalScaleY = 1;
+      live.opticalOffsetX = 0;
+      live.opticalOffsetY = 0;
+      live.opticalRotation = 0;
     }
     if (!result.usedOriginalSource && result.uri !== '') {
       const context = bridge.getContext();

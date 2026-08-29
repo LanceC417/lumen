@@ -25,6 +25,15 @@ export interface EditorCanvasLiveEffects {
   colorMatrix: number[];
 }
 
+/** 光学精确帧尚未完成时的轻量几何代理；数值均表示相对手势起点的增量。 */
+export interface EditorCanvasOpticalProxy {
+  scaleX: number;
+  scaleY: number;
+  offsetX: number;
+  offsetY: number;
+  rotation: number;
+}
+
 const IDENTITY_COLOR_MATRIX: number[] = [
   1, 0, 0, 0, 0,
   0, 1, 0, 0, 0,
@@ -143,6 +152,11 @@ function applyInteractiveControl(
   else if (controlId === 'tint') adjustments.tint = value;
   else if (controlId === 'vibrance') adjustments.vibrance = value;
   else if (controlId === 'saturation') adjustments.saturation = value;
+  else if (controlId === 'texture') adjustments.texture = value;
+  else if (controlId === 'clarity') adjustments.clarity = value;
+  else if (controlId === 'dehaze') adjustments.dehaze = value;
+  else if (controlId === 'sharpening') adjustments.sharpening = value;
+  else if (controlId === 'noise-reduction') adjustments.noiseReduction = value;
   return brightness;
 }
 
@@ -165,6 +179,52 @@ export function resolveEditorCanvasInteractiveTransition(
   return hasExactFrame
     ? resolveEditorCanvasLiveEffectDelta(base, baseBrightness, next, nextBrightness)
     : resolveEditorCanvasLiveEffects(next, nextBrightness, false);
+}
+
+/**
+ * 光学畸变必须在手指移动的同一帧给出反馈，不能等待逐像素重采样。
+ * ArkUI 常驻图像先用缩放、位移和旋转表达变化方向；松手后的精确帧仍由
+ * Brown-Conrady 管线替换，因此这里始终只计算相对手势起点的代理增量。
+ */
+export function resolveEditorCanvasOpticalProxy(
+  controlId: string,
+  baseValue: number,
+  nextValue: number
+): EditorCanvasOpticalProxy {
+  const result: EditorCanvasOpticalProxy = {
+    scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0, rotation: 0
+  };
+  const delta = nextValue - baseValue;
+  if (controlId === 'geometry-k1') {
+    result.scaleX = clamp(1 + delta * 0.14, 0.76, 1.24);
+    result.scaleY = result.scaleX;
+  } else if (controlId === 'geometry-k2') {
+    result.scaleX = clamp(1 + delta * 0.1, 0.8, 1.2);
+    result.scaleY = result.scaleX;
+  } else if (controlId === 'geometry-k3') {
+    result.scaleX = clamp(1 + delta * 0.12, 0.82, 1.18);
+    result.scaleY = result.scaleX;
+  } else if (controlId === 'geometry-p1') {
+    result.offsetY = clamp(delta * 0.42, -0.16, 0.16);
+    result.rotation = clamp(delta * 12, -3, 3);
+  } else if (controlId === 'geometry-p2') {
+    result.offsetX = clamp(delta * 0.42, -0.16, 0.16);
+    result.rotation = clamp(0 - delta * 12, -3, 3);
+  } else if (controlId === 'geometry-red-scale' || controlId === 'geometry-blue-scale') {
+    result.scaleX = clamp(1 + delta * 1.2, 0.92, 1.08);
+    result.scaleY = result.scaleX;
+  } else if (controlId === 'geometry-horizon') {
+    result.rotation = delta;
+  } else if (controlId === 'geometry-vertical-perspective') {
+    result.scaleY = clamp(1 + delta / 260, 0.72, 1.28);
+  } else if (controlId === 'geometry-horizontal-perspective') {
+    result.scaleX = clamp(1 + delta / 260, 0.72, 1.28);
+  } else if (controlId === 'geometry-scale') {
+    const safeBase = Math.max(1, baseValue);
+    result.scaleX = clamp(nextValue / safeBase, 0.5, 2);
+    result.scaleY = result.scaleX;
+  }
+  return result;
 }
 
 /** 图层混合模式的中文名称也属于展示规则，集中后菜单、图层行和检查器不会漂移。 */

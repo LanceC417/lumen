@@ -90,6 +90,11 @@ export class EditorCanvasPageViewModel {
     else if (controlId === 'tint') adjustments.tint = value;
     else if (controlId === 'vibrance') adjustments.vibrance = value;
     else if (controlId === 'saturation') adjustments.saturation = value;
+    else if (controlId === 'texture') adjustments.texture = value;
+    else if (controlId === 'clarity') adjustments.clarity = value;
+    else if (controlId === 'dehaze') adjustments.dehaze = value;
+    else if (controlId === 'sharpening') adjustments.sharpening = value;
+    else if (controlId === 'noise-reduction') adjustments.noiseReduction = value;
     return brightness;
   }
 

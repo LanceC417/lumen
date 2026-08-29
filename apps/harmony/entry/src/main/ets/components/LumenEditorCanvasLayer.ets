@@ -78,6 +78,43 @@ export struct LumenEditorCanvasLayer {
     return this.interactiveApplies() ? this.interactiveState.blur : this.liveBlur;
   }
 
+  private displayedGlow(): number {
+    return this.interactiveApplies() ? this.interactiveState.glow : this.glow;
+  }
+
+  private displayedHighlightBloom(): number {
+    return this.interactiveApplies() ? this.interactiveState.highlightBloom : this.highlightBloom;
+  }
+
+  private displayedGradientSmoothing(): number {
+    return this.interactiveApplies() ? this.interactiveState.gradientSmoothing : this.gradientSmoothing;
+  }
+
+  private displayedX(): number {
+    return this.interactiveApplies()
+      ? this.interactiveState.x + this.interactiveState.opticalOffsetX : this.layer.x;
+  }
+
+  private displayedY(): number {
+    return this.interactiveApplies()
+      ? this.interactiveState.y + this.interactiveState.opticalOffsetY : this.layer.y;
+  }
+
+  private displayedScaleX(): number {
+    return this.interactiveApplies()
+      ? this.interactiveState.scaleX * this.interactiveState.opticalScaleX : this.layer.scaleX;
+  }
+
+  private displayedScaleY(): number {
+    return this.interactiveApplies()
+      ? this.interactiveState.scaleY * this.interactiveState.opticalScaleY : this.layer.scaleY;
+  }
+
+  private displayedRotation(): number {
+    return this.interactiveApplies()
+      ? this.interactiveState.rotation + this.interactiveState.opticalRotation : this.layer.rotation;
+  }
+
   private exactPreviewSource(): image.PixelMap | ResourceStr {
     return this.exactPreviewPixelMap === undefined ? this.exactPreviewUri : this.exactPreviewPixelMap;
   }
@@ -182,8 +219,8 @@ export struct LumenEditorCanvasLayer {
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
-        .blur(1 + this.glow * 0.1).opacity(Math.min(0.42, this.glow / 240))
-        .visibility(this.glow > 0 ? Visibility.Visible : Visibility.None)
+        .blur(1 + this.displayedGlow() * 0.1).opacity(Math.min(0.42, this.displayedGlow() / 240))
+        .visibility(this.displayedGlow() > 0 ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
         .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
@@ -193,8 +230,9 @@ export struct LumenEditorCanvasLayer {
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
-        .blur(2 + this.highlightBloom * 0.08).opacity(Math.min(0.3, this.highlightBloom / 300))
-        .visibility(this.highlightBloom > 0 ? Visibility.Visible : Visibility.None)
+        .blur(2 + this.displayedHighlightBloom() * 0.08)
+        .opacity(Math.min(0.3, this.displayedHighlightBloom() / 300))
+        .visibility(this.displayedHighlightBloom() > 0 ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
         .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
@@ -204,9 +242,9 @@ export struct LumenEditorCanvasLayer {
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
-        .blur(0.5 + this.gradientSmoothing * 0.025)
-        .opacity(Math.min(0.2, this.gradientSmoothing / 500))
-        .visibility(this.gradientSmoothing > 0 ? Visibility.Visible : Visibility.None)
+        .blur(0.5 + this.displayedGradientSmoothing() * 0.025)
+        .opacity(Math.min(0.2, this.displayedGradientSmoothing() / 500))
+        .visibility(this.displayedGradientSmoothing() > 0 ? Visibility.Visible : Visibility.None)
         .position({ x: this.exactFrameX(), y: this.exactFrameY() })
     }
     .width(this.layer.width).height(this.layer.height).clip(true)
@@ -239,12 +277,12 @@ export struct LumenEditorCanvasLayer {
       }
       .width(this.layer.width).height(this.layer.height)
       .opacity(this.layer.opacity)
-      .scale({ x: this.layer.scaleX, y: this.layer.scaleY })
-      .rotate({ x: 0, y: 0, z: 1, angle: this.layer.rotation })
+      .scale({ x: this.displayedScaleX(), y: this.displayedScaleY() })
+      .rotate({ x: 0, y: 0, z: 1, angle: this.displayedRotation() })
       .blendMode(this.layerBlendMode)
       // 选中态由图层面板表达；画布不再绘制与竖图边缘不匹配的蓝框。
       .border({ width: 0, color: Color.Transparent })
-      .position({ x: this.layer.x, y: this.layer.y })
+      .position({ x: this.displayedX(), y: this.displayedY() })
       .onMouse((event: MouseEvent) => this.onMouseSelect(event))
       .onClick(() => this.onSelect())
     }
