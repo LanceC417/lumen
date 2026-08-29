@@ -1704,7 +1704,7 @@ struct Index {
         !EditorPageQuery.selectedIsGroup(this.editorSession),
       basicOnly: true,
       valueRevision: this.editorSession.document.documentVersion,
-      externalValueRevision: this.chromeState.editorAdjustmentUiNonce,
+      externalValueRevision: this.chromeState.editorAdjustmentUiNonce, neutralResetRevision: this.chromeState.editorAdjustmentNeutralResetRevision,
       cropLeftValue: this.chromeState.editorCropLeftPercent,
       cropTopValue: this.chromeState.editorCropTopPercent,
       cropRightValue: this.chromeState.editorCropRightPercent,
@@ -1767,7 +1767,7 @@ struct Index {
         );
         this.chromeState.editorAdjustmentUiNonce += 1; if (this.chromeState.editorDockGroup === 'crop') this.chromeState.editorCropAspectRatio = 0;
       },
-      onResetAll: () => { this.editorAdjustmentPageController.resetAll(this.editorAdjustmentPageBridge()); this.chromeState.editorAdjustmentUiNonce += 1; },
+      onResetAll: () => this.editorAdjustmentPageController.resetAll(this.editorAdjustmentPageBridge()),
       onApplyCropRatio: (width: number, height: number) => {
         this.ensureCropDraft(); this.chromeState.editorCropAspectRatio = width > 0 && height > 0 ? width / height : 0;
         this.editorAdjustmentPageController.applyCropRatio(this.editorAdjustmentPageBridge(), width, height); this.chromeState.editorAdjustmentUiNonce += 1;

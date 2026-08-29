@@ -268,6 +268,12 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   assert.match(adjustmentController,
     /resetAll[\s\S]{0,520}bridge\.resetNeutralPreview\(layerId, resetSession\)/,
     'reset all must synchronously remove the old precision frame from the explicit neutral session');
+  assert.match(adjustmentController,
+    /resetAll[\s\S]{0,420}editorAdjustmentNeutralResetRevision = bridge\.chrome\.editorAdjustmentUiNonce/,
+    'reset all must publish a matching explicit revision for the control-value cache');
+  assert.match(adjustmentPanel,
+    /neutralResetRevision === this\.externalValueRevision[\s\S]{0,80}return resetValue/,
+    'a neutral reset must display each control reset value without waiting for nested props to republish');
   assert.match(documentController,
     /resetNeutralAdjustmentPreview[\s\S]{0,520}clearInteractiveAdjustment[\s\S]{0,180}cancelAdjustment\(layerId\)[\s\S]{0,180}publishAdjustmentPreviewRemoval/,
     'neutral reset must cancel both the GPU transition and obsolete exact frame without relying on @State timing');

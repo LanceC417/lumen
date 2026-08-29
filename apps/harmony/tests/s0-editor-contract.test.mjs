@@ -38,7 +38,7 @@ const sessionServiceSource = fs.readFileSync(
 describe('S0 editor interaction contract', () => {
   test('参数值支持精确输入、范围限制与分组重置', () => {
     assert.match(panelSource, /if \(this\.exactControlId === id\) \{[\s\S]*TextInput\(\{ text: this\.exactControlText \}\)/);
-    assert.match(panelSource, /Button\(this\.formattedValue\(id, value, decimals, suffix\)/);
+    assert.match(panelSource, /Button\(this\.formattedValue\(id, value, decimals, suffix, resetValue\)/);
     assert.match(panelSource, /Math\.max\(minimum, Math\.min\(maximum, parsed\)\)/);
     assert.match(panelSource, /onResetSection/);
     assert.match(adjustmentControllerSource, /resetSection\(bridge: EditorAdjustmentPageBridge/);
@@ -48,8 +48,11 @@ describe('S0 editor interaction contract', () => {
       /resetAllLayerAdjustments[\s\S]*?defaultAdjustments\(\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
       'reset all must atomically clear hidden legacy effects and LUT as well as visible sliders');
     assert.match(adjustmentControllerSource,
-      /const resetSession = EditorAdjustmentController\.resetAll[\s\S]{0,260}resetNeutralPreview\(layerId, resetSession\)/,
+      /const resetSession = EditorAdjustmentController\.resetAll[\s\S]{0,520}resetNeutralPreview\(layerId, resetSession\)/,
       'reset all must publish parameters and remove the stale rendered frame as one explicit transaction');
+    assert.match(adjustmentControllerSource,
+      /editorAdjustmentUiNonce \+= 1[\s\S]{0,100}editorAdjustmentNeutralResetRevision = bridge\.chrome\.editorAdjustmentUiNonce/,
+      'reset all must invalidate the local slider cache in the same transaction');
   });
 
   test('基础滑轨通过独立标量同步，切换控件不会回显旧值', () => {

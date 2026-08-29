@@ -111,6 +111,7 @@ export struct LumenEditorAdjustmentPanel {
   @Prop basicOnly: boolean = false;
   @Prop valueRevision: number = 0;
   @Prop externalValueRevision: number = 0;
+  @Prop neutralResetRevision: number = -1;
   // 裁切面板使用独立标量，避免部分 ArkUI 设备不观察 values 嵌套对象字段变化。
   @Prop cropLeftValue: number = 0;
   @Prop cropTopValue: number = 0;
@@ -192,33 +193,39 @@ export struct LumenEditorAdjustmentPanel {
   }
 
   private formattedValue(id: LumenAdjustmentControlId, value: number,
-    decimals: number, suffix: string): string {
+    decimals: number, suffix: string, resetValue: number): string {
     // valueRevision 是独立标量，用于让 ArkUI 在嵌套 values 对象更新时重新投影数值标签。
     // 部分设备会让 Slider 自身先移动，但不会仅因 @Prop 对象内部字段改变而刷新旁边 Text。
     if (this.valueRevision < 0) return '';
-    const displayed = this.cachedControlValue(id, value);
+    const displayed = this.cachedControlValue(id, value, resetValue);
     return `${displayed.toFixed(decimals)}${suffix}`;
   }
 
-  private beginExactEdit(id: LumenAdjustmentControlId, value: number, decimals: number): void {
+  private beginExactEdit(id: LumenAdjustmentControlId, value: number, decimals: number,
+    resetValue: number): void {
     if (this.locked) return;
-    const displayed = this.cachedControlValue(id, value);
+    const displayed = this.cachedControlValue(id, value, resetValue);
     this.exactControlId = id;
     this.exactControlText = displayed.toFixed(decimals);
     this.exactValueHint = '';
   }
 
-  private displayedSliderValue(id: LumenAdjustmentControlId, value: number): number {
-    return this.cachedControlValue(id, value);
+  private displayedSliderValue(id: LumenAdjustmentControlId, value: number, resetValue: number): number {
+    return this.cachedControlValue(id, value, resetValue);
   }
 
-  private cachedControlValue(id: LumenAdjustmentControlId, fallback: number): number {
+  private cachedControlValue(id: LumenAdjustmentControlId, fallback: number, resetValue: number): number {
     if (this.liveControlId === id && this.liveExternalRevision === this.externalValueRevision) {
       return this.liveControlValue;
     }
-    if (this.localValuesRevision !== this.externalValueRevision) return fallback;
-    const index = this.localControlIds.indexOf(id);
-    return index >= 0 && index < this.localControlValues.length ? this.localControlValues[index] : fallback;
+    if (this.localValuesRevision === this.externalValueRevision) {
+      const index = this.localControlIds.indexOf(id);
+      if (index >= 0 && index < this.localControlValues.length) return this.localControlValues[index];
+    }
+    // 重置事务不能依赖父级 @Prop 对象在同一帧完成重投影。版本匹配时直接显示该控件
+    // 声明的中性值；用户随后编辑的本地值仍优先于这里。
+    if (this.neutralResetRevision === this.externalValueRevision) return resetValue;
+    return fallback;
   }
 
   private supportsGpuLive(id: LumenAdjustmentControlId): boolean {
@@ -260,6 +267,13 @@ export struct LumenEditorAdjustmentPanel {
     this.onValueChange(id, resetValue);
     this.onCommit(id, rasterPreviewOnCommit);
     this.exactValueHint = '已重置当前参数';
+  }
+
+  private resetAllControls(): void {
+    this.exactControlId = '';
+    this.exactControlText = '';
+    this.exactValueHint = '';
+    this.onResetAll();
   }
 
   private publishLiveValue(id: LumenAdjustmentControlId, value: number): void {
@@ -380,7 +394,7 @@ export struct LumenEditorAdjustmentPanel {
               label, id, minimum, maximum, step, decimals, value, rasterPreviewOnCommit
             ))
         } else {
-          Button(this.formattedValue(id, value, decimals, suffix), {
+          Button(this.formattedValue(id, value, decimals, suffix, resetValue), {
             type: ButtonType.Normal, stateEffect: true
           })
             .width(68).height(32).fontSize(LUMEN_METRICS.fontXs)
@@ -388,11 +402,11 @@ export struct LumenEditorAdjustmentPanel {
             .padding({ left: 6, right: 6 })
             .borderRadius(9).backgroundColor(Color.Transparent)
             .enabled(!this.locked)
-            .onClick(() => this.beginExactEdit(id, value, decimals))
+            .onClick(() => this.beginExactEdit(id, value, decimals, resetValue))
         }
       }
       .width('100%')
-      Slider({ value: this.displayedSliderValue(id, value), min: minimum, max: maximum, step })
+      Slider({ value: this.displayedSliderValue(id, value, resetValue), min: minimum, max: maximum, step })
         .height(28)
         .enabled(!this.locked)
         .selectedColor(this.tokens().accent)
@@ -743,7 +757,7 @@ export struct LumenEditorAdjustmentPanel {
               .borderRadius(10).onClick(() => this.onResetSection())
             Button('重置所有').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().panelStrong)
-              .borderRadius(10).onClick(() => this.onResetAll())
+              .borderRadius(10).onClick(() => this.resetAllControls())
           }.width('100%')
         }
       }

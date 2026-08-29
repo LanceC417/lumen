@@ -272,6 +272,7 @@ export class EditorChromePageState {
   editorCurveChannel: string = 'master';
   editorColorGradingZone: string = 'midtones';
   editorAdjustmentUiNonce: number = 0;
+  editorAdjustmentNeutralResetRevision: number = -1;
   editorCropLeftPercent: number = 0;
   editorCropTopPercent: number = 0;
   editorCropRightPercent: number = 0;
