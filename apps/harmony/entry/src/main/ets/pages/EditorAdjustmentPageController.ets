@@ -27,6 +27,7 @@ export interface EditorAdjustmentPageBridge {
   requestFinalPreview: (delay?: number) => void;
   requestInteractivePreview: () => void;
   requestInteractiveGeometryPreview: () => void;
+  resetNeutralPreview: (layerId: string, session: EditorSession) => void;
   selectedNeedsRasterPreview: () => boolean;
 }
 
@@ -232,8 +233,11 @@ export class EditorAdjustmentPageController {
     const session = bridge.getSession();
     const layerId = session.selectedLayerId;
     if (layerId === '' || EditorPageQuery.layerLocked(session, layerId)) return;
-    bridge.updateSession(EditorAdjustmentController.resetAll(session, layerId), true);
-    setTimeout(() => bridge.requestFinalPreview(0), 0);
+    const resetSession = EditorAdjustmentController.resetAll(session, layerId);
+    bridge.updateSession(resetSession, true);
+    // 重置是中性事务，不需要再生成一张“零参数精确帧”。直接以显式的新会话抢占
+    // 在途任务并撤下旧帧，避免依赖 ArkUI @State 在下一事件周期何时可见。
+    bridge.resetNeutralPreview(layerId, resetSession);
     bridge.chrome.editorStatusMessage = '所有图像调整已恢复为原始值';
   }
 

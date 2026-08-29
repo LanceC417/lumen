@@ -393,6 +393,16 @@ export class EditorDocumentPageController {
     this.previewCoordinator.requestInteractiveAdjustment(this.previewBridge(bridge));
   }
 
+  /** 中性重置必须同步撤下旧精确帧，不能等待 @State 发布后再反查会话。 */
+  resetNeutralAdjustmentPreview(bridge: EditorDocumentPageBridge, layerId: string,
+    resetSession: EditorSession): void {
+    this.clearInteractiveAdjustment(bridge);
+    this.cancelScheduledHistogram();
+    this.previewCoordinator.cancelAdjustment(layerId);
+    this.publishAdjustmentPreviewRemoval(bridge, layerId, true);
+    this.requestHistogramForSession(bridge, resetSession, true);
+  }
+
   private cancelScheduledHistogram(): void {
     if (this.histogramTimer >= 0) {
       clearTimeout(this.histogramTimer);

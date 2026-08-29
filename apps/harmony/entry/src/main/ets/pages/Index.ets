@@ -494,8 +494,8 @@ struct Index {
         this.requestSelectedAdjustmentPreview(delay === undefined ? 120 : delay),
       requestInteractivePreview: (): void => this.requestInteractiveAdjustmentPreview(),
       requestInteractiveGeometryPreview: (): void => this.requestInteractiveGeometryPreview(),
-      selectedNeedsRasterPreview: (): boolean =>
-        EditorCanvasPageViewModel.selectedNeedsRasterPreview(this.editorSession)
+      resetNeutralPreview: (layerId: string, session: EditorSession): void => this.editorDocumentPageController.resetNeutralAdjustmentPreview(this.editorDocumentPageBridge(), layerId, session),
+      selectedNeedsRasterPreview: (): boolean => EditorCanvasPageViewModel.selectedNeedsRasterPreview(this.editorSession)
     };
   }
 

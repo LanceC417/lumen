@@ -266,8 +266,11 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     /resetSection[\s\S]{0,560}setTimeout\(\(\) => bridge\.requestFinalPreview\(0\), 0\)/,
     'section reset must render the reset session rather than the previous values');
   assert.match(adjustmentController,
-    /resetAll[\s\S]{0,420}setTimeout\(\(\) => bridge\.requestFinalPreview\(0\), 0\)/,
-    'reset all must remove the old precision frame after @State publishes neutral values');
+    /resetAll[\s\S]{0,520}bridge\.resetNeutralPreview\(layerId, resetSession\)/,
+    'reset all must synchronously remove the old precision frame from the explicit neutral session');
+  assert.match(documentController,
+    /resetNeutralAdjustmentPreview[\s\S]{0,520}clearInteractiveAdjustment[\s\S]{0,180}cancelAdjustment\(layerId\)[\s\S]{0,180}publishAdjustmentPreviewRemoval/,
+    'neutral reset must cancel both the GPU transition and obsolete exact frame without relying on @State timing');
   assert.match(previewRequest,
     /!EditorPreviewCoordinator\.needsRasterPreview\(selectedLayer\)[\s\S]{0,420}cancelAdjustment\(selectedLayer\.id\)[\s\S]{0,120}onAdjustmentRemoved/,
     'a neutral reset must cancel obsolete precision work and reveal the immutable display proxy immediately');

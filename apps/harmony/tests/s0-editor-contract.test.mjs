@@ -47,6 +47,9 @@ describe('S0 editor interaction contract', () => {
     assert.match(sessionServiceSource,
       /resetAllLayerAdjustments[\s\S]*?defaultAdjustments\(\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
       'reset all must atomically clear hidden legacy effects and LUT as well as visible sliders');
+    assert.match(adjustmentControllerSource,
+      /const resetSession = EditorAdjustmentController\.resetAll[\s\S]{0,260}resetNeutralPreview\(layerId, resetSession\)/,
+      'reset all must publish parameters and remove the stale rendered frame as one explicit transaction');
   });
 
   test('基础滑轨通过独立标量同步，切换控件不会回显旧值', () => {
