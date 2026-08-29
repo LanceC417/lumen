@@ -39,6 +39,7 @@ describe('裁切窗口交互策略', () => {
   test('应用和取消都结束裁切模式，应用同时同步文档边界', () => {
     const page = readFileSync(new URL('pages/Index.ets', root), 'utf8');
     const controller = readFileSync(new URL('pages/EditorAdjustmentPageController.ets', root), 'utf8');
+    const canvasViewModel = readFileSync(new URL('pages/EditorCanvasPageViewModel.ets', root), 'utf8');
     const canvas = readFileSync(new URL('components/LumenEditorCanvasLayer.ets', root), 'utf8');
     const coordinator = readFileSync(new URL('services/render/EditorPreviewCoordinator.ets', root), 'utf8');
     const previewService = readFileSync(new URL('services/render/AdjustmentPreviewService.ets', root), 'utf8');
@@ -52,10 +53,16 @@ describe('裁切窗口交互策略', () => {
     assert.match(canvas, /exactPreviewWidth/);
     assert.match(canvas, /width\(this\.exactFrameWidth\(\)\)\.height\(this\.exactFrameHeight\(\)\)/,
       '裁切精确帧必须按真实输出宽高比布局，不能强制拉伸回 900×600');
-    assert.match(canvas, /showCropProxy && !this\.showExactPreview/,
+    assert.match(canvas, /opacity\(this\.showCropProxy && !this\.showExactPreview \? 1 : 0\)/,
       '高清裁切帧生成期间必须立即展示轻量裁切代理，不能继续显示完整原图');
+    assert.match(canvas, /this\.cropProxyContent\(\)/,
+      '裁切代理必须常驻预热，不能在点击应用后才创建图像节点');
     assert.match(canvas, /Image\(this\.cropProxyUri\)/,
-      '轻量裁切代理必须从原始资源取样，不能对已裁切 displayAssetUri 再裁一次');
+      '轻量裁切代理必须使用已预热的显示资源');
+    assert.match(canvasViewModel, /cropProxyUri: basePreviewUri/,
+      '提交裁切时必须复用已解码的完整显示代理，不能重新读取原片');
+    assert.doesNotMatch(canvasViewModel, /cropProxyUri: EditorPageQuery\.displayImageUri\(source\.assetUri\)/,
+      '原片解码不得阻塞裁切提交首帧');
     assert.match(previewService, /writePreviewPng[\s\S]*frameKey: `file-/,
       '精确裁切帧必须发布为 ArkUI 可稳定显示的本地 URI，不能回退到完整底图');
     assert.match(canvas, /clip\(true\)[\s\S]*proxyFrameWidth/);

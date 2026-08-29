@@ -177,9 +177,9 @@ export class EditorCanvasPageViewModel {
         showExactPreview: !preview.previewUnadjustedColor && displayedExactPreview !== undefined,
         showCropProxy: !preview.previewUnadjustedColor && displayedExactPreview === undefined &&
           source.id === session.selectedLayerId && cropLeft + cropTop + cropRight + cropBottom > 0.000001,
-        // displayAssetUri may already contain the committed crop; proxy from the immutable source so
-        // its crop coordinates match the later exact render and the picture does not jump between frames.
-        cropProxyUri: EditorPageQuery.displayImageUri(source.assetUri),
+        // 显示代理始终保留完整、已校正方向的画面，裁切参数只存在于 geometry。
+        // 复用这个已解码资源，提交裁切时只改变 GPU 裁剪与位移，不能再读取数千万像素原片。
+        cropProxyUri: basePreviewUri,
         cropSourceAspect: EditorCanvasPageViewModel.layerSourceAspect(session, source),
         cropLeft,
         cropTop,

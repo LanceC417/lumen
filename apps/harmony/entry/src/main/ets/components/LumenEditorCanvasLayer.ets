@@ -147,6 +147,9 @@ export struct LumenEditorCanvasLayer {
       x: (this.layer.width - this.proxyFrameWidth()) / 2,
       y: (this.layer.height - this.proxyFrameHeight()) / 2
     })
+    // 裁切代理常驻并预热；应用裁切只切换透明度和 GPU 几何，不在点击后创建/解码新图像节点。
+    .opacity(this.showCropProxy && !this.showExactPreview ? 1 : 0)
+    .hitTestBehavior(HitTestMode.Transparent)
   }
 
   @Builder
@@ -160,7 +163,7 @@ export struct LumenEditorCanvasLayer {
         .backgroundColor(Color.Transparent).opacity(this.showExactPreview || this.showCropProxy ? 0 : 1)
         .position({ x: -(900 - this.layer.width) / 2, y: -(600 - this.layer.height) / 2 })
 
-      if (this.showCropProxy && !this.showExactPreview) this.cropProxyContent()
+      this.cropProxyContent()
 
       // 精确帧在发布前已经完整生成；轻量代理常驻，换帧时不会先回退到完整原图。
       Image(this.exactPreviewSource())
