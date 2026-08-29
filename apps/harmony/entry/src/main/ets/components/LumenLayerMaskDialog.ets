@@ -111,7 +111,7 @@ export struct LumenLayerMaskDialog {
     Column({ space: 10 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         if (this.previewUri !== '') {
-          Image(this.previewUri).width(this.previewWidth).height(this.previewHeight).objectFit(ImageFit.Fill)
+          Image(this.previewUri).width(this.previewWidth).height(this.previewHeight).objectFit(ImageFit.Contain)
         } else {
           Column({ space: 8 }) {
             LumenIcon({ name: 'layers', iconSize: 28, color: this.tokens().icon })

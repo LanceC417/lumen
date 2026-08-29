@@ -350,9 +350,7 @@ export class ProjectRepositoryService {
 
   private static atomicWrite(path: string, content: string): void {
     const temporaryPath = ProjectRepositoryService.createAvailableTemporaryPath(path);
-    const previousPath = `${path}.previous`;
     let file: fileIo.File | undefined = undefined;
-    let previousPreserved: boolean = false;
     try {
       const openMode = fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC;
       file = fileIo.openSync(temporaryPath, openMode);
@@ -365,21 +363,8 @@ export class ProjectRepositoryService {
       fileIo.closeSync(file);
       file = undefined;
 
-      // 在替换正式文件前保留最近一个可用版本。新文件移动失败时立即恢复旧版本，
-      // 避免进程中断后只剩一个无法读取的项目入口。
-      if (fileIo.accessSync(path)) {
-        if (fileIo.accessSync(previousPath)) fileIo.unlinkSync(previousPath);
-        fileIo.moveFileSync(path, previousPath, 0);
-        previousPreserved = true;
-      }
-      try {
-        fileIo.moveFileSync(temporaryPath, path, 0);
-      } catch (moveError) {
-        if (previousPreserved && fileIo.accessSync(previousPath) && !fileIo.accessSync(path)) {
-          fileIo.moveFileSync(previousPath, path, 0);
-        }
-        throw moveError as Error;
-      }
+      // mode=0 由 FileIO 定义为同目录覆盖。单次原子替换不会暴露“正式文件暂时不存在”的窗口。
+      fileIo.moveFileSync(temporaryPath, path, 0);
     } catch (error) {
       if (file !== undefined) {
         try {
@@ -827,6 +812,8 @@ export class ProjectRepositoryService {
     if (candidates.length === 0) {
       return;
     }
+    // 任一兄弟项目暂时不可读时，宁可延迟回收也不能把它仍引用的共享资产误删。
+    if (!ProjectRepositoryService.allProjectSnapshotsReadable(context)) return;
     const referenced = ProjectRepositoryService.collectReferencedAssetUris(context);
     const historyReferenced = ProjectHistoryRepositoryService.collectReferencedAssetUris(context);
     for (let historyIndex = 0; historyIndex < historyReferenced.length; historyIndex++) {
@@ -851,6 +838,16 @@ export class ProjectRepositoryService {
         // 项目本身已安全删除；无法回收的沙箱资产留待后续存储维护重试。
       }
     }
+  }
+
+  private static allProjectSnapshotsReadable(context: common.Context): boolean {
+    const directory = ProjectRepositoryService.getProjectDirectory(context);
+    const names = fileIo.listFileSync(directory);
+    for (let index = 0; index < names.length; index += 1) {
+      if (!names[index].endsWith(PROJECT_FILE_SUFFIX)) continue;
+      if (ProjectRepositoryService.readAndValidate(`${directory}/${names[index]}`) === undefined) return false;
+    }
+    return true;
   }
 
   private static resolveDuplicateName(sourceName: string, requestedName?: string): string {

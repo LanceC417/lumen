@@ -17,6 +17,19 @@ import {
 
 /** 全局弹层优先级与快捷键阻断规则的只读投影。 */
 export class AppDialogPageViewModel {
+  static dismissEditorTools(shell: AppShellState, chrome: EditorChromePageState,
+    mask: LayerMaskPageState, repair: LocalRepairPageState, sourceFrame: SourceFrameBrushPageState,
+    selection: SelectionPageState): void {
+    shell.showCommandPalette = false;
+    if (!chrome.adjustmentPresetBusy) chrome.showAdjustmentPresetDialog = false;
+    if (!chrome.lutBusy) chrome.showLutDialog = false;
+    chrome.showParameterSyncDialog = false;
+    if (!mask.layerMaskBusy) mask.showLayerMaskDialog = false;
+    if (!repair.localRepairBusy) repair.showLocalRepairDialog = false;
+    if (!sourceFrame.sourceFrameBrushBusy) sourceFrame.showSourceFrameBrushDialog = false;
+    if (!selection.selectionBrushBusy) selection.showSelectionBrushDialog = false;
+  }
+
   static shortcutBlocked(shell: AppShellState, feedback: FeedbackPageState, raw: RawDevelopmentPageState,
     project: ProjectPageState, workflow: WorkflowPageState, layerCreation: LayerCreationPageState,
     exportState: ExportPageState, chrome: EditorChromePageState, mask: LayerMaskPageState,

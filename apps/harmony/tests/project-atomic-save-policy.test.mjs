@@ -7,12 +7,11 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 describe('project atomic save policy', () => {
-test('项目原子保存保留上一可用版本并在替换失败时恢复', () => {
+test('项目原子保存用单次同目录覆盖，不暴露正式文件缺失窗口', () => {
   const source = fs.readFileSync(path.join(root,
     'entry/src/main/ets/services/project/ProjectRepositoryService.ets'), 'utf8');
-  assert.match(source, /const previousPath = `\$\{path\}\.previous`/);
-  assert.match(source, /fileIo\.moveFileSync\(path, previousPath, 0\)/);
-  assert.match(source, /fileIo\.moveFileSync\(previousPath, path, 0\)/);
+  assert.match(source, /fileIo\.moveFileSync\(temporaryPath, path, 0\)/);
+  assert.doesNotMatch(source, /fileIo\.moveFileSync\(path, previousPath/);
   assert.match(source, /fileIo\.fsyncSync\(file\.fd\)/);
 });
 });

@@ -2,6 +2,9 @@ import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { EditorLayer } from '../../models/EditorSession';
+import { resolveMaskCoverage } from '../editor/MaskCoverageMath';
+import { sampleMaskBilinear } from '../editor/MaskRasterMath';
+import { RasterMaskService } from '../editor/RasterMaskService';
 import { AdjustmentPipelineService } from './AdjustmentPipelineService';
 import { createClippingWarningOverlay } from './ClippingWarningMath';
 import { GeometryPipelineService } from './GeometryPipelineService';
@@ -40,6 +43,8 @@ export class EditorHistogramService {
     let pixels = new Uint8Array(decoded.pixels);
     let width = decoded.width;
     let height = decoded.height;
+    const sourceWidth = width;
+    const sourceHeight = height;
     // 直方图和警告遮罩必须分析最终有效画面。裁切掉的像素既不能计入溢出比例，
     // 也不能继续生成红/蓝警告点；顺序与精确预览管线保持一致：先几何、后调色。
     if (layer !== undefined && !GeometryPipelineService.isNeutral(layer.geometry)) {
@@ -56,6 +61,9 @@ export class EditorHistogramService {
     if (layer !== undefined) {
       await AdjustmentPipelineService.applyToPixels(
         pixels, width, height, layer, undefined, true
+      );
+      await EditorHistogramService.applyLayerMask(
+        pixels, width, height, sourceWidth, sourceHeight, layer
       );
     }
     try {
@@ -103,6 +111,36 @@ export class EditorHistogramService {
       };
     } catch (error) {
       throw error as Error;
+    }
+  }
+
+  private static async applyLayerMask(pixels: Uint8Array, width: number, height: number,
+    sourceWidth: number, sourceHeight: number, layer: EditorLayer): Promise<void> {
+    const maskUri = layer.maskUri === undefined ? '' : layer.maskUri.trim();
+    if (maskUri === '' || layer.maskEnabled === false) return;
+    const loaded = await RasterMaskService.load(maskUri);
+    let coverage = loaded.coverage;
+    let maskWidth = loaded.descriptor.width;
+    let maskHeight = loaded.descriptor.height;
+    if (!GeometryPipelineService.isNeutral(layer.geometry)) {
+      const mapped = GeometryPipelineService.transformMask(
+        coverage, maskWidth, maskHeight, sourceWidth, sourceHeight, layer.geometry, { width, height }
+      );
+      coverage = mapped.coverage;
+      maskWidth = mapped.width;
+      maskHeight = mapped.height;
+    }
+    for (let y = 0; y < height; y += 1) {
+      const normalizedY = height <= 1 ? 0 : y / (height - 1);
+      for (let x = 0; x < width; x += 1) {
+        const normalizedX = width <= 1 ? 0 : x / (width - 1);
+        const resolved = resolveMaskCoverage(
+          sampleMaskBilinear(coverage, maskWidth, maskHeight, normalizedX, normalizedY),
+          layer.maskInverted === true, layer.maskDensity
+        );
+        const alphaOffset = (y * width + x) * 4 + 3;
+        pixels[alphaOffset] = Math.round(pixels[alphaOffset] * resolved / 255);
+      }
     }
   }
 

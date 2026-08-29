@@ -134,54 +134,59 @@ export function assessSkyScene(
   validateRgba(rgba, width, height);
   assertUnit(sensitivity, 'Sky sensitivity');
   const bandHeight = Math.max(1, Math.min(height, Math.round(height * 0.28)));
-  const stride = Math.max(1, Math.ceil(width * bandHeight / MAXIMUM_SKY_ASSESSMENT_SAMPLES));
+  const aspect = width / bandHeight;
+  const columns = Math.min(width, Math.max(1, Math.floor(Math.sqrt(MAXIMUM_SKY_ASSESSMENT_SAMPLES * aspect))));
+  const rows = Math.min(bandHeight, Math.max(1, Math.floor(MAXIMUM_SKY_ASSESSMENT_SAMPLES / columns)));
   const topLimit = Math.max(1, Math.round(bandHeight * 0.38));
   let sampleCount = 0;
   let colorSupportSum = 0;
   let topSampleCount = 0;
   let topSupportedCount = 0;
   let strongEdgeCount = 0;
-  for (let index = 0; index < width * bandHeight; index += stride) {
-    const x = index % width;
-    const y = Math.floor(index / width);
-    const offset = index * 4;
-    if (rgba[offset + 3] < 32) continue;
-    const red = rgba[offset];
-    const green = rgba[offset + 1];
-    const blue = rgba[offset + 2];
-    const maximum = Math.max(red, green, blue);
-    const minimum = Math.min(red, green, blue);
-    const chroma = maximum - minimum;
-    const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
-    // 蓝天也可能偏青，因此以 B-R 与 G-R 的联合关系判断，不强制 B 必须大于 G。
-    const blueSupport = smoothStep((blue - red - 3) / 42) *
-      smoothStep((green - red + 5) / 30);
-    // 阴天天空允许接近中性，但必须略偏冷；纯灰或暖白室内表面不作为天空证据。
-    const coolNeutralSupport = chroma <= 30 && luminance >= 34 && luminance <= 238 &&
-      blue >= red + 2 && blue >= green - 6 ? 0.62 : 0;
-    // 日落可以偏暖，但必须有明确色度，避免米白色天花板进入模型。
-    const warmSupport = red - blue >= 18 && green - blue >= 3 && chroma >= 28 &&
-      luminance >= 35 && luminance <= 242
-      ? 0.54 * smoothStep((chroma - 18) / 70) : 0;
-    const colorSupport = Math.max(blueSupport, coolNeutralSupport, warmSupport);
-    colorSupportSum += colorSupport;
-    if (y < topLimit) {
-      topSampleCount += 1;
-      if (colorSupport >= 0.34) topSupportedCount += 1;
-    }
+  for (let row = 0; row < rows; row += 1) {
+    const y = rows <= 1 ? 0 : Math.round(row * (bandHeight - 1) / (rows - 1));
+    for (let column = 0; column < columns; column += 1) {
+      const x = columns <= 1 ? 0 : Math.round(column * (width - 1) / (columns - 1));
+      const index = y * width + x;
+      const offset = index * 4;
+      if (rgba[offset + 3] < 32) continue;
+      const red = rgba[offset];
+      const green = rgba[offset + 1];
+      const blue = rgba[offset + 2];
+      const maximum = Math.max(red, green, blue);
+      const minimum = Math.min(red, green, blue);
+      const chroma = maximum - minimum;
+      const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+      // 蓝天也可能偏青，因此以 B-R 与 G-R 的联合关系判断，不强制 B 必须大于 G。
+      const blueSupport = smoothStep((blue - red - 3) / 42) *
+        smoothStep((green - red + 5) / 30);
+      // 阴天天空允许接近中性，但必须略偏冷；纯灰或暖白室内表面不作为天空证据。
+      const coolNeutralSupport = chroma <= 30 && luminance >= 34 && luminance <= 238 &&
+        blue >= red + 2 && blue >= green - 6 ? 0.62 : 0;
+      // 日落可以偏暖，但必须有明确色度，避免米白色天花板进入模型。
+      const warmSupport = red - blue >= 18 && green - blue >= 3 && chroma >= 28 &&
+        luminance >= 35 && luminance <= 242
+        ? 0.54 * smoothStep((chroma - 18) / 70) : 0;
+      const colorSupport = Math.max(blueSupport, coolNeutralSupport, warmSupport);
+      colorSupportSum += colorSupport;
+      if (y < topLimit) {
+        topSampleCount += 1;
+        if (colorSupport >= 0.34) topSupportedCount += 1;
+      }
 
-    let gradient = 0;
-    let neighborCount = 0;
-    if (x > 0) {
-      gradient += Math.abs(luminance - luminanceAt(rgba, index - 1));
-      neighborCount += 1;
+      let gradient = 0;
+      let neighborCount = 0;
+      if (x > 0) {
+        gradient += Math.abs(luminance - luminanceAt(rgba, index - 1));
+        neighborCount += 1;
+      }
+      if (y > 0) {
+        gradient += Math.abs(luminance - luminanceAt(rgba, index - width));
+        neighborCount += 1;
+      }
+      if (neighborCount > 0 && gradient / neighborCount >= 30) strongEdgeCount += 1;
+      sampleCount += 1;
     }
-    if (y > 0) {
-      gradient += Math.abs(luminance - luminanceAt(rgba, index - width));
-      neighborCount += 1;
-    }
-    if (neighborCount > 0 && gradient / neighborCount >= 30) strongEdgeCount += 1;
-    sampleCount += 1;
   }
   if (sampleCount === 0) {
     return {

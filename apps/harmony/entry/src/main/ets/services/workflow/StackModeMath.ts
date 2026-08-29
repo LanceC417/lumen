@@ -27,7 +27,8 @@ function median(values: number[]): number {
 export function robustDenoiseStripe(
   samples: Uint8Array[], output: Uint8Array, pixelCount: number, rejectionStrength: number
 ): void {
-  const threshold = 128 - Math.max(0, Math.min(100, rejectionStrength)) * 1.04;
+  const normalizedStrength = Math.max(0, Math.min(100, rejectionStrength));
+  const threshold = normalizedStrength === 0 ? 255 : 128 - normalizedStrength * 1.04;
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     const offset = pixel * 4;
     for (let channel = 0; channel < 4; channel += 1) {
@@ -139,4 +140,3 @@ export function repairTrailGapsStripe(
     }
   }
 }
-

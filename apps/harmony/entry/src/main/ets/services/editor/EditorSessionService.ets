@@ -131,7 +131,6 @@ export class EditorSessionService {
       dirty: true
     };
   }
-
   /**
    * 把已验证的工作流输出作为带稳定来源标识的图层加入项目。
    * 相同 jobId + artifactId 已存在时直接返回副本，调用方可安全重试。
@@ -478,6 +477,7 @@ export class EditorSessionService {
     }
     const next = EditorSessionService.updateLayers(session, nextLayers);
     if (next.document.importedAsset.uri === sourceAssetUri) {
+      next.document.importedAsset = EditorSessionService.copyImportedAsset(next.document.importedAsset);
       next.document.importedAsset.displayUri = normalized === '' ? undefined : normalized;
     }
     next.dirty = session.dirty;
@@ -2161,7 +2161,7 @@ export class EditorSessionService {
       height: document.height,
       colorProfile: document.colorProfile,
       hasImportedAsset: document.hasImportedAsset,
-      importedAsset: document.importedAsset,
+      importedAsset: EditorSessionService.copyImportedAsset(document.importedAsset),
       layers: document.layers,
       selection: document.selection === undefined
         ? undefined

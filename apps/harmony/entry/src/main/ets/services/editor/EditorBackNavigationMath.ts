@@ -2,7 +2,7 @@
 export type EditorBackAction =
   'cancel-raw' | 'close-contextual-failure' | 'close-feedback' | 'close-service-status' |
   'close-leave-project' | 'close-export' | 'close-new-canvas' | 'close-business-dialog' |
-  'close-history' | 'open-home' | 'system';
+  'close-editor-tool' | 'close-history' | 'open-home' | 'system';
 
 export interface EditorBackSnapshot {
   rawDevelopment: boolean;
@@ -13,6 +13,7 @@ export interface EditorBackSnapshot {
   exportDialog: boolean;
   exportDelivery: boolean;
   newCanvas: boolean;
+  editorToolDialog: boolean;
   businessDialog: boolean;
   historyPanel: boolean;
   editorView: boolean;
@@ -30,6 +31,7 @@ export function resolveEditorBackAction(snapshot: EditorBackSnapshot): EditorBac
   if (snapshot.leaveProject) return 'close-leave-project';
   if (snapshot.exportDialog || snapshot.exportDelivery) return 'close-export';
   if (snapshot.newCanvas) return 'close-new-canvas';
+  if (snapshot.editorToolDialog) return 'close-editor-tool';
   if (snapshot.businessDialog) return 'close-business-dialog';
   if (snapshot.historyPanel) return 'close-history';
   return snapshot.editorView ? 'open-home' : 'system';

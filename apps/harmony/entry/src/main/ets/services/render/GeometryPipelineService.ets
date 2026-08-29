@@ -16,10 +16,12 @@ import {
   GEOMETRY_MAXIMUM_WORKING_BYTES,
   GEOMETRY_MAXIMUM_EDGE_LENGTH,
   GeometryMathError,
+  GeometryMaskResult,
   GeometryMathParameters,
   GeometryMathParametersInput,
   GeometryMathResult,
   normalizeGeometryMathParameters,
+  transformMaskCoverage,
   transformRgba8888
 } from './GeometryMath';
 
@@ -98,6 +100,20 @@ export class GeometryPipelineService {
         GeometryPipelineService.toMathInput(request.parameters),
         request.outputSize
       ));
+    } catch (error) {
+      throw GeometryPipelineService.normalizeMathError(error as Error);
+    }
+  }
+
+  /** 原图坐标蒙版与像素共用同一几何逆映射，供预览、直方图和导出统一采样。 */
+  static transformMask(coverage: Uint8Array, maskWidth: number, maskHeight: number,
+    inputWidth: number, inputHeight: number, parameters?: GeometryTransformParameters,
+    outputSize?: GeometrySize): GeometryMaskResult {
+    try {
+      return transformMaskCoverage(
+        coverage, maskWidth, maskHeight, inputWidth, inputHeight,
+        GeometryPipelineService.toMathInput(parameters), outputSize
+      );
     } catch (error) {
       throw GeometryPipelineService.normalizeMathError(error as Error);
     }

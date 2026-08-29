@@ -1096,22 +1096,32 @@ export class CanvasExportService {
   }
 
   private static applyGeometry(decoded: DecodedLayer, layer: EditorLayer): DecodedLayer {
-    if (CanvasExportService.isGeometryNeutral(layer)) {
+    if (GeometryPipelineService.isNeutral(layer.geometry)) {
       return decoded;
     }
     try {
+      const inputWidth = decoded.width;
+      const inputHeight = decoded.height;
       const result = GeometryPipelineService.transformRgba({
         pixels: decoded.pixels,
         width: decoded.width,
         height: decoded.height,
         parameters: layer.geometry
       });
+      let mappedMask = decoded.mask;
+      if (mappedMask !== undefined) {
+        const transformed = GeometryPipelineService.transformMask(
+          mappedMask.coverage, mappedMask.width, mappedMask.height,
+          inputWidth, inputHeight, layer.geometry, { width: result.width, height: result.height }
+        );
+        mappedMask = { coverage: transformed.coverage, width: transformed.width, height: transformed.height };
+      }
       return {
         pixels: result.pixels,
         width: result.width,
         height: result.height,
         sourceRect: CanvasExportService.fitRect(LOGICAL_WIDTH, LOGICAL_HEIGHT, result.width / result.height),
-        mask: decoded.mask,
+        mask: mappedMask,
         maskInverted: decoded.maskInverted,
         maskDensity: decoded.maskDensity
       };
@@ -1122,22 +1132,6 @@ export class CanvasExportService {
         `无法应用图层“${layer.name}”的镜头与几何校正${message === '' ? '' : `：${message}`}`
       );
     }
-  }
-
-  private static isGeometryNeutral(layer: EditorLayer): boolean {
-    if (layer.geometry === undefined) {
-      return true;
-    }
-    const value = GeometryPipelineService.normalizeParameters(layer.geometry);
-    return Math.abs(value.k1) < 0.0000001 && Math.abs(value.k2) < 0.0000001 &&
-      Math.abs(value.k3) < 0.0000001 && Math.abs(value.p1) < 0.0000001 &&
-      Math.abs(value.p2) < 0.0000001 && Math.abs(value.redScale - 1) < 0.0000001 &&
-      Math.abs(value.blueScale - 1) < 0.0000001 && Math.abs(value.vignetteAmount) < 0.0000001 &&
-      Math.abs(value.rotationDegrees) < 0.0000001 && Math.abs(value.horizonDegrees) < 0.0000001 &&
-      Math.abs(value.verticalPerspective) < 0.0000001 && Math.abs(value.horizontalPerspective) < 0.0000001 &&
-      Math.abs(value.scale - 1) < 0.0000001 && Math.abs(value.cropLeft) < 0.0000001 &&
-      Math.abs(value.cropTop) < 0.0000001 && Math.abs(value.cropRight) < 0.0000001 &&
-      Math.abs(value.cropBottom) < 0.0000001;
   }
 
   private static interpolateChannel(
@@ -1708,7 +1702,7 @@ export class CanvasExportService {
       Math.abs(layer.opacity - 1) < 0.0001 && layer.blendMode === 'normal' &&
       layer.clipToBelow !== true &&
       AdjustmentPipelineService.isNeutral(layer) &&
-      CanvasExportService.isGeometryNeutral(layer) &&
+      GeometryPipelineService.isNeutral(layer.geometry) &&
       !CanvasExportService.isLayerMaskEnabled(layer) &&
       Math.abs(layer.glow === undefined ? 0 : layer.glow) < 0.0001 &&
       Math.abs(layer.highlightBloom === undefined ? 0 : layer.highlightBloom) < 0.0001 &&

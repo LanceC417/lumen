@@ -44,12 +44,41 @@ export class LayerMaskPageController {
     return this.controller.semanticRunning();
   }
 
+  private preferredMaskSize(bridge: LayerMaskPageBridge): MaskSize {
+    const session = bridge.getSession();
+    const layer = EditorPageQuery.selectedMaskLayer(session);
+    if (layer !== undefined && layer.maskWidth !== undefined && layer.maskHeight !== undefined) {
+      return { width: layer.maskWidth, height: layer.maskHeight };
+    }
+    let width = layer?.rasterWidth === undefined ? 900 : layer.rasterWidth;
+    let height = layer?.rasterHeight === undefined ? 600 : layer.rasterHeight;
+    const imported = session.document.importedAsset;
+    if (layer !== undefined && layer.assetUri === imported.uri &&
+      imported.pixelWidth !== undefined && imported.pixelHeight !== undefined) {
+      width = imported.pixelWidth;
+      height = imported.pixelHeight;
+    }
+    const scale = Math.min(1, 1600 / Math.max(width, height));
+    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+  }
+
+  private previewSize(bridge: LayerMaskPageBridge): MaskSize {
+    const source = this.preferredMaskSize(bridge);
+    const maximumWidth = Math.min(600, Math.max(320, bridge.chrome.viewportWidth - 390));
+    const maximumHeight = Math.min(480, Math.max(280, bridge.chrome.viewportHeight - 220));
+    const scale = Math.min(maximumWidth / source.width, maximumHeight / source.height);
+    return {
+      width: Math.max(1, Math.round(source.width * scale)),
+      height: Math.max(1, Math.round(source.height * scale))
+    };
+  }
+
   previewWidth(bridge: LayerMaskPageBridge): number {
-    return Math.min(600, Math.max(420, bridge.chrome.viewportWidth - 390));
+    return this.previewSize(bridge).width;
   }
 
   previewHeight(bridge: LayerMaskPageBridge): number {
-    return this.previewWidth(bridge) * 2 / 3;
+    return this.previewSize(bridge).height;
   }
 
   private serviceBridge(bridge: LayerMaskPageBridge): LayerMaskControllerBridge {
@@ -58,6 +87,7 @@ export class LayerMaskPageController {
       getSession: (): EditorSession => bridge.getSession(),
       getSelectedLayer: (): EditorLayer | undefined => EditorPageQuery.selectedMaskLayer(bridge.getSession()),
       getLayer: (layerId: string): EditorLayer | undefined => EditorPageQuery.layer(bridge.getSession(), layerId),
+      getPreferredMaskSize: (): MaskSize => this.preferredMaskSize(bridge),
       getSettings: () => ({
         combineMode: bridge.state.layerMaskCombineMode,
         paintMode: bridge.state.layerMaskPaintMode,
@@ -121,7 +151,7 @@ export class LayerMaskPageController {
    * 局部面板的一键识别必须先展示蒙版工作台，让进度、阶段和停止按钮立即可见。
    * 不预先创建全显蒙版，避免一次无意义的 PNG 写入和历史节点拖慢识别启动。
    */
-  async openAndRunSemantic(bridge: LayerMaskPageBridge, action: LumenLayerMaskAction): Promise<void> {
+  async openAndRunAction(bridge: LayerMaskPageBridge, action: LumenLayerMaskAction): Promise<void> {
     if (bridge.state.layerMaskBusy) return;
     await this.open(bridge, false);
     if (!bridge.state.showLayerMaskDialog) return;
@@ -129,8 +159,9 @@ export class LayerMaskPageController {
   }
 
   dockAction(bridge: LayerMaskPageBridge, action: LumenLayerMaskAction): void {
-    if (action === 'semantic-sky' || action === 'semantic-ground' || action === 'semantic-stars') {
-      void this.openAndRunSemantic(bridge, action);
+    if (action === 'semantic-sky' || action === 'semantic-ground' || action === 'semantic-stars' ||
+      action === 'luminance' || action === 'color' || action === 'linear' || action === 'radial') {
+      void this.openAndRunAction(bridge, action);
       return;
     }
     this.action(bridge, action);
@@ -216,7 +247,9 @@ export class LayerMaskPageController {
     if (touches.length === 0) return;
     if (event.type === TouchType.Down) this.brushPoints = [];
     const touch = touches[0];
-    const size: MaskSize = LayerMaskController.maskSize(EditorPageQuery.selectedMaskLayer(session));
+    const size: MaskSize = LayerMaskController.maskSize(
+      EditorPageQuery.selectedMaskLayer(session), this.preferredMaskSize(bridge)
+    );
     const pressure = touch.pressure === undefined || touch.pressure <= 0 ? 1 : Math.min(1, touch.pressure);
     const point: MaskBrushPoint = {
       x: Math.max(0, Math.min(size.width - 1, touch.x / this.previewWidth(bridge) * size.width)),

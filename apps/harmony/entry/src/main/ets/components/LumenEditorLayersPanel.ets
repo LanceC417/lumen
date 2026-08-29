@@ -206,7 +206,7 @@ export struct LumenEditorLayersPanel {
             this.onSelect(layer.id);
           })
           .gesture(
-            PanGesture({ fingers: 1, direction: PanDirection.All })
+            PanGesture({ fingers: 1, direction: PanDirection.Horizontal })
               .onActionEnd((event: GestureEvent) => {
                 this.swipedLayerId = this.onRowPan(layer, event.offsetX, event.offsetY) ? layer.id : '';
               })
@@ -219,7 +219,7 @@ export struct LumenEditorLayersPanel {
         .backgroundColor(this.tokens().dangerBg)
         .clip(true)
       }, (layer: EditorLayer) => `${layer.id}-${this.selectedLayerIds.join(',')}-${layer.visible}-${layer.locked}-${
-        layer.opacity}-${layer.blendMode}-${layer.clipToBelow}-${layer.parentGroupId}-${layer.groupCollapsed}`)
+        layer.blendMode}-${layer.clipToBelow}-${layer.parentGroupId}-${layer.groupCollapsed}`)
 
       if (this.selectedLayerIds.length === 1) {
         Column({ space: 8 }) {

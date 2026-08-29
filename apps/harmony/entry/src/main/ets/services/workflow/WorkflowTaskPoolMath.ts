@@ -57,7 +57,8 @@ function stackBase(samples: Uint8Array[], output: Uint8Array, pixelCount: number
   options: WorkflowStackStripeOptions, completedBase: number, totalOperations: number,
   control?: WorkflowTaskPoolComputationControl): number {
   const values: number[] = [];
-  const rejectionThreshold = 128 - Math.max(0, Math.min(100, options.outlierRejection)) * 1.04;
+  const rejectionStrength = Math.max(0, Math.min(100, options.outlierRejection));
+  const rejectionThreshold = rejectionStrength === 0 ? 255 : 128 - rejectionStrength * 1.04;
   const movingThreshold = 64 - Math.max(0, Math.min(100, options.objectSensitivity)) * 0.5;
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     checkpoint(control, completedBase + pixel, totalOperations);

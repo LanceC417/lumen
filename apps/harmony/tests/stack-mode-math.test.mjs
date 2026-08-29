@@ -17,6 +17,14 @@ test('stack mode math 模块行为保持稳定', () => {
   const denoised = new Uint8Array(4);
   robustDenoiseStripe(noisySamples, denoised, 1, 100);
   assert.deepEqual(Array.from(denoised), [101, 100, 101, 255]);
+  const neutralRejection = new Uint8Array(4);
+  robustDenoiseStripe([
+    new Uint8Array([10, 10, 10, 255]),
+    new Uint8Array([10, 10, 10, 255]),
+    new Uint8Array([250, 250, 250, 255])
+  ], neutralRejection, 1, 0);
+  assert.deepEqual(Array.from(neutralRejection), [90, 90, 90, 255],
+    'zero rejection strength must be a pure arithmetic mean');
 
   const movingSamples = [
     new Uint8Array([20, 20, 20, 255]),

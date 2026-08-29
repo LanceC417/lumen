@@ -63,6 +63,11 @@ export class WorkflowJobPageController {
   private reconcileInFlight: boolean = false;
   private reconcileLastAtMs: number = 0;
 
+  dispose(): void {
+    if (this.pollTimer >= 0) clearInterval(this.pollTimer);
+    this.pollTimer = -1;
+  }
+
   /** 恢复被系统中止的项目删除和结果交付，所有步骤均设计为可重复执行。 */
   async recover(bridge: WorkflowJobPageBridge): Promise<void> {
     if (this.recoveryInFlight) return;

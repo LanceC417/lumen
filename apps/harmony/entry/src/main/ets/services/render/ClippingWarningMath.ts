@@ -10,7 +10,7 @@ export function createClippingWarningOverlay(sourcePixels: Uint8Array, highlight
     overlay[offset] = highlight ? 255 : 38;
     overlay[offset + 1] = highlight ? 38 : 117;
     overlay[offset + 2] = highlight ? 58 : 255;
-    overlay[offset + 3] = 220;
+    overlay[offset + 3] = Math.round(220 * sourcePixels[offset + 3] / 255);
   }
   return overlay;
 }

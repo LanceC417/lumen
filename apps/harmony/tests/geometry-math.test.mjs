@@ -5,6 +5,7 @@ import {
   mapOutputPixelToSource,
   normalizeGeometryMathParameters,
   resolveGeometryOutputSize,
+  transformMaskCoverage,
   transformRgba8888
 } from '../entry/src/main/ets/services/render/GeometryMath.ts';
 import test, { describe } from 'node:test';
@@ -114,6 +115,51 @@ test('geometry math 模块行为保持稳定', () => {
   const croppedLeft = mapOutputPixelToSource(0, 4, 101, 51, 70, 40, croppedParameters);
   assert.ok(croppedLeft.greenX > 9 && croppedLeft.greenX < 11,
     'the first output column must map to the configured ten-percent left crop');
+
+  const sourceMask = new Uint8Array([255, 255, 0, 0, 255, 255, 0, 0]);
+  const croppedMask = transformMaskCoverage(
+    sourceMask, 4, 2, 4, 2, { crop: { left: 0.5 } }
+  );
+  assert.deepEqual(Array.from(croppedMask.coverage), [128, 0, 128, 0],
+    'a left crop must sample the right half of the source-space mask instead of stretching the full mask');
+  const leftMask = transformMaskCoverage(
+    sourceMask, 4, 2, 4, 2, { crop: { right: 0.5 } }
+  );
+  assert.deepEqual(Array.from(leftMask.coverage), [255, 128, 255, 128],
+    'a right crop must retain the selected left half in output coordinates');
+
+  const geometryMask = new Uint8Array([
+    0, 32, 96, 160, 224,
+    16, 64, 128, 192, 255,
+    255, 208, 144, 80, 24,
+    220, 150, 90, 40, 0
+  ]);
+  const alphaPixels = new Uint8Array(geometryMask.length * 4);
+  for (let index = 0; index < geometryMask.length; index += 1) {
+    alphaPixels[index * 4] = 180;
+    alphaPixels[index * 4 + 1] = 120;
+    alphaPixels[index * 4 + 2] = 60;
+    alphaPixels[index * 4 + 3] = geometryMask[index];
+  }
+  const compoundGeometry = {
+    rotationDegrees: 17,
+    verticalPerspective: 0.12,
+    horizontalPerspective: -0.08,
+    scale: 1.15,
+    crop: { left: 0.1, top: 0.05, right: 0.1, bottom: 0.2 }
+  };
+  const transformedAlpha = transformRgba8888(alphaPixels, 5, 4, compoundGeometry);
+  const transformedMask = transformMaskCoverage(geometryMask, 5, 4, 5, 4, compoundGeometry);
+  assert.deepEqual(
+    [transformedMask.width, transformedMask.height],
+    [transformedAlpha.width, transformedAlpha.height]
+  );
+  for (let index = 0; index < transformedMask.coverage.length; index += 1) {
+    assert.ok(
+      Math.abs(transformedMask.coverage[index] - transformedAlpha.pixels[index * 4 + 3]) <= 1,
+      'mask coverage and pixel alpha must share the exact crop/rotation/perspective mapping'
+    );
+  }
 
   const vignetteOnly = transformRgba8888(opaquePattern(9, 9), 9, 9, {
     vignette: { amount: 1, falloff: 2 }

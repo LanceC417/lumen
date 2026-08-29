@@ -49,6 +49,7 @@ export interface LayerMaskControllerBridge {
   getSession: () => EditorSession;
   getSelectedLayer: () => EditorLayer | undefined;
   getLayer: (layerId: string) => EditorLayer | undefined;
+  getPreferredMaskSize: () => MaskSize;
   getSettings: () => LayerMaskControllerSettings;
   updateSession: (session: EditorSession, recordHistory?: boolean) => void;
   removeAdjustmentPreview: (layerId: string) => void;
@@ -186,7 +187,7 @@ export class LayerMaskController {
     bridge.setBusy(true);
     bridge.setMessage(selected ? '正在创建全显蒙版' : '正在创建全隐蒙版');
     try {
-      const descriptor = await RasterMaskService.createBlank(context, { width: 900, height: 600 }, selected);
+      const descriptor = await RasterMaskService.createBlank(context, bridge.getPreferredMaskSize(), selected);
       await this.applyGenerated(
         bridge, descriptor, selected ? '已创建全显蒙版' : '已创建全隐蒙版',
         layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode
@@ -366,8 +367,10 @@ export class LayerMaskController {
       bridge.setMessage(failureMessage);
       bridge.setStatus(failureMessage);
     } finally {
-      if (this.semanticToken === token) this.semanticToken = undefined;
-      bridge.setBusy(false);
+      if (this.semanticToken === token) {
+        this.semanticToken = undefined;
+        bridge.setBusy(false);
+      }
     }
   }
 
@@ -474,10 +477,10 @@ export class LayerMaskController {
     this.applyDescriptor(bridge, resolved, resolvedMessage, targetLayerId);
   }
 
-  static maskSize(layer: EditorLayer | undefined): MaskSize {
+  static maskSize(layer: EditorLayer | undefined, fallback?: MaskSize): MaskSize {
     return layer !== undefined && layer.maskWidth !== undefined && layer.maskHeight !== undefined
       ? { width: layer.maskWidth, height: layer.maskHeight }
-      : { width: 900, height: 600 };
+      : (fallback === undefined ? { width: 900, height: 600 } : fallback);
   }
 
   static errorMessage(error: Error): string {

@@ -32,6 +32,7 @@ const ASSET_SET_DIRECTORY_NAME: string = 'asset-sets';
 const ASSET_PAYLOAD_DIRECTORY_NAME: string = 'assets';
 const QUARANTINE_DIRECTORY_NAME: string = 'quarantine';
 const ASSET_SET_FILE_SUFFIX: string = '.asset-set.json';
+const ABANDONED_REVIEW_RETENTION_MS: number = 7 * 24 * 60 * 60 * 1000;
 const IMAGE_FILE_SUFFIX_FILTER: string =
   '图片与 RAW|jpg,jpeg,png,heif,heic,tif,tiff,dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
 const MAX_ASSET_COUNT: number = 500;
@@ -60,7 +61,7 @@ interface AssetDimensions {
 export class AssetSetRepositoryService {
   static async pickAndCreate(context: common.Context, workflowKind: LandscapeWorkflowKind,
     requestedName?: string): Promise<AssetSet | undefined> {
-    // 新一轮选择意味着上一次未确认审阅已退出，先清掉其托管原片和中间图。
+    // 新一轮选择只回收超过保留期的崩溃遗留审阅；近期草稿允许跨重启继续。
     AssetSetRepositoryService.cleanupAbandonedReviews(context);
     const contract = WorkflowCatalogService.getContract(workflowKind);
     const options = new picker.DocumentSelectOptions();
@@ -342,7 +343,7 @@ export class AssetSetRepositoryService {
   }
 
   /** 清理崩溃或直接退出遗留的待审阅素材；已确认素材集永不由本方法删除。 */
-  static cleanupAbandonedReviews(context: common.Context): number {
+  static cleanupAbandonedReviews(context: common.Context, nowMs: number = Date.now()): number {
     AssetSetRepositoryService.ensureDirectories(context);
     const directory = AssetSetRepositoryService.getAssetSetDirectory(context);
     const names = fileIo.listFileSync(directory);
@@ -353,7 +354,9 @@ export class AssetSetRepositoryService {
       }
       const path = `${directory}/${names[index]}`;
       const assetSet = AssetSetRepositoryService.readAssetSet(path);
-      if (assetSet !== undefined && assetSet.reviewState === 'pending' &&
+      const updatedAt = assetSet === undefined ? Number.NaN : Date.parse(assetSet.updatedAt);
+      if (assetSet !== undefined && assetSet.reviewState === 'pending' && Number.isFinite(updatedAt) &&
+        nowMs - updatedAt >= ABANDONED_REVIEW_RETENTION_MS &&
         AssetSetRepositoryService.delete(context, assetSet.assetSetId)) {
         removed += 1;
       }

@@ -311,6 +311,8 @@ export class AdjustmentPreviewService {
         pixels,
         previewWidth,
         previewHeight,
+        target.width,
+        target.height,
         layer,
         (): void => AdjustmentPreviewService.assertCurrent(layer.id, request, token)
       );
@@ -410,6 +412,13 @@ export class AdjustmentPreviewService {
       AdjustmentPreviewService.safeSegment(normalizedLayerId),
       normalizedPath
     );
+  }
+
+  /** 丢弃未被 UI 接受的完成帧，避免高频拖动把过期 PNG 留在缓存目录。 */
+  static discardUnpublishedPreview(result: AdjustmentPreviewResult): void {
+    if (!result.usedOriginalSource && result.uri !== '' && result.uri !== result.sourceUri) {
+      AdjustmentPreviewService.removeFileIfPresent(result.uri);
+    }
   }
 
   // 清理全部预览也会让所有正在执行的任务立即变为 stale。
@@ -545,6 +554,8 @@ export class AdjustmentPreviewService {
     pixels: Uint8Array,
     width: number,
     height: number,
+    sourceWidth: number,
+    sourceHeight: number,
     layer: EditorLayer,
     checkpoint: () => void
   ): Promise<void> {
@@ -554,14 +565,26 @@ export class AdjustmentPreviewService {
     const maskUri = layer.maskUri === undefined ? '' : layer.maskUri.trim();
     const loaded = await RasterMaskService.load(maskUri);
     checkpoint();
+    let maskCoverage = loaded.coverage;
+    let maskWidth = loaded.descriptor.width;
+    let maskHeight = loaded.descriptor.height;
+    if (!GeometryPipelineService.isNeutral(layer.geometry)) {
+      const mapped = GeometryPipelineService.transformMask(
+        maskCoverage, maskWidth, maskHeight, sourceWidth, sourceHeight, layer.geometry, { width, height }
+      );
+      maskCoverage = mapped.coverage;
+      maskWidth = mapped.width;
+      maskHeight = mapped.height;
+      checkpoint();
+    }
     for (let y = 0; y < height; y += 1) {
       const normalizedY = height <= 1 ? 0 : y / (height - 1);
       for (let x = 0; x < width; x += 1) {
         const normalizedX = width <= 1 ? 0 : x / (width - 1);
         let coverage = sampleMaskBilinear(
-          loaded.coverage,
-          loaded.descriptor.width,
-          loaded.descriptor.height,
+          maskCoverage,
+          maskWidth,
+          maskHeight,
           normalizedX,
           normalizedY
         );

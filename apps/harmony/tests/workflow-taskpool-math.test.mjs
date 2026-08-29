@@ -35,6 +35,15 @@ test('robust denoise rejects outliers inside the serializable worker kernel', ()
   assert.deepEqual(Array.from(output), [101, 100, 101, 255]);
 });
 
+test('zero outlier rejection is a pure mean in the worker kernel', () => {
+  const output = fuseWorkflowStackStripe([
+    new Uint8Array([10, 10, 10, 255]),
+    new Uint8Array([10, 10, 10, 255]),
+    new Uint8Array([250, 250, 250, 255])
+  ], 1, 1, { ...baseOptions, intent: 'denoise', outlierRejection: 0 });
+  assert.deepEqual(Array.from(output), [90, 90, 90, 255]);
+});
+
 test('maximum trail stack repairs a bounded gap without touching alpha', () => {
   const width = 5;
   const height = 3;

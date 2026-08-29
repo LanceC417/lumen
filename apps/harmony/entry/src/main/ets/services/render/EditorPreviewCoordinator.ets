@@ -452,6 +452,7 @@ export class EditorPreviewCoordinator {
   }
 
   private static async releaseResult(result: AdjustmentPreviewResult): Promise<void> {
+    AdjustmentPreviewService.discardUnpublishedPreview(result);
     if (result.pixelMap === undefined) return;
     try { await result.pixelMap.release(); } catch (_error) {}
   }

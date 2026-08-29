@@ -1094,8 +1094,8 @@ struct Index {
   aboutToDisappear(): void {
     this.editorCanvasInteractionController.dispose(this.chromeState);
     this.editorDocumentPageController.dispose(this.editorDocumentPageBridge());
+    this.workflowJobPageController.dispose();
   }
-
   private openOnboardingGuide(): void {
     this.shellState.showOnboardingGuide = true;
   }
@@ -1265,9 +1265,7 @@ struct Index {
   }
 
   private confirmDeleteProject(): void {
-    if (this.projectState.pendingDeleteProjectId === '' || this.projectState.projectDeleteBusy) {
-      return;
-    }
+    if (this.projectState.pendingDeleteProjectId === '' || this.projectState.projectDeleteBusy) return;
     void this.projectPageController.deleteCascade(this.projectPageBridge(), this.projectState.pendingDeleteProjectId);
   }
 
@@ -1281,6 +1279,7 @@ struct Index {
       exportDialog: this.exportState.showExportDialog,
       exportDelivery: this.exportState.showExportDeliveryDialog,
       newCanvas: this.shellState.showNewCanvasDialog,
+      editorToolDialog: this.shellState.showCommandPalette || this.maskState.showLayerMaskDialog || this.selectionState.showSelectionBrushDialog || this.repairState.showLocalRepairDialog || this.sourceFrameState.showSourceFrameBrushDialog || this.chromeState.showAdjustmentPresetDialog || this.chromeState.showLutDialog || this.chromeState.showParameterSyncDialog,
       businessDialog: this.workflowState.selectedWorkflowKind !== '' || this.layerCreationState.generalLayerDialogMode !== '',
       historyPanel: this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
     });
@@ -1293,6 +1292,7 @@ struct Index {
       this.exportState.showExportDialog = false;
       this.exportState.showExportDeliveryDialog = false;
     } else if (action === 'close-new-canvas') this.shellState.showNewCanvasDialog = false;
+    else if (action === 'close-editor-tool') AppDialogPageViewModel.dismissEditorTools(this.shellState, this.chromeState, this.maskState, this.repairState, this.sourceFrameState, this.selectionState);
     else if (action === 'close-history') this.chromeState.editorHistoryVisible = false;
     else if (action === 'close-business-dialog') {
       this.workflowState.selectedWorkflowKind = '';

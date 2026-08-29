@@ -102,7 +102,6 @@ export class WorkflowStripedPngEncoder {
       fileIo.closeSync(source);
       source = undefined;
       await WorkflowStripedPngEncoder.verifyHeader(temporaryPath, width, height);
-      WorkflowStripedPngEncoder.removeIfPresent(outputPath);
       fileIo.moveFileSync(temporaryPath, outputPath, 0);
       if (!fileIo.accessSync(outputPath) || fileIo.statSync(outputPath).size <= 0) {
         throw new Error('流式 PNG 原子提交后为空');

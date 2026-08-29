@@ -81,6 +81,13 @@ export interface GeometryMathResult {
   partiallyTransparentPixelCount: number;
 }
 
+export interface GeometryMaskResult {
+  coverage: Uint8Array;
+  width: number;
+  height: number;
+  parameters: GeometryMathParameters;
+}
+
 interface ChannelSample {
   value: number;
   alpha: number;
@@ -381,6 +388,76 @@ export function mapOutputPixelToSource(
   const state = createMappingState(inputWidth, inputHeight, outputWidth, outputHeight, parameters);
   mapOutputPixelToSourceInto(outputX, outputY, state, coordinate);
   return coordinate;
+}
+
+function sampleCoverageTransparent(
+  coverage: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number
+): number {
+  const left = Math.floor(x);
+  const top = Math.floor(y);
+  const right = left + 1;
+  const bottom = top + 1;
+  const xMix = x - left;
+  const yMix = y - top;
+  let result = 0;
+  for (let index = 0; index < 4; index += 1) {
+    const sampleX = index === 1 || index === 3 ? right : left;
+    const sampleY = index >= 2 ? bottom : top;
+    if (sampleX < 0 || sampleY < 0 || sampleX >= width || sampleY >= height) continue;
+    const weightX = sampleX === right ? xMix : 1 - xMix;
+    const weightY = sampleY === bottom ? yMix : 1 - yMix;
+    result += coverage[sampleY * width + sampleX] * weightX * weightY;
+  }
+  return result;
+}
+
+/**
+ * 把存储在原图归一化坐标中的蒙版映射到几何输出坐标。裁切、旋转、透视和镜头畸变
+ * 必须与像素共用同一个逆向映射，否则预览与导出会在裁切后发生整体偏移。
+ */
+export function transformMaskCoverage(
+  coverage: Uint8Array,
+  maskWidth: number,
+  maskHeight: number,
+  inputWidth: number,
+  inputHeight: number,
+  input?: GeometryMathParametersInput,
+  requestedOutputSize?: GeometryMathSize
+): GeometryMaskResult {
+  assertSize(inputWidth, inputHeight, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
+  if (!Number.isInteger(maskWidth) || !Number.isInteger(maskHeight) || maskWidth <= 0 || maskHeight <= 0 ||
+    coverage.byteLength !== maskWidth * maskHeight) {
+    throw new GeometryMathError('BUFFER_SIZE_MISMATCH', 'Mask buffer byte length does not match its dimensions');
+  }
+  const parameters = normalizeGeometryMathParameters(input);
+  const outputSize = resolveGeometryOutputSize(inputWidth, inputHeight, parameters, requestedOutputSize);
+  const workingBytes = coverage.byteLength + outputSize.width * outputSize.height;
+  if (!Number.isSafeInteger(workingBytes) || workingBytes > GEOMETRY_MAXIMUM_WORKING_BYTES) {
+    throw new GeometryMathError(
+      'WORKING_MEMORY_LIMIT_EXCEEDED', 'Geometry mask transform exceeds the bounded working-memory limit'
+    );
+  }
+  const output = new Uint8Array(outputSize.width * outputSize.height);
+  const mappingState = createMappingState(inputWidth, inputHeight, outputSize.width, outputSize.height, parameters);
+  const coordinate = createCoordinate();
+  for (let y = 0; y < outputSize.height; y += 1) {
+    for (let x = 0; x < outputSize.width; x += 1) {
+      mapOutputPixelToSourceInto(x, y, mappingState, coordinate);
+      if (!coordinate.valid) continue;
+      const maskX = inputWidth <= 1 ? (maskWidth - 1) * 0.5 :
+        coordinate.greenX / (inputWidth - 1) * (maskWidth - 1);
+      const maskY = inputHeight <= 1 ? (maskHeight - 1) * 0.5 :
+        coordinate.greenY / (inputHeight - 1) * (maskHeight - 1);
+      output[y * outputSize.width + x] = byteValue(
+        sampleCoverageTransparent(coverage, maskWidth, maskHeight, maskX, maskY)
+      );
+    }
+  }
+  return { coverage: output, width: outputSize.width, height: outputSize.height, parameters };
 }
 
 function sampleChannelPremultipliedInto(
