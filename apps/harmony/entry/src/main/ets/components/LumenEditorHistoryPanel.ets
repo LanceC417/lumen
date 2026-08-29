@@ -1,0 +1,68 @@
+import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
+import { EditorHistoryPresentationItem } from '../models/EditorHistoryPresentation';
+
+/** 可直接跳转任意保留节点的历史面板；未来节点保留到下一次编辑发生。 */
+@Component
+export struct LumenEditorHistoryPanel {
+  @Prop isDarkMode: boolean = true;
+  @Prop items: EditorHistoryPresentationItem[] = [];
+  @Prop currentIndex: number = -1;
+  @Prop maximumSteps: number = 50;
+  @Prop viewportHeight: number = 900;
+  onSelect: (index: number) => void = (_index: number): void => {};
+  onClose: () => void = (): void => {};
+
+  private tokens(): LumenThemeTokens {
+    return resolveLumenTheme(this.isDarkMode);
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Column({ space: 2 }) {
+          Text('历史记录').fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary)
+          Text(`${this.currentIndex + 1}/${this.items.length} · 最多保留 ${this.maximumSteps} 步`)
+            .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+        }.alignItems(HorizontalAlign.Start)
+        Blank()
+        Button('关闭', { type: ButtonType.Normal, stateEffect: true })
+          .height(40).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(this.tokens().control)
+          .onClick(this.onClose)
+      }.width('100%').height(58).padding({ left: 14, right: 8 }).alignItems(VerticalAlign.Center)
+
+      Divider().color(this.tokens().divider)
+      Scroll() {
+        Column({ space: 4 }) {
+          ForEach(this.items, (item: EditorHistoryPresentationItem) => {
+            Row({ space: 10 }) {
+              Text(`${item.index + 1}`).fontSize(11)
+                .fontColor(item.selected ? this.tokens().iconActive : this.tokens().textTertiary)
+                .width(28).textAlign(TextAlign.Center)
+              Column({ space: 2 }) {
+                Text(item.title).fontSize(LUMEN_METRICS.fontSm)
+                  .fontWeight(item.selected ? FontWeight.Medium : FontWeight.Regular)
+                  .fontColor(item.future ? this.tokens().textTertiary : this.tokens().textPrimary)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(item.detail).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+              if (item.selected) {
+                Text('当前').fontSize(10).fontColor(this.tokens().iconActive)
+              }
+            }
+            .width('100%').height(54).padding({ left: 8, right: 12 })
+            .borderRadius(10).backgroundColor(item.selected ? this.tokens().layerRowActive : Color.Transparent)
+            .opacity(item.future ? 0.62 : 1)
+            .onClick(() => this.onSelect(item.index))
+          }, (item: EditorHistoryPresentationItem): string => `history-${item.index}`)
+        }.width('100%').padding(8)
+      }.width('100%').constraintSize({ maxHeight: Math.max(240, this.viewportHeight - 170) })
+    }
+    .width(330).constraintSize({ maxHeight: Math.max(300, this.viewportHeight - 92) })
+    .borderRadius(16).backgroundColor(this.tokens().panelElevated)
+    .border({ width: 1, color: this.tokens().border }).shadow({ radius: 18, color: '#33000000', offsetY: 8 })
+    .position({ x: 16, y: LUMEN_METRICS.topBarHeight + 12 }).zIndex(40)
+  }
+}

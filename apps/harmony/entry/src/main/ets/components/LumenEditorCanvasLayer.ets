@@ -388,6 +388,10 @@ export interface LumenEditorCanvasSurfaceState {
   hasImportedAsset: boolean;
   documentWidth: number;
   documentHeight: number;
+  warningFrameX: number;
+  warningFrameY: number;
+  warningFrameWidth: number;
+  warningFrameHeight: number;
   colorProfile: string;
   fitScale: number;
   centerOffsetX: number;
@@ -664,17 +668,22 @@ export struct LumenEditorCanvasSurface {
 
         if (this.state.showShadowClippingWarning || this.state.showHighlightClippingWarning) {
           if (this.state.showShadowClippingWarning && this.state.shadowClippingWarningUri !== '') {
-            Image(this.state.shadowClippingWarningUri).width(900).height(600).objectFit(ImageFit.Fill)
+            Image(this.state.shadowClippingWarningUri)
+              .width(this.state.warningFrameWidth).height(this.state.warningFrameHeight).objectFit(ImageFit.Fill)
+              .position({ x: this.state.warningFrameX, y: this.state.warningFrameY })
               .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
           }
           if (this.state.showHighlightClippingWarning && this.state.highlightClippingWarningUri !== '') {
-            Image(this.state.highlightClippingWarningUri).width(900).height(600).objectFit(ImageFit.Fill)
+            Image(this.state.highlightClippingWarningUri)
+              .width(this.state.warningFrameWidth).height(this.state.warningFrameHeight).objectFit(ImageFit.Fill)
+              .position({ x: this.state.warningFrameX, y: this.state.warningFrameY })
               .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
           }
-          Column().width(900).height(600).border({
+          Column().width(this.state.warningFrameWidth).height(this.state.warningFrameHeight).border({
             width: 3,
             color: this.state.showHighlightClippingWarning ? '#FFE14B5A' : '#FF4A8FDF'
-          }).hitTestBehavior(HitTestMode.Transparent)
+          }).position({ x: this.state.warningFrameX, y: this.state.warningFrameY })
+            .hitTestBehavior(HitTestMode.Transparent)
           Column({ space: 6 }) {
             if (this.state.showHighlightClippingWarning) {
               Text(`▲ 高光警告 ${(this.state.highlightClippingRatio * 100).toFixed(1)}%`)

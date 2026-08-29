@@ -1,20 +1,10 @@
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenGhostButton, LumenPrimaryButton } from '../components/LumenControls';
-import {
-  LumenHomeActionId,
-  LumenHomeJobActionId,
-  LumenHomeShell,
-  LumenHomeWorkflowKind
-} from '../components/LumenHomeComponents';
-import {
-  LumenDeepSpaceInfoDialog,
-  LumenDeleteProjectDialog,
-  LumenLeaveProjectDialog
-} from '../components/LumenProjectDialogs';
-import {
-  LumenContextualFailureDialog,
-  LumenServiceStatusDialog
-} from '../components/LumenStatusDialogs';
+import { LumenHomeActionId, LumenHomeJobActionId, LumenHomeShell,
+  LumenHomeWorkflowKind } from '../components/LumenHomeComponents';
+import { LumenDeepSpaceInfoDialog, LumenDeleteProjectDialog,
+  LumenLeaveProjectDialog } from '../components/LumenProjectDialogs';
+import { LumenContextualFailureDialog, LumenServiceStatusDialog } from '../components/LumenStatusDialogs';
 import { LumenFeedbackDialog } from '../components/LumenFeedbackDialog';
 import { LumenRawDevelopmentDialog } from '../components/LumenRawDevelopmentDialog';
 import { LumenNewCanvasDialog } from '../components/LumenNewCanvasDialog';
@@ -51,6 +41,7 @@ import {
 import { LumenEditorLayersPanel } from '../components/LumenEditorLayersPanel';
 import { LumenWorkflowStartDialog } from '../components/LumenWorkflowStartDialog';
 import { LumenEditorTopBar } from '../components/LumenEditorTopBar';
+import { LumenEditorHistoryPanel } from '../components/LumenEditorHistoryPanel';
 import {
   LumenCommandActionId,
   LumenEditorCommandPalette
@@ -143,21 +134,11 @@ import {
 } from '../models/LandscapeWorkflow';
 import { TemporalCandidateManifestAction } from '../models/TemporalCandidateContracts';
 import { RawOutputFormat } from '../models/RawOutputContracts';
-import {
-  CanvasExportFormat
-} from '../services/render/CanvasExportService';
+import { CanvasExportFormat } from '../services/render/CanvasExportService';
 import { OutputColorProfile } from '../services/render/ColorProfileMath';
-import {
-  workflowDialogDescription,
-  workflowSelectedResult
-} from '../services/workflow/WorkflowPresentationMath';
-import {
-  WorkflowManualTakeoverResult
-} from '../services/workflow/WorkflowManualTakeoverService';
-import {
-  LayerDisplayItem,
-  LUMEN_APP_VERSION
-} from './IndexPageContracts';
+import { workflowDialogDescription, workflowSelectedResult } from '../services/workflow/WorkflowPresentationMath';
+import { WorkflowManualTakeoverResult } from '../services/workflow/WorkflowManualTakeoverService';
+import { LayerDisplayItem, LUMEN_APP_VERSION, MAX_EDITOR_HISTORY_STEPS } from './IndexPageContracts';
 import {
   AppShellState,
   BatchExportPageState,
@@ -175,6 +156,7 @@ import {
   WorkflowPageState
 } from './IndexPageState';
 import { EditorPageQuery } from './EditorPageQuery';
+import { EditorHistoryPageViewModel } from './EditorHistoryPageViewModel';
 import { WorkflowPageViewModel } from './WorkflowPageViewModel';
 import {
   SelectionToolBridge,
@@ -1228,6 +1210,10 @@ struct Index {
     this.editorDocumentPageController.redo(this.editorDocumentPageBridge());
     this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
   }
+  private restoreHistoryAt(index: number): void { this.chromeState.editorAdjustmentUiNonce += 1;
+    this.editorDocumentPageController.restoreHistoryAt(this.editorDocumentPageBridge(), index);
+    this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
+  }
 
   private resetHistory(session: EditorSession): void {
     this.editorDocumentPageController.resetHistory(this.editorDocumentPageBridge(), session);
@@ -1311,7 +1297,7 @@ struct Index {
       exportDelivery: this.exportState.showExportDeliveryDialog,
       newCanvas: this.shellState.showNewCanvasDialog,
       businessDialog: this.workflowState.selectedWorkflowKind !== '' || this.layerCreationState.generalLayerDialogMode !== '',
-      editorView: this.currentView === 'editor'
+      historyPanel: this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
     });
     if (action === 'cancel-raw') this.rawDevelopmentPageController.cancel(this.rawDevelopmentPageBridge());
     else if (action === 'close-contextual-failure') this.shellState.showContextualFailureDialog = false;
@@ -1322,6 +1308,7 @@ struct Index {
       this.exportState.showExportDialog = false;
       this.exportState.showExportDeliveryDialog = false;
     } else if (action === 'close-new-canvas') this.shellState.showNewCanvasDialog = false;
+    else if (action === 'close-history') this.chromeState.editorHistoryVisible = false;
     else if (action === 'close-business-dialog') {
       this.workflowState.selectedWorkflowKind = '';
       this.layerCreationState.generalLayerDialogMode = '';
@@ -1556,6 +1543,15 @@ struct Index {
         actions: this.editorCanvasActions()
       })
       this.editorTopBar()
+      if (this.chromeState.editorHistoryVisible) {
+        LumenEditorHistoryPanel({
+          isDarkMode: this.isDarkMode, items: EditorHistoryPageViewModel.items(this.editorDocumentPageController.historySnapshots(),
+            this.editorDocumentPageController.historyCursor()),
+          currentIndex: this.editorDocumentPageController.historyCursor(), maximumSteps: MAX_EDITOR_HISTORY_STEPS,
+          viewportHeight: this.chromeState.viewportHeight, onSelect: (index: number): void => this.restoreHistoryAt(index),
+          onClose: (): void => { this.chromeState.editorHistoryVisible = false; }
+        })
+      }
       if (this.chromeState.editorInspectorVisible && this.chromeState.viewportWidth >= 760) {
         this.editorPropertiesPanel()
       }
@@ -1641,6 +1637,7 @@ struct Index {
       previewUnadjusted: this.previewState.previewUnadjustedColor,
       canUndo: this.chromeState.canUndo,
       canRedo: this.chromeState.canRedo,
+      historyLabel: `${this.editorDocumentPageController.historyCursor() + 1}/${this.editorDocumentPageController.historyLength()}`,
       zoomPercent: Math.round(this.editorSession.viewport.zoom * 100),
       onBack: (): void => {
         this.cancelCropDraft(false);
@@ -1648,6 +1645,7 @@ struct Index {
       },
       onUndo: (): void => this.undo(),
       onRedo: (): void => this.redo(),
+      onHistory: (): void => { this.chromeState.editorHistoryVisible = !this.chromeState.editorHistoryVisible; },
       onZoomOut: (): void => this.editorCanvasInteractionController.zoom(this.editorCanvasInteractionBridge(), -0.1),
       onZoomIn: (): void => this.editorCanvasInteractionController.zoom(this.editorCanvasInteractionBridge(), 0.1),
       onFit: (): void => this.editorCanvasInteractionController.reset(this.editorCanvasInteractionBridge()),

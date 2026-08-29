@@ -14,7 +14,7 @@ import { LuminanceHistogram } from '../services/render/HistogramMath';
  */
 
 export const LUMEN_APP_VERSION: string = '0.1.4';
-export const MAX_EDITOR_HISTORY_STEPS: number = 24;
+export const MAX_EDITOR_HISTORY_STEPS: number = 50;
 
 export const EMPTY_IMPORTED_ASSET: ImportedAsset = {
   source: '文件',

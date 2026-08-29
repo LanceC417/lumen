@@ -10,11 +10,13 @@ export struct LumenEditorTopBar {
   @Prop savePhase: string = 'saved';
   @Prop canUndo: boolean = false;
   @Prop canRedo: boolean = false;
+  @Prop historyLabel: string = '0/0';
   @Prop previewUnadjusted: boolean = false;
   @Prop zoomPercent: number = 100;
   onBack: () => void = () => {};
   onUndo: () => void = () => {};
   onRedo: () => void = () => {};
+  onHistory: () => void = () => {};
   onZoomOut: () => void = () => {};
   onZoomIn: () => void = () => {};
   onFit: () => void = () => {};
@@ -54,6 +56,10 @@ export struct LumenEditorTopBar {
           action: this.onUndo })
         LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'redo', accessibleLabel: '重做', isEnabled: this.canRedo,
           action: this.onRedo })
+        Button(`历史 ${this.historyLabel}`, { type: ButtonType.Normal, stateEffect: true })
+          .height(40).padding({ left: 10, right: 10 }).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(this.tokens().control)
+          .onClick(this.onHistory)
         LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'minus', accessibleLabel: '缩小画布', action: this.onZoomOut })
         Text(`${this.zoomPercent}%`)
           .fontSize(LUMEN_METRICS.fontSm)

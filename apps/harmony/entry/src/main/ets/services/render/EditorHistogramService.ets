@@ -4,6 +4,7 @@ import { image } from '@kit.ImageKit';
 import { EditorLayer } from '../../models/EditorSession';
 import { AdjustmentPipelineService } from './AdjustmentPipelineService';
 import { createClippingWarningOverlay } from './ClippingWarningMath';
+import { GeometryPipelineService } from './GeometryPipelineService';
 import { createLuminanceHistogram, LuminanceHistogram } from './HistogramMath';
 import { ImageColorProfileService } from './ImageColorProfileService';
 
@@ -36,10 +37,25 @@ export class EditorHistogramService {
     layer?: EditorLayer): Promise<EditorHistogramResult> {
     if (uri.trim() === '') throw new Error('没有可分析的预览图像');
     const decoded = await EditorHistogramService.decode(uri);
-    const pixels = new Uint8Array(decoded.pixels);
+    let pixels = new Uint8Array(decoded.pixels);
+    let width = decoded.width;
+    let height = decoded.height;
+    // 直方图和警告遮罩必须分析最终有效画面。裁切掉的像素既不能计入溢出比例，
+    // 也不能继续生成红/蓝警告点；顺序与精确预览管线保持一致：先几何、后调色。
+    if (layer !== undefined && !GeometryPipelineService.isNeutral(layer.geometry)) {
+      const geometry = GeometryPipelineService.transformRgba({
+        pixels,
+        width,
+        height,
+        parameters: layer.geometry
+      });
+      pixels = geometry.pixels;
+      width = geometry.width;
+      height = geometry.height;
+    }
     if (layer !== undefined) {
       await AdjustmentPipelineService.applyToPixels(
-        pixels, decoded.width, decoded.height, layer, undefined, true
+        pixels, width, height, layer, undefined, true
       );
     }
     try {
@@ -52,7 +68,7 @@ export class EditorHistogramService {
           shadowWarningUri = `${context.cacheDir}/lumen-shadow-warning-${stamp}.png`;
           try {
             await EditorHistogramService.writeWarningOverlay(
-              shadowWarningUri, pixels, decoded.width, decoded.height, false
+              shadowWarningUri, pixels, width, height, false
             );
           } catch (_error) {
             EditorHistogramService.removeIfPresent(shadowWarningUri);
@@ -63,7 +79,7 @@ export class EditorHistogramService {
           highlightWarningUri = `${context.cacheDir}/lumen-highlight-warning-${stamp}.png`;
           try {
             await EditorHistogramService.writeWarningOverlay(
-              highlightWarningUri, pixels, decoded.width, decoded.height, true
+              highlightWarningUri, pixels, width, height, true
             );
           } catch (_error) {
             EditorHistogramService.removeIfPresent(highlightWarningUri);

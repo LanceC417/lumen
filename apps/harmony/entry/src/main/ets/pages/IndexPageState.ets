@@ -265,6 +265,7 @@ export class EditorChromePageState {
   viewportHeight: number = 900;
   editorChromeVisible: boolean = true;
   editorInspectorVisible: boolean = true;
+  editorHistoryVisible: boolean = false;
   editorDockExpanded: boolean = false;
   editorDockGroup: LumenEditorDockGroup = 'adjust';
   editorAdjustSection: string = 'tone';

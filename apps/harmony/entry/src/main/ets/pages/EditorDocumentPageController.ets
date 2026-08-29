@@ -112,6 +112,14 @@ export class EditorDocumentPageController {
     return this.history.cursor();
   }
 
+  historyLength(): number {
+    return this.history.length();
+  }
+
+  restoreHistoryAt(bridge: EditorDocumentPageBridge, index: number): void {
+    this.publishHistoryRestore(bridge, this.history.restoreAt(index));
+  }
+
   replaceHistory(snapshots: EditorSession[], cursor: number, session: EditorSession): void {
     this.history.replaceAll(snapshots, cursor, session);
   }

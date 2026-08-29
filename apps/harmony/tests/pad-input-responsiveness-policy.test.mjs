@@ -297,8 +297,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'neutral reset must analyze the displayed proxy instead of silently switching to a different source');
   const histogramService = source('../entry/src/main/ets/services/render/EditorHistogramService.ets');
   assert.match(histogramService,
-    /AdjustmentPipelineService\.applyToPixels\([\s\S]*?pixels, decoded\.width, decoded\.height, layer/,
-    'the live histogram sample must use the shared non-destructive pixel pipeline');
+    /GeometryPipelineService\.transformRgba[\s\S]*?AdjustmentPipelineService\.applyToPixels\([\s\S]*?pixels, width, height, layer/,
+    'the live histogram sample must apply crop geometry before the shared non-destructive pixel pipeline');
   assert.match(histogramService, /decodedSource/,
     'histogram updates must reuse a bounded decoded base sample instead of decoding on every touch event');
   const interactiveHistogram = source(
