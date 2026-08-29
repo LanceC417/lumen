@@ -57,6 +57,10 @@ export class EditorDocumentPageController {
   private histogramTimer: number = -1;
   private pendingHistogramBridge: EditorDocumentPageBridge | undefined = undefined;
   private pendingHistogramSession: EditorSession | undefined = undefined;
+  // 中性直方图按“素材 + 几何”保留一份小型 64 桶快照。重置所有时先同步恢复它，
+  // 再后台复核警告遮罩，避免参数已经归零、图表却短暂停留在上一帧。
+  private neutralHistogramCache: Map<string, InteractiveHistogramSnapshot> =
+    new Map<string, InteractiveHistogramSnapshot>();
   private interactiveHistogramBase: InteractiveHistogramSnapshot | undefined = undefined;
   private interactiveHistogramTimer: number = -1;
   private interactiveSettleTimer: number = -1;
@@ -77,6 +81,7 @@ export class EditorDocumentPageController {
     this.interactiveHistogramTimer = -1;
     this.interactiveSettleTimer = -1;
     this.interactiveHistogramBase = undefined;
+    this.neutralHistogramCache.clear();
     this.histogramVersion += 1;
     this.previewCoordinator.dispose();
     if (bridge !== undefined) this.releaseAllAdjustmentPreviews(bridge);
@@ -146,6 +151,7 @@ export class EditorDocumentPageController {
     if (projectChanged) {
       this.previewCoordinator.cancelAllAdjustments();
       this.releaseAllAdjustmentPreviews(bridge);
+      this.neutralHistogramCache.clear();
     }
     bridge.setSession(nextSession);
     bridge.chrome.projectSavePhase = nextSession.dirty ? 'dirty' : 'saved';
@@ -408,6 +414,15 @@ export class EditorDocumentPageController {
     this.cancelScheduledHistogram();
     this.previewCoordinator.cancelAdjustment(layerId);
     this.publishAdjustmentPreviewRemoval(bridge, layerId, true);
+    // 警告 PNG 属于上一份参数结果，必须和旧精确帧在同一个同步事务中撤下。
+    this.clearWarningOverlays(bridge);
+    const selected = EditorPreviewCoordinator.selectedDisplayLayer(resetSession);
+    if (selected !== undefined) {
+      const displayUri = selected.displayAssetUri === undefined ? '' : selected.displayAssetUri.trim();
+      const uri = displayUri === '' ? selected.assetUri : displayUri;
+      const cached = this.neutralHistogramCache.get(this.neutralHistogramKey(uri, selected));
+      if (cached !== undefined) this.publishHistogramSnapshot(bridge, cached);
+    }
     this.requestHistogramForSession(bridge, resetSession, true);
   }
 
@@ -458,11 +473,14 @@ export class EditorDocumentPageController {
   private requestHistogram(bridge: EditorDocumentPageBridge, uri: string,
     layer?: EditorLayer, updateWarnings: boolean = true): void {
     if (uri.trim() === '') return;
+    const neutralKey = layer !== undefined && AdjustmentPipelineService.isNeutral(layer)
+      ? this.neutralHistogramKey(uri, layer) : '';
     this.histogramVersion += 1;
     const version = this.histogramVersion;
     bridge.preview.histogramBusy = true;
     const context = updateWarnings ? bridge.getContext() : undefined;
     void EditorHistogramService.create(uri, context, layer).then((result) => {
+      if (neutralKey !== '') this.rememberNeutralHistogram(neutralKey, result);
       if (version !== this.histogramVersion) {
         this.replaceWarningOverlay(result.shadowWarningUri, '');
         this.replaceWarningOverlay(result.highlightWarningUri, '');
@@ -507,6 +525,44 @@ export class EditorDocumentPageController {
     bridge.preview.histogramBlueMean = 0;
     bridge.preview.histogramShadowClipping = 0;
     bridge.preview.histogramHighlightClipping = 0;
+  }
+
+  private neutralHistogramKey(uri: string, layer: EditorLayer): string {
+    let geometry = '';
+    try { geometry = JSON.stringify(layer.geometry); } catch (_error) {}
+    return `${uri.trim()}|${geometry}`;
+  }
+
+  private rememberNeutralHistogram(key: string, result: InteractiveHistogramSnapshot): void {
+    // 项目内实际只会命中少数素材/裁切组合；仍设置硬上限，避免长时间编辑无限增长。
+    if (!this.neutralHistogramCache.has(key) && this.neutralHistogramCache.size >= 12) {
+      const oldest = this.neutralHistogramCache.keys().next();
+      if (!oldest.done) this.neutralHistogramCache.delete(oldest.value);
+    }
+    this.neutralHistogramCache.set(key, {
+      bins: result.bins.slice(),
+      redBins: result.redBins.slice(),
+      greenBins: result.greenBins.slice(),
+      blueBins: result.blueBins.slice(),
+      redMean: result.redMean,
+      greenMean: result.greenMean,
+      blueMean: result.blueMean,
+      shadowClippingRatio: result.shadowClippingRatio,
+      highlightClippingRatio: result.highlightClippingRatio
+    });
+  }
+
+  private publishHistogramSnapshot(bridge: EditorDocumentPageBridge,
+    snapshot: InteractiveHistogramSnapshot): void {
+    bridge.preview.histogramBins = snapshot.bins.slice();
+    bridge.preview.histogramRedBins = snapshot.redBins.slice();
+    bridge.preview.histogramGreenBins = snapshot.greenBins.slice();
+    bridge.preview.histogramBlueBins = snapshot.blueBins.slice();
+    bridge.preview.histogramRedMean = snapshot.redMean;
+    bridge.preview.histogramGreenMean = snapshot.greenMean;
+    bridge.preview.histogramBlueMean = snapshot.blueMean;
+    bridge.preview.histogramShadowClipping = snapshot.shadowClippingRatio;
+    bridge.preview.histogramHighlightClipping = snapshot.highlightClippingRatio;
   }
 
   private clearWarningOverlays(bridge: EditorDocumentPageBridge): void {

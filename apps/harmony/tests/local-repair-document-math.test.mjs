@@ -16,7 +16,12 @@ test('local repair document math 模块行为保持稳定', () => {
     height: 3000,
     pixelCount: 18_000_000
   });
-  assert.throws(() => validateLocalRepairDocumentSize(6000, 4000), /pixel limit/);
+  assert.deepEqual(validateLocalRepairDocumentSize(6000, 4000), {
+    width: 6000,
+    height: 4000,
+    pixelCount: 24_000_000
+  });
+  assert.throws(() => validateLocalRepairDocumentSize(8001, 4000), /pixel limit/);
   assert.throws(() => validateLocalRepairDocumentSize(16385, 1), /edge/);
   assert.deepEqual(resolveLocalRepairOrientedSize(6000, 3000, 6), {
     width: 3000,

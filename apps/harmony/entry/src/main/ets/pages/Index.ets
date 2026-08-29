@@ -58,15 +58,8 @@ import {
 } from '../components/LumenEditorCanvasLayer';
 import { LumenEditorInfoPanel } from '../components/LumenEditorInfoPanel';
 import { LumenEditorFloatingStatus, LumenEditorInspectorRevealButton } from '../components/LumenEditorAmbientChrome';
-import { LumenEditorAdjustmentToolsPanel, LumenEditorLocalPanel,
-  LumenEditorModeInspector } from '../components/LumenEditorFoundationPanels';
-import {
-  LumenEditorToolDialogHost,
-  LumenGlobalDialogId,
-  LumenProjectDialogHost,
-  LumenSystemDialogHost,
-  LumenWorkflowDialogHost
-} from '../components/LumenGlobalDialogHost';
+import { LumenEditorAdjustmentToolsPanel, LumenEditorLocalPanel } from '../components/LumenEditorFoundationPanels';
+import { LumenGlobalDialogId } from '../components/LumenGlobalDialogHost';
 import {
   LumenSelectionBrushDialog,
   LumenSelectionBrushNumberId
@@ -1188,18 +1181,21 @@ struct Index {
   }
 
   private undo(): void {
-    this.chromeState.editorAdjustmentUiNonce += 1;
     this.editorDocumentPageController.undo(this.editorDocumentPageBridge());
     this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
+    // 会话必须先切到目标历史节点，再递增标量版本；反过来会让子面板用旧会话
+    // 消费新版本，出现画面已恢复而滑轨仍显示上一个节点的值。
+    this.chromeState.editorAdjustmentUiNonce += 1;
   }
   private redo(): void {
-    this.chromeState.editorAdjustmentUiNonce += 1;
     this.editorDocumentPageController.redo(this.editorDocumentPageBridge());
     this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
+    this.chromeState.editorAdjustmentUiNonce += 1;
   }
-  private restoreHistoryAt(index: number): void { this.chromeState.editorAdjustmentUiNonce += 1;
+  private restoreHistoryAt(index: number): void {
     this.editorDocumentPageController.restoreHistoryAt(this.editorDocumentPageBridge(), index);
     this.editorAdjustmentPageController.syncCropValues(this.editorAdjustmentPageBridge());
+    this.chromeState.editorAdjustmentUiNonce += 1;
   }
 
   private resetHistory(session: EditorSession): void {
@@ -1351,40 +1347,28 @@ struct Index {
       .width('100%')
       .height('100%')
 
-      LumenProjectDialogHost({
-        activeDialog: this.activeGlobalDialog(),
-        newCanvasContent: this.newCanvasDialog,
-        rawDevelopmentContent: this.rawDevelopmentDialog,
-        leaveProjectContent: this.leaveProjectDialog,
-        deleteProjectContent: this.deleteProjectDialog,
-        generalLayerContent: this.generalLayerDialog,
-        exportDeliveryContent: this.exportDeliveryDialog
-      })
-      LumenWorkflowDialogHost({
-        activeDialog: this.activeGlobalDialog(),
-        workflowStartContent: this.workflowStartDialog,
-        deepSpaceInfoContent: this.deepSpaceInfoDialog,
-        temporalCandidateContent: this.temporalCandidateDialog,
-        timelapseReviewContent: this.timelapseReviewDialog,
-        batchExportContent: this.batchExportDialog
-      })
-      LumenEditorToolDialogHost({
-        activeDialog: this.activeGlobalDialog(),
-        adjustmentPresetContent: this.adjustmentPresetDialog,
-        lutLibraryContent: this.lutLibraryDialog,
-        parameterSyncContent: this.parameterSyncDialog,
-        selectionBrushContent: this.selectionBrushDialog,
-        layerMaskContent: this.layerMaskDialog,
-        localRepairContent: this.localRepairDialog,
-        sourceFrameBrushContent: this.sourceFrameBrushDialog,
-      })
-      LumenSystemDialogHost({
-        activeDialog: this.activeGlobalDialog(),
-        serviceStatusContent: this.serviceStatusDialog,
-        onboardingContent: this.onboardingGuide,
-        contextualFailureContent: this.contextualFailureDialog,
-        feedbackContent: this.feedbackDialog
-      })
+      if (this.activeGlobalDialog() === 'new-canvas') this.newCanvasDialog()
+      else if (this.activeGlobalDialog() === 'raw-development') this.rawDevelopmentDialog()
+      else if (this.activeGlobalDialog() === 'leave-project') this.leaveProjectDialog()
+      else if (this.activeGlobalDialog() === 'delete-project') this.deleteProjectDialog()
+      else if (this.activeGlobalDialog() === 'general-layer') this.generalLayerDialog()
+      else if (this.activeGlobalDialog() === 'export-delivery') this.exportDeliveryDialog()
+      else if (this.activeGlobalDialog() === 'workflow-start') this.workflowStartDialog()
+      else if (this.activeGlobalDialog() === 'deep-space-info') this.deepSpaceInfoDialog()
+      else if (this.activeGlobalDialog() === 'temporal-candidate') this.temporalCandidateDialog()
+      else if (this.activeGlobalDialog() === 'timelapse-review') this.timelapseReviewDialog()
+      else if (this.activeGlobalDialog() === 'batch-export') this.batchExportDialog()
+      else if (this.activeGlobalDialog() === 'adjustment-preset') this.adjustmentPresetDialog()
+      else if (this.activeGlobalDialog() === 'lut-library') this.lutLibraryDialog()
+      else if (this.activeGlobalDialog() === 'parameter-sync') this.parameterSyncDialog()
+      else if (this.activeGlobalDialog() === 'selection-brush') this.selectionBrushDialog()
+      else if (this.activeGlobalDialog() === 'layer-mask') this.layerMaskDialog()
+      else if (this.activeGlobalDialog() === 'local-repair') this.localRepairDialog()
+      else if (this.activeGlobalDialog() === 'source-frame-brush') this.sourceFrameBrushDialog()
+      else if (this.activeGlobalDialog() === 'service-status') this.serviceStatusDialog()
+      else if (this.activeGlobalDialog() === 'onboarding') this.onboardingGuide()
+      else if (this.activeGlobalDialog() === 'contextual-failure') this.contextualFailureDialog()
+      else if (this.activeGlobalDialog() === 'feedback') this.feedbackDialog()
       if (this.currentView === 'home-delete') this.deleteProjectDialog()
     }
     .width('100%')
@@ -1540,14 +1524,7 @@ struct Index {
         })
       }
       if (this.chromeState.editorInspectorVisible && this.chromeState.viewportWidth >= 760) {
-        LumenEditorModeInspector({
-          isDarkMode: this.isDarkMode, mode: this.chromeState.editorDockGroup,
-          panelWidth: this.inspectorWidth(), panelHeight: Math.max(420, this.chromeState.viewportHeight - 88),
-          positionX: Math.max(12, this.chromeState.viewportWidth - this.inspectorWidth() - 12), positionY: 72,
-          adjustmentContent: this.editorPropertiesPanel, localContent: this.editorLocalToolsPanel,
-          layersContent: this.editorLayersPanel,
-          onDismiss: (): void => { this.chromeState.editorInspectorVisible = false; }
-        })
+        this.editorPropertiesPanel()
       }
       if (!this.chromeState.editorInspectorVisible && this.chromeState.viewportWidth >= 760) {
         LumenEditorInspectorRevealButton({ isDarkMode: this.isDarkMode, viewportWidth: this.chromeState.viewportWidth,
@@ -1601,7 +1578,6 @@ struct Index {
     .height('100%')
     .backgroundColor(this.themeTokens().canvas)
   }
-
   /** 命令面板只返回语义动作，避免组件知道文件选择器、项目仓储和工作流服务。 */
   private handleCommandPaletteAction(id: LumenCommandActionId): void {
     if (id === 'import') void this.importPageController.file(this.importPageBridge());
@@ -1621,7 +1597,6 @@ struct Index {
     else if (id === 'workflow-timelapse')
       this.workflowStartPageController.select(this.workflowStartPageBridge(), 'timelapse');
   }
-
   /** 顶栏布局下沉后，页面只映射编辑会话状态与业务动作。 */
   @Builder
   private editorTopBar() {
@@ -1652,18 +1627,15 @@ struct Index {
       }
     })
   }
-
   private editorLayerDisplayItems(): LayerDisplayItem[] {
     return EditorLayerPageViewModel.displayItems(this.editorSession);
   }
-
   private editEditorLayer(layer: EditorLayer): void {
     this.editorLayerPageController.select(this.editorLayerPageBridge(), layer.id, 'replace');
     if (layer.type === '文字') this.layerCreationPageController.openText(this.layerCreationPageBridge(), true);
     else if (layer.type === '形状') this.layerCreationPageController.openShape(this.layerCreationPageBridge(), true);
     else this.editorLayerPageController.enterRename(this.editorLayerPageBridge());
   }
-
   /** 图层列表的临时展开和侧滑状态由子组件持有，页面只处理会话动作。 */
   @Builder
   private editorLayersPanel() {
@@ -1782,39 +1754,53 @@ struct Index {
       onApplyCrop: () => { this.applyCropDraft(true); this.editorAdjustmentPageController.exitCropEditing(this.editorAdjustmentPageBridge()); }, onCancelCrop: () => { this.cancelCropDraft(false); this.editorAdjustmentPageController.exitCropEditing(this.editorAdjustmentPageBridge()); }
     })
   }
-
   /** 调整与裁切复用同一参数面板；基础专业能力开放后只改变披露层级，不复制渲染链路。 */
   @Builder
   private editorPropertiesPanel() {
     Column() {
-      if (this.chromeState.editorDockGroup === 'adjust') {
-        LumenEditorAdjustmentToolsPanel({
-          isDarkMode: this.isDarkMode,
-          hasRawSource: EditorPageQuery.hasRawSource(this.editorSession, this.projectState.hasImportedAsset,
-            this.projectState.importedAsset.isRawCandidate),
-          onOpenPresets: (): void => this.editorLibraryPageController.openPresets(this.editorLibraryPageBridge()),
-          onOpenLut: (): void => this.editorLibraryPageController.openLutLibrary(this.editorLibraryPageBridge()),
-          onOpenSync: (): void => this.editorLibraryPageController.openParameterSync(this.editorLibraryPageBridge()),
-          onOpenRaw: (): void => this.rawDevelopmentPageController.open(this.rawDevelopmentPageBridge())
-        })
+      Row() {
+        Text(this.chromeState.editorDockGroup === 'crop' ? '裁切' : (this.chromeState.editorDockGroup === 'local' ? '局部' :
+          (this.chromeState.editorDockGroup === 'layers' ? '图层' : '调整')))
+          .fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium).fontColor(this.themeTokens().textPrimary)
+        Blank()
+        Button('收起').height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm).fontColor(this.themeTokens().textSecondary)
+          .backgroundColor(this.themeTokens().control).borderRadius(10)
+          .onClick(() => { this.chromeState.editorInspectorVisible = false; })
       }
-      this.editorSelectedAdjustmentPanel()
-    }.width('100%').alignItems(HorizontalAlign.Start)
+      .width('100%').height(58).padding({ left: 16, right: 10 }).border({ width: { bottom: 1 }, color: this.themeTokens().divider })
+      Scroll() {
+        Column() {
+          if (this.chromeState.editorDockGroup === 'local') this.editorLocalToolsPanel()
+          else if (this.chromeState.editorDockGroup === 'layers') this.editorLayersPanel()
+          else {
+            if (this.chromeState.editorDockGroup === 'adjust') {
+              LumenEditorAdjustmentToolsPanel({ isDarkMode: this.isDarkMode, hasRawSource: EditorPageQuery.hasRawSource(
+                this.editorSession, this.projectState.hasImportedAsset, this.projectState.importedAsset.isRawCandidate),
+                onOpenPresets: (): void => this.editorLibraryPageController.openPresets(this.editorLibraryPageBridge()),
+                onOpenLut: (): void => this.editorLibraryPageController.openLutLibrary(this.editorLibraryPageBridge()), onOpenSync: (): void =>
+                  this.editorLibraryPageController.openParameterSync(this.editorLibraryPageBridge()),
+                onOpenRaw: (): void => this.rawDevelopmentPageController.open(this.rawDevelopmentPageBridge()) })
+            }
+            this.editorSelectedAdjustmentPanel()
+          }
+        }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 18 }).alignItems(HorizontalAlign.Start)
+      }.width('100%').layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)
+    }
+    .width(this.inspectorWidth()).height(Math.max(420, this.chromeState.viewportHeight - 88)).borderRadius(14).zIndex(1)
+    .backgroundColor(this.themeTokens().panelElevated).border({ width: 1, color: this.themeTokens().border })
+    .shadow({ radius: 10, color: this.themeTokens().shadow, offsetX: 0, offsetY: 4 }).clip(true).position({
+      x: Math.max(12, this.chromeState.viewportWidth - this.inspectorWidth() - 12), y: 72 })
   }
-
   @Builder
   private editorLocalToolsPanel() {
     LumenEditorLocalPanel({
       isDarkMode: this.isDarkMode, selected: EditorPageQuery.hasSelectedLayer(this.editorSession) &&
         !EditorPageQuery.selectedIsGroup(this.editorSession),
-      supportsPixelRangeMask: EditorPageQuery.selectedSupportsPixelRangeMask(this.editorSession),
-      hasMask: EditorPageQuery.selectedHasMask(this.editorSession),
-      maskEnabled: EditorPageQuery.selectedMaskEnabled(this.editorSession),
-      maskKindLabel: EditorPageQuery.maskKindLabel(this.editorSession),
+      supportsPixelRangeMask: EditorPageQuery.selectedSupportsPixelRangeMask(this.editorSession), hasMask: EditorPageQuery.selectedHasMask(this.editorSession),
+      maskEnabled: EditorPageQuery.selectedMaskEnabled(this.editorSession), maskKindLabel: EditorPageQuery.maskKindLabel(this.editorSession),
       onAction: (id: LumenEditorDockActionId): void => this.handleEditorDockAction(id)
     })
   }
-
   /** 信息面板不再直接拼装 EXIF 行，页面只负责探测和显影动作。 */
   @Builder
   private helpPanel() {
@@ -1845,7 +1831,6 @@ struct Index {
       onOpenGuide: (): void => this.openOnboardingGuide()
     })
   }
-
   @Builder
   private serviceStatusDialog() {
     LumenServiceStatusDialog({

@@ -1,4 +1,6 @@
-export const LOCAL_REPAIR_DOCUMENT_MAXIMUM_PIXELS: number = 20_000_000;
+// 与像素修复内核的 32MP / 384MiB 工作集上限保持一致。20MP 会把 6000×4000
+// 这类最常见的 24MP 相机照片挡在仅仅读头阶段，实际内核和几何管线本可安全处理。
+export const LOCAL_REPAIR_DOCUMENT_MAXIMUM_PIXELS: number = 32_000_000;
 export const LOCAL_REPAIR_DOCUMENT_MAXIMUM_EDGE: number = 16_384;
 export const LOCAL_REPAIR_DOCUMENT_MAXIMUM_BASE_NAME: number = 64;
 

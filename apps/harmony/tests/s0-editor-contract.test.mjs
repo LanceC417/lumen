@@ -75,11 +75,23 @@ describe('S0 editor interaction contract', () => {
       /cachedControlValue\(id:[\s\S]{0,360}this\.localControlIds\.indexOf\(id\)/,
       'each touched control must retain its own displayed value for the current external revision');
     assert.match(panelSource,
+      /return this\.externalControlValue\(id, fallback\)/,
+      'history navigation must bypass frozen Builder number parameters');
+    assert.match(panelSource,
+      /externalControlValue[\s\S]{0,500}id === 'highlights'[\s\S]{0,80}this\.highlightsValue/,
+      'history restoration must read the current scalar highlights prop');
+    assert.match(panelSource,
       /rememberControlValue\(id:[\s\S]{0,720}ids\.push\(id\)[\s\S]{0,220}values\[index\] = value/,
       'moving one color control must update only that control cache instead of replacing its sibling');
     assert.match(panelSource,
-      /mode === SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click\) \{[\s\S]{0,120}rememberControlValue/,
-      'the multi-control cache must update only after the gesture ends so live input cannot retarget siblings');
+      /const completed = mode === SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click;[\s\S]{0,220}const accepted = completed && changed && this\.acceptControlCommit\(id, nextValue\);[\s\S]{0,160}if \(accepted\) \{[\s\S]{0,100}this\.rememberControlValue/,
+      'the multi-control cache must update only after an accepted gesture end so live input cannot retarget siblings');
+    assert.match(panelSource,
+      /lastCommittedControlId === id[\s\S]{0,120}lastCommittedControlValue - value/,
+      'API 23 Click and End callbacks for one value must create only one history node');
+    assert.match(panelSource,
+      /const gestureBase = mode !== SliderChangeMode\.Click[\s\S]{0,260}const changed = Math\.abs\(nextValue - gestureBase\)[\s\S]{0,100}completed && changed/,
+      'a vertical scroll or released no-op must not create an adjustment history node');
   });
 
   test('裁切提供四边自由调整、常用比例与应用取消事务', () => {

@@ -56,7 +56,10 @@ export struct LumenEditorHistoryPanel {
             .borderRadius(10).backgroundColor(item.selected ? this.tokens().layerRowActive : Color.Transparent)
             .opacity(item.future ? 0.62 : 1)
             .onClick(() => this.onSelect(item.index))
-          }, (item: EditorHistoryPresentationItem): string => `history-${item.index}`)
+          // selected/future 会随任意节点恢复而改变；键必须包含状态，否则 API 23 的
+          // ForEach 会复用旧行，出现顶部已是 5/7、列表“当前”仍留在第 7 步。
+          }, (item: EditorHistoryPresentationItem): string =>
+            `history-${item.index}-${item.selected ? 'current' : (item.future ? 'future' : 'past')}`)
         }.width('100%').padding(8)
       }.width('100%').constraintSize({ maxHeight: Math.max(240, this.viewportHeight - 170) })
     }

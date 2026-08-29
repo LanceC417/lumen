@@ -198,16 +198,20 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'canvas images must not draw a mismatched 900x600 blue selection rectangle');
 
   const precisionSlider = methodBody(adjustmentPanel, 'private precisionSlider(', 'private toneControls()');
+  const sliderChange = methodBody(adjustmentPanel, 'private handleSliderChange(', 'private commitExactEdit(');
   assert.match(precisionSlider, /interactiveRasterPreview: boolean = false/,
     'basic tone and color sliders must not enqueue an intermediate raster frame while moving');
-  assert.match(precisionSlider, /else if \(interactiveRasterPreview && rasterPreviewOnCommit\)/,
+  assert.match(sliderChange, /else if \(!completed && interactiveRasterPreview && rasterPreviewOnCommit\)/,
     'pixel-changing controls must opt into coalesced raster work while moving');
-  assert.match(precisionSlider, /this\.onInteractivePreview\(\)/,
+  assert.match(sliderChange, /this\.onInteractivePreview\(\)/,
     'interactive raster controls must forward their latest-only preview request to the page coordinator');
-  assert.match(precisionSlider, /SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click/,
+  assert.match(sliderChange, /SliderChangeMode\.End \|\| mode === SliderChangeMode\.Click/,
     'an exact frame must be committed when a slider gesture ends');
-  assert.match(precisionSlider, /this\.supportsGpuLive\(id\)[\s\S]*?this\.onLiveValueChange/,
+  assert.match(sliderChange, /this\.supportsGpuLive\(id\)[\s\S]*?this\.onLiveValueChange/,
     'tone and color Moving samples must publish a lightweight live scalar instead of a project session');
+  assert.match(precisionSlider,
+    /sliderInteractionMode\(SliderInteraction\.SLIDE_AND_CLICK_UP\)[\s\S]{0,120}minResponsiveDistance\(8\)/,
+    'a vertical gesture beginning over a slider must remain available to the inspector scroll');
   assert.match(canvasViewModel, /entry\.signature === signature/,
     'an obsolete precise frame must never replace the current live parameter response');
   assert.match(canvasViewModel, /latestAdjustmentPreview[\s\S]*?resolveEditorCanvasLiveEffectDelta/,
@@ -277,6 +281,12 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   assert.match(documentController,
     /resetNeutralAdjustmentPreview[\s\S]{0,520}clearInteractiveAdjustment[\s\S]{0,180}cancelAdjustment\(layerId\)[\s\S]{0,180}publishAdjustmentPreviewRemoval/,
     'neutral reset must cancel both the GPU transition and obsolete exact frame without relying on @State timing');
+  assert.match(documentController,
+    /resetNeutralAdjustmentPreview[\s\S]{0,900}clearWarningOverlays\(bridge\)[\s\S]{0,520}neutralHistogramCache\.get[\s\S]{0,180}publishHistogramSnapshot/,
+    'neutral reset must synchronously remove stale warnings and restore the cached neutral histogram');
+  assert.match(documentController,
+    /AdjustmentPipelineService\.isNeutral\(layer\)[\s\S]{0,500}rememberNeutralHistogram/,
+    'only neutral source/geometry histogram results may populate the reset cache');
   assert.match(previewRequest,
     /!EditorPreviewCoordinator\.needsRasterPreview\(selectedLayer\)[\s\S]{0,420}cancelAdjustment\(selectedLayer\.id\)[\s\S]{0,120}onAdjustmentRemoved/,
     'a neutral reset must cancel obsolete precision work and reveal the immutable display proxy immediately');

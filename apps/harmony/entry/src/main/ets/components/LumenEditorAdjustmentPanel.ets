@@ -161,6 +161,11 @@ export struct LumenEditorAdjustmentPanel {
   @State private exactControlId: string = '';
   @State private exactControlText: string = '';
   @State private exactValueHint: string = '';
+  // 部分 API 23 设备点按 Slider 会连续发送 Click 与 End；同值只允许提交一个历史节点。
+  @State private lastCommittedControlId: string = '';
+  @State private lastCommittedControlValue: number = 0;
+  @State private activeGestureControlId: string = '';
+  @State private activeGestureBaseValue: number = 0;
   onSelectSection: (section: string) => void = (_section: string): void => {};
   onSelectCurveChannel: (channel: string) => void = (_channel: string): void => {};
   onSelectHslChannel: (channel: string) => void = (_channel: string): void => {};
@@ -225,6 +230,68 @@ export struct LumenEditorAdjustmentPanel {
     // 重置事务不能依赖父级 @Prop 对象在同一帧完成重投影。版本匹配时直接显示该控件
     // 声明的中性值；用户随后编辑的本地值仍优先于这里。
     if (this.neutralResetRevision === this.externalValueRevision) return resetValue;
+    // API 23 会把 @Builder 的 number 形参保留为首次构建快照。历史跳转、撤销和重做时，
+    // 必须从组件当前 @Prop 重新取值，不能再返回已经冻结的 fallback。
+    return this.externalControlValue(id, fallback);
+  }
+
+  private externalControlValue(id: LumenAdjustmentControlId, fallback: number): number {
+    if (id === 'exposure') return this.exposureValue;
+    if (id === 'brightness') return this.brightnessValue;
+    if (id === 'contrast') return this.contrastValue;
+    if (id === 'highlights') return this.highlightsValue;
+    if (id === 'shadows') return this.shadowsValue;
+    if (id === 'whites') return this.whitesValue;
+    if (id === 'blacks') return this.blacksValue;
+    if (id === 'temperature') return this.temperatureValue;
+    if (id === 'tint') return this.tintValue;
+    if (id === 'vibrance') return this.vibranceValue;
+    if (id === 'saturation') return this.saturationValue;
+    if (id === 'curve-shadow') return this.values.curveShadow;
+    if (id === 'curve-midpoint') return this.values.curveMidpoint;
+    if (id === 'curve-highlight') return this.values.curveHighlight;
+    if (id === 'lut-strength') return this.values.lutStrength;
+    if (id === 'hsl-hue') return this.values.hslHue;
+    if (id === 'hsl-saturation') return this.values.hslSaturation;
+    if (id === 'hsl-luminance') return this.values.hslLuminance;
+    if (id === 'grading-hue') return this.values.gradingHue;
+    if (id === 'grading-saturation') return this.values.gradingSaturation;
+    if (id === 'grading-luminance') return this.values.gradingLuminance;
+    if (id === 'grading-balance') return this.values.gradingBalance;
+    if (id === 'grading-blending') return this.values.gradingBlending;
+    if (id === 'texture') return this.values.texture;
+    if (id === 'clarity') return this.values.clarity;
+    if (id === 'dehaze') return this.values.dehaze;
+    if (id === 'sharpening') return this.values.sharpening;
+    if (id === 'noise-reduction') return this.values.noiseReduction;
+    if (id === 'vignette') return this.values.vignette;
+    if (id === 'glow') return this.values.glow;
+    if (id === 'highlight-bloom') return this.values.highlightBloom;
+    if (id === 'gradient-smoothing') return this.values.gradientSmoothing;
+    if (id === 'layer-opacity') return this.values.layerOpacity;
+    if (id === 'geometry-k1') return this.values.geometryK1;
+    if (id === 'geometry-k2') return this.values.geometryK2;
+    if (id === 'geometry-k3') return this.values.geometryK3;
+    if (id === 'geometry-p1') return this.values.geometryP1;
+    if (id === 'geometry-p2') return this.values.geometryP2;
+    if (id === 'geometry-red-scale') return this.values.geometryRedScale;
+    if (id === 'geometry-blue-scale') return this.values.geometryBlueScale;
+    if (id === 'geometry-vignette-amount') return this.values.geometryVignetteAmount;
+    if (id === 'geometry-vignette-falloff') return this.values.geometryVignetteFalloff;
+    if (id === 'geometry-horizon') return this.values.geometryHorizon;
+    if (id === 'geometry-vertical-perspective') return this.values.geometryVerticalPerspective;
+    if (id === 'geometry-horizontal-perspective') return this.values.geometryHorizontalPerspective;
+    if (id === 'geometry-scale') return this.values.geometryScale;
+    if (id === 'geometry-crop') return this.values.geometryCrop;
+    if (id === 'geometry-crop-left') return this.cropLeftValue;
+    if (id === 'geometry-crop-top') return this.cropTopValue;
+    if (id === 'geometry-crop-right') return this.cropRightValue;
+    if (id === 'geometry-crop-bottom') return this.cropBottomValue;
+    if (id === 'layer-crop') return this.values.layerCrop;
+    if (id === 'layer-x') return this.values.layerX;
+    if (id === 'layer-y') return this.values.layerY;
+    if (id === 'layer-scale') return this.values.layerScale;
+    if (id === 'layer-rotation') return this.cropRotationValue;
     return fallback;
   }
 
@@ -232,6 +299,51 @@ export struct LumenEditorAdjustmentPanel {
     return id === 'exposure' || id === 'brightness' || id === 'contrast' ||
       id === 'highlights' || id === 'shadows' || id === 'whites' || id === 'blacks' ||
       id === 'temperature' || id === 'tint' || id === 'vibrance' || id === 'saturation';
+  }
+
+  private acceptControlCommit(id: LumenAdjustmentControlId, value: number): boolean {
+    if (this.lastCommittedControlId === id && Math.abs(this.lastCommittedControlValue - value) < 0.000001) {
+      return false;
+    }
+    this.lastCommittedControlId = id;
+    this.lastCommittedControlValue = value;
+    return true;
+  }
+
+  private handleSliderChange(id: LumenAdjustmentControlId, nextValue: number, baseValue: number,
+    mode: SliderChangeMode, rasterPreviewOnCommit: boolean, interactiveRasterPreview: boolean): void {
+    if (mode === SliderChangeMode.Begin) {
+      this.activeGestureControlId = id;
+      this.activeGestureBaseValue = baseValue;
+    }
+    const gestureBase = mode !== SliderChangeMode.Click && this.activeGestureControlId === id ?
+      this.activeGestureBaseValue : baseValue;
+    this.publishLiveValue(id, nextValue);
+    const completed = mode === SliderChangeMode.End || mode === SliderChangeMode.Click;
+    const changed = Math.abs(nextValue - gestureBase) >= 0.000001;
+    const accepted = completed && changed && this.acceptControlCommit(id, nextValue);
+    if (accepted) {
+      this.rememberControlValue(id, nextValue);
+    }
+    if (!this.supportsGpuLive(id)) {
+      if (!completed || accepted) this.onValueChange(id, nextValue);
+      if (accepted) {
+        this.onCommit(id, rasterPreviewOnCommit);
+      } else if (!completed && interactiveRasterPreview && rasterPreviewOnCommit) {
+        this.onInteractivePreview();
+      }
+    } else if (accepted) {
+      // Click 没有独立 Begin 回调，先建立一次轻量交互现场；End 则沿用拖动开始时的基线。
+      if (mode === SliderChangeMode.Click) this.onLiveValueChange(id, nextValue, gestureBase, true);
+      this.onValueChange(id, nextValue);
+      this.onCommit(id, rasterPreviewOnCommit);
+    } else if (!completed) {
+      this.onLiveValueChange(id, nextValue, gestureBase, mode === SliderChangeMode.Begin);
+    }
+    if (completed && this.activeGestureControlId === id) {
+      this.activeGestureControlId = '';
+      this.activeGestureBaseValue = nextValue;
+    }
   }
 
   private commitExactEdit(label: string, id: LumenAdjustmentControlId, minimum: number,
@@ -412,26 +524,13 @@ export struct LumenEditorAdjustmentPanel {
         .selectedColor(this.tokens().accent)
         .trackColor(this.tokens().control)
         .blockColor(this.tokens().textPrimary)
+        // SLIDE_AND_CLICK_UP 不会在按下轨道的一刻跳值。只有原地轻点或明确拖动才调整，
+        // 从轨道起手的竖向移动会交给外层 Scroll，避免滚面板时误改参数。
+        .sliderInteractionMode(SliderInteraction.SLIDE_AND_CLICK_UP)
+        .minResponsiveDistance(8)
         .onChange((nextValue: number, mode: SliderChangeMode) => {
-          this.publishLiveValue(id, nextValue);
-          if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-            this.rememberControlValue(id, nextValue);
-          }
-          if (!this.supportsGpuLive(id)) {
-            this.onValueChange(id, nextValue);
-            if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-              this.onCommit(id, rasterPreviewOnCommit);
-            } else if (interactiveRasterPreview && rasterPreviewOnCommit) {
-              this.onInteractivePreview();
-            }
-          } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-            // Click 没有独立 Begin 回调，先建立一次轻量交互现场；End 则沿用拖动开始时的基线。
-            if (mode === SliderChangeMode.Click) this.onLiveValueChange(id, nextValue, value, true);
-            this.onValueChange(id, nextValue);
-            this.onCommit(id, rasterPreviewOnCommit);
-          } else {
-            this.onLiveValueChange(id, nextValue, value, mode === SliderChangeMode.Begin);
-          }
+          this.handleSliderChange(id, nextValue, this.cachedControlValue(id, value, resetValue), mode,
+            rasterPreviewOnCommit, interactiveRasterPreview);
         })
     }
     .width('100%')

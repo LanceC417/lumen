@@ -39,6 +39,7 @@ describe('V1 基础专业能力产品合同', () => {
     }
     assert.match(adjustmentSource, /'texture'[\s\S]{0,120}true, true/);
     assert.match(adjustmentSource, /'noise-reduction'[\s\S]{0,120}true, true/);
+    assert.match(adjustmentSource, /acceptControlCommit\(id, nextValue\)/);
   });
 
   test('局部模式提供蒙版、范围、修复和仿制且亮度范围直接执行', () => {
@@ -58,6 +59,7 @@ describe('V1 基础专业能力产品合同', () => {
     assert.match(layersSource, /混合模式 · \$\{this\.selectedBlendModeLabel\}/);
     assert.match(pageSource, /onAddImage:[\s\S]{0,100}importPageController\.file/);
     assert.match(pageSource, /gateAddLayer: \(\): boolean => true/);
+    assert.match(pageSource, /activeGlobalDialog\(\) === 'general-layer'\) this\.generalLayerDialog\(\)/);
     assert.match(commandSource, /action === 'duplicate-layer'\) bridge\.duplicateLayer\(\)/);
     assert.match(commandSource, /action === 'delete-layer'\) bridge\.deleteLayer\(\)/);
   });
