@@ -18,8 +18,8 @@ export function createLumenEditorExportDraft(format: CanvasExportFormat, quality
   transparentBackground: boolean, keepMetadata: boolean, colorProfile: OutputColorProfile,
   outputSharpening: number): LumenEditorExportDraft {
   return {
-    format: format === 'PNG' ? 'PNG' : 'JPEG', quality, widthText: '0', heightText: '0',
-    transparentBackground, keepMetadata, colorProfile: 'sRGB', outputSharpening: 0
+    format, quality, widthText: '0', heightText: '0', transparentBackground, keepMetadata,
+    colorProfile, outputSharpening
   };
 }
 
@@ -140,6 +140,10 @@ export struct LumenEditorExportDialog {
           .fontColor(this.draft.format === 'PNG' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.draft.format === 'PNG' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('PNG'))
+        Button('16-bit TIFF').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.draft.format === 'TIFF' ? this.tokens().accentText : this.tokens().textPrimary)
+          .backgroundColor(this.draft.format === 'TIFF' ? this.tokens().accent : this.tokens().control)
+          .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('TIFF'))
       }.width('100%')
       Text('输出尺寸').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       Row({ space: 8 }) {
@@ -192,18 +196,25 @@ export struct LumenEditorExportDialog {
               const next = this.copyDraft(this.draft); next.quality = value; this.draft = next;
             })
         }.width('100%')
-      } else {
+      } else if (this.draft.format === 'PNG') {
         Button(this.draft.transparentBackground ? '透明背景 · 开' : '透明背景 · 关').width('100%').height(48)
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
           .borderRadius(LUMEN_METRICS.radiusSm)
           .backgroundColor(this.draft.transparentBackground ? this.tokens().controlActive : this.tokens().control)
           .onClick(() => { const next = this.copyDraft(this.draft); next.transparentBackground = !next.transparentBackground; this.draft = next; })
       }
-      this.info('位深', '8 位/通道')
+      Column({ space: 5 }) {
+        this.info('输出锐化', `${Math.round(this.draft.outputSharpening)}%`)
+        Slider({ value: this.draft.outputSharpening, min: 0, max: 100, step: 1 }).width('100%')
+          .selectedColor(this.tokens().accent).onChange((value: number) => {
+            const next = this.copyDraft(this.draft); next.outputSharpening = value; this.draft = next;
+          })
+      }.width('100%')
+      this.info('位深', this.draft.format === 'TIFF' ? '16 位/通道' : '8 位/通道')
       Text('输出色彩空间').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       this.info('Profile', 'sRGB（导出后复检）')
-      this.info('文件名', `${this.outputBaseName()}.${
-        this.draft.format === 'PNG' ? 'png' : 'jpg'}（可在系统窗口修改）`)
+      this.info('文件名', `${this.outputBaseName()}.${this.draft.format === 'PNG' ? 'png' :
+        (this.draft.format === 'TIFF' ? 'tif' : 'jpg')}（可在系统窗口修改）`)
       this.info('保存位置', '点击导出后由系统文件窗口选择')
       Button(this.draft.keepMetadata ? '拍摄信息 · 保留' : '拍摄信息 · 移除').width('100%').height(48)
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)

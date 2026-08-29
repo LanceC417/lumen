@@ -44,9 +44,9 @@ export struct LumenAdjustmentPresetDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('精调预设').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text('滤镜与预设').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('只保存调色与细节参数，不包含裁剪、位置或蒙版。')
+            Text('内置滤镜与个人预设共用非破坏参数，不包含裁剪、位置或蒙版。')
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -83,12 +83,15 @@ export struct LumenAdjustmentPresetDialog {
                   Text(preset.name).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
                     .fontColor(this.tokens().textPrimary).maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(new Date(preset.updatedAt).toLocaleDateString()).fontSize(LUMEN_METRICS.fontXs)
+                  Text(preset.builtIn === true ? 'Lumen 内置滤镜' :
+                    new Date(preset.updatedAt).toLocaleDateString()).fontSize(LUMEN_METRICS.fontXs)
                     .fontColor(this.tokens().textTertiary)
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 this.rowAction('应用', false, true, () => this.onApply(preset.id))
                 this.rowAction('导出', false, false, () => this.onExport(preset.id))
-                this.rowAction('删除', true, false, () => this.onDelete(preset.id))
+                if (preset.builtIn !== true) {
+                  this.rowAction('删除', true, false, () => this.onDelete(preset.id))
+                }
               }
               .width('100%').height(50).padding({ left: 12, right: 12 })
               .borderRadius(LUMEN_METRICS.radiusSm).backgroundColor(this.tokens().panelStrong)

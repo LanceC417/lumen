@@ -393,7 +393,7 @@ export interface LumenHomeJobPresentation {
   menuItems: MenuElement[];
 }
 
-export type LumenHomeActionId = 'recent' | 'import' | 'gallery' | 'clipboard' | 'clipboard-authorized' | 'new-canvas' |
+export type LumenHomeActionId = 'recent' | 'import' | 'gallery' | 'raw' | 'clipboard' | 'clipboard-authorized' | 'new-canvas' |
   'batch-export' | 'service-status' | 'feedback';
 export type LumenHomeJobActionId = 'candidates' | 'save-video' | 'save-sequence' | 'save-image' |
   'open-project' | 'resume' | 'pause' | 'cancel';
@@ -501,7 +501,7 @@ export struct LumenHomeShell {
           Column({ space: 12 }) {
             Text('从一张好照片开始')
               .fontSize(30).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-            Text('从系统图库或文件中选择照片，完成基础光线、色彩与裁切调整。')
+            Text('从系统图库、文件或相机 RAW 开始，完成非破坏专业编辑。')
               .fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
               .textAlign(TextAlign.Center)
             Row({ space: 12 }) {
@@ -517,8 +517,14 @@ export struct LumenHomeShell {
                 isEnabled: this.importEnabled,
                 action: (): void => this.onAction('import')
               })
+              LumenGhostButton({
+                isDarkMode: this.isDarkMode,
+                label: '打开 RAW 原片',
+                isEnabled: this.importEnabled,
+                action: (): void => this.onAction('raw')
+              })
             }
-            Text('支持 JPEG / PNG · 编辑不修改原图 · 项目仅保存在本机')
+            Text('支持 JPEG / PNG 与已验证 RAW · 编辑不修改原图 · 项目仅保存在本机')
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             if (this.importMessage !== '' && this.importMessage !== '尚未导入文件') {
               Text(this.importMessage).fontSize(LUMEN_METRICS.fontXs)
@@ -560,7 +566,7 @@ export struct LumenHomeShell {
               LumenIcon({ name: 'folder', iconSize: 32, color: this.tokens().icon })
               Text('还没有项目').fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
                 .fontColor(this.tokens().textPrimary)
-              Text('点击上方“从图库导入”或“从文件导入”，Lumen 会自动创建本地项目。')
+              Text('点击上方导入入口，Lumen 会从照片或 RAW 自动创建本地项目。')
                 .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
                 .textAlign(TextAlign.Center)
             }.width('100%').height(170).justifyContent(FlexAlign.Center)

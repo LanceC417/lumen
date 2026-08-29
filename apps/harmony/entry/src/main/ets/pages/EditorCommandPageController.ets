@@ -85,7 +85,7 @@ export class EditorCommandPageController {
     else if (action === 'export') bridge.openExport();
     else if (action === 'undo') bridge.undo();
     else if (action === 'redo') bridge.redo();
-    else if (action === 'duplicate-layer') bridge.setStatus('当前版本暂不开放图层操作');
+    else if (action === 'duplicate-layer') bridge.duplicateLayer();
     else if (action === 'fit-canvas') bridge.resetCanvas();
     else if (action === 'zoom-in') bridge.zoom(0.1);
     else if (action === 'zoom-out') bridge.zoom(-0.1);
@@ -93,7 +93,7 @@ export class EditorCommandPageController {
     else if (action === 'toggle-inspector') bridge.toggleInspector();
     else if (action === 'hide-chrome') bridge.setStatus('顶部栏保持显示');
     else if (action === 'move-layer') bridge.moveLayer(moveX, moveY);
-    else if (action === 'delete-layer') bridge.setStatus('当前版本暂不开放图层操作');
+    else if (action === 'delete-layer') bridge.deleteLayer();
   }
 
   handleDock(id: LumenEditorDockActionId, bridge: EditorCommandPageBridge): void {
@@ -115,7 +115,8 @@ export class EditorCommandPageController {
     else if (id === 'selection-brush') bridge.openSelectionBrush();
     else if (id === 'heal') bridge.openHeal();
     else if (id === 'clone') bridge.openClone();
-    else if (id === 'mask-brush' || id === 'luminance-mask') bridge.openMask();
+    else if (id === 'mask-brush') bridge.openMask();
+    else if (id === 'luminance-mask') bridge.maskAction('luminance');
     else if (id === 'linear-mask') bridge.maskAction('linear');
     else if (id === 'radial-mask') bridge.maskAction('radial');
     else if (id === 'sky-mask') bridge.maskAction('semantic-sky');

@@ -15,6 +15,7 @@ export interface HomePageBridge {
   openRecent: () => void;
   importFile: () => void;
   importGallery: () => void;
+  importRaw: () => void;
   importClipboard: () => void;
   importClipboardAuthorized: () => void;
   openNewCanvas: () => void;
@@ -56,6 +57,7 @@ export class HomePageController {
     if (id === 'recent') bridge.openRecent();
     else if (id === 'import') bridge.importFile();
     else if (id === 'gallery') bridge.importGallery();
+    else if (id === 'raw') bridge.importRaw();
     else if (id === 'clipboard') bridge.importClipboard();
     else if (id === 'clipboard-authorized') bridge.importClipboardAuthorized();
     else if (id === 'new-canvas') bridge.openNewCanvas();

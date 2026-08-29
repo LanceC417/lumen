@@ -13,7 +13,7 @@ import { LuminanceHistogram } from '../services/render/HistogramMath';
  * 页面状态形状，再进入 1 万行协调器追踪具体业务动作。
  */
 
-export const LUMEN_APP_VERSION: string = '0.1.4';
+export const LUMEN_APP_VERSION: string = '0.2.0';
 export const MAX_EDITOR_HISTORY_STEPS: number = 50;
 
 export const EMPTY_IMPORTED_ASSET: ImportedAsset = {

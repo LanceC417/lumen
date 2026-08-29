@@ -5,7 +5,7 @@ import { LumenIcon } from './LumenIcon';
  * 编辑器底部工具域。这里拥有“分组 -> 可见动作”的展示规则，页面只处理动作语义。
  * 新增工具时先把动作放进正确分组，再在页面的统一分发方法中接入业务，避免按钮散回 Index.ets。
  */
-export type LumenEditorDockGroup = 'adjust' | 'crop';
+export type LumenEditorDockGroup = 'adjust' | 'local' | 'layers' | 'crop';
 
 export type LumenEditorDockActionId =
   'hdr' | 'focus-stack' | 'stack' | 'panorama' | 'star-reduction' | 'timelapse' |
@@ -62,6 +62,8 @@ export struct LumenEditorBottomDock {
     Column() {
       Row({ space: 2 }) {
         this.groupButton('slider', '调整', 'adjust')
+        this.groupButton('mask', '局部', 'local')
+        this.groupButton('layers', '图层', 'layers')
         this.groupButton('crop', '裁切', 'crop')
       }
       .height(64).width('100%').padding({ left: 8, right: 8 })

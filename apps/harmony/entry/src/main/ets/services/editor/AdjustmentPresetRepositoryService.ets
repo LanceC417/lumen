@@ -21,9 +21,10 @@ const MAX_PRESET_FILE_BYTES: number = 128 * 1024;
 export class AdjustmentPresetRepositoryService {
   static list(context: common.Context): AdjustmentPreset[] {
     const store = AdjustmentPresetRepositoryService.loadStore(context);
-    return store.presets.sort((left: AdjustmentPreset, right: AdjustmentPreset): number => {
+    const userPresets = store.presets.sort((left: AdjustmentPreset, right: AdjustmentPreset): number => {
       return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
     });
+    return AdjustmentPresetRepositoryService.builtInPresets().concat(userPresets);
   }
 
   static save(context: common.Context, name: string, adjustments: LayerAdjustments,
@@ -69,6 +70,7 @@ export class AdjustmentPresetRepositoryService {
   }
 
   static delete(context: common.Context, presetId: string): boolean {
+    if (presetId.startsWith('builtin-')) return false;
     const store = AdjustmentPresetRepositoryService.loadStore(context);
     const remaining = store.presets.filter((item: AdjustmentPreset): boolean => item.id !== presetId);
     if (remaining.length === store.presets.length) {
@@ -80,6 +82,10 @@ export class AdjustmentPresetRepositoryService {
   }
 
   static find(context: common.Context, presetId: string): AdjustmentPreset | undefined {
+    const builtIn = AdjustmentPresetRepositoryService.builtInPresets().find(
+      (item: AdjustmentPreset): boolean => item.id === presetId
+    );
+    if (builtIn !== undefined) return AdjustmentPresetRepositoryService.copyPreset(builtIn);
     const preset = AdjustmentPresetRepositoryService.loadStore(context).presets.find(
       (item: AdjustmentPreset): boolean => item.id === presetId
     );
@@ -177,6 +183,51 @@ export class AdjustmentPresetRepositoryService {
       throw new Error('预设名称应为 1–60 个字符');
     }
     return normalized;
+  }
+
+  /**
+   * 内置滤镜使用与用户预设完全相同的非破坏参数模型，因此预览、历史、重开和导出
+   * 不存在第二套滤镜管线。数值刻意保持克制，作为可继续微调的摄影起点。
+   */
+  private static builtInPresets(): AdjustmentPreset[] {
+    const natural = AdjustmentPipelineService.defaultAdjustments();
+    natural.contrast = 8; natural.highlights = -18; natural.shadows = 14;
+    natural.vibrance = 12; natural.clarity = 7;
+    const clearSky = AdjustmentPipelineService.defaultAdjustments();
+    clearSky.highlights = -12; clearSky.dehaze = 12; clearSky.clarity = 10;
+    clearSky.hsl.blue.saturation = 10; clearSky.hsl.blue.luminance = -6;
+    const goldenHour = AdjustmentPipelineService.defaultAdjustments();
+    goldenHour.temperature = 12; goldenHour.highlights = -16; goldenHour.vibrance = 10;
+    goldenHour.hsl.orange.saturation = 12;
+    goldenHour.colorGrading.highlights.hue = 42;
+    goldenHour.colorGrading.highlights.saturation = 14;
+    const forest = AdjustmentPipelineService.defaultAdjustments();
+    forest.shadows = 16; forest.highlights = -10; forest.clarity = -4;
+    forest.hsl.green.hue = -5; forest.hsl.green.saturation = -6;
+    const monochrome = AdjustmentPipelineService.defaultAdjustments();
+    monochrome.saturation = -100; monochrome.contrast = 18;
+    monochrome.highlights = -14; monochrome.shadows = 12; monochrome.clarity = 10;
+    const night = AdjustmentPipelineService.defaultAdjustments();
+    night.highlights = -24; night.shadows = 10; night.noiseReduction = 28;
+    night.sharpening = 16; night.dehaze = 6;
+    const timestamp = '2026-08-29T00:00:00.000Z';
+    return [
+      AdjustmentPresetRepositoryService.builtIn('builtin-natural', '自然风光', natural, timestamp),
+      AdjustmentPresetRepositoryService.builtIn('builtin-clear-sky', '清透晴空', clearSky, timestamp),
+      AdjustmentPresetRepositoryService.builtIn('builtin-golden-hour', '金色时刻', goldenHour, timestamp),
+      AdjustmentPresetRepositoryService.builtIn('builtin-forest', '森林柔光', forest, timestamp),
+      AdjustmentPresetRepositoryService.builtIn('builtin-monochrome', '高反差黑白', monochrome, timestamp),
+      AdjustmentPresetRepositoryService.builtIn('builtin-night', '纯净夜景', night, timestamp)
+    ];
+  }
+
+  private static builtIn(id: string, name: string, adjustments: LayerAdjustments,
+    timestamp: string): AdjustmentPreset {
+    return {
+      kind: LUMEN_PRESET_KIND, schemaVersion: LUMEN_PRESET_SCHEMA_VERSION,
+      id, name, createdAt: timestamp, updatedAt: timestamp,
+      adjustments: AdjustmentPipelineService.normalizeAdjustments(adjustments), builtIn: true
+    };
   }
 
   private static ensureDirectory(context: common.Context): void {

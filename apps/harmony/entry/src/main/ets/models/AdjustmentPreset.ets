@@ -11,6 +11,8 @@ export interface AdjustmentPreset {
   createdAt: string;
   updatedAt: string;
   adjustments: LayerAdjustments;
+  /** 内置滤镜只读，可应用和导出，但不会写入用户预设仓储。 */
+  builtIn?: boolean;
 }
 
 export interface AdjustmentPresetStore {

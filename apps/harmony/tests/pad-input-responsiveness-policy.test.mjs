@@ -381,10 +381,10 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'the native package must explicitly target both V1 device classes');
 
   const appProfile = source('../AppScope/app.json5');
-  assert.match(appProfile, /"versionCode"\s*:\s*5/,
-    'the tablet-only manifest and launcher icon must ship under a new install version');
-  assert.match(appProfile, /"versionName"\s*:\s*"0\.1\.4"/,
-    'the live-preview repair build must be distinguishable from the rejected 0.1.3 package');
+  assert.match(appProfile, /"versionCode"\s*:\s*6/,
+    'the V1 foundation build must ship under a new install version');
+  assert.match(appProfile, /"versionName"\s*:\s*"0\.2\.0"/,
+    'the V1 foundation build must be distinguishable from the accepted S0 package');
 
   for (const iconPath of [
     '../AppScope/resources/base/media/app_icon.png',

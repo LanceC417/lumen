@@ -30,6 +30,10 @@ const ambientChromeSource = fs.readFileSync(
   new URL('../entry/src/main/ets/components/LumenEditorAmbientChrome.ets', import.meta.url),
   'utf8'
 );
+const foundationPanelsSource = fs.readFileSync(
+  new URL('../entry/src/main/ets/components/LumenEditorFoundationPanels.ets', import.meta.url),
+  'utf8'
+);
 const sessionServiceSource = fs.readFileSync(
   new URL('../entry/src/main/ets/services/editor/EditorSessionService.ets', import.meta.url),
   'utf8'
@@ -102,7 +106,7 @@ describe('S0 editor interaction contract', () => {
       /const restoredSession = EditorSessionService\.cloneSession\(restore\.session\);[\s\S]*?restoredSession\.dirty = true/,
       'undo and redo must be persisted even when the historical snapshot was previously saved');
     assert.match(pageSource, /editorInspectorVisible && this\.chromeState\.viewportWidth >= 760/);
-    assert.match(pageSource, /Button\('收起'\)/);
+    assert.match(foundationPanelsSource, /Button\('收起'\)/);
     assert.match(pageSource, /LumenEditorInspectorRevealButton/);
     assert.match(ambientChromeSource, /展开\$\{this\.label\}/);
   });

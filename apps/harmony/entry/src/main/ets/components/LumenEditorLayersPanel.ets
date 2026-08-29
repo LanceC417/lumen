@@ -16,6 +16,9 @@ export struct LumenEditorLayersPanel {
   @Prop isDarkMode: boolean = true;
   @Prop layers: EditorLayer[] = [];
   @Prop selectedLayerIds: string[] = [];
+  @Prop selectedOpacity: number = 100;
+  @Prop selectedBlendModeLabel: string = '正常';
+  @Prop selectedLocked: boolean = false;
   @State private addMenuExpanded: boolean = false;
   @State private swipedLayerId: string = '';
 
@@ -24,6 +27,7 @@ export struct LumenEditorLayersPanel {
   layerPreviewUri: (layer: EditorLayer) => string = () => '';
   layerLocked: (layerId: string) => boolean = () => false;
   onAddPixel: () => void = () => {};
+  onAddImage: () => void = () => {};
   onAddText: () => void = () => {};
   onAddShape: () => void = () => {};
   onAddAdjustment: () => void = () => {};
@@ -33,6 +37,10 @@ export struct LumenEditorLayersPanel {
   onToggleVisible: (layerId: string) => void = () => {};
   onToggleLock: (layerId: string) => void = () => {};
   onToggleGroup: (layerId: string) => void = () => {};
+  onEdit: (layer: EditorLayer) => void = (_layer: EditorLayer) => {};
+  onSelectedOpacityChange: (value: number) => void = (_value: number) => {};
+  onSelectedOpacityCommit: () => void = () => {};
+  onCycleSelectedBlendMode: () => void = () => {};
   onRowPan: (layer: EditorLayer, offsetX: number, offsetY: number) => boolean = () => false;
 
   private tokens(): LumenThemeTokens {
@@ -85,6 +93,7 @@ export struct LumenEditorLayersPanel {
       if (this.addMenuExpanded) {
         Flex({ wrap: FlexWrap.Wrap }) {
           this.addChoice('像素', this.onAddPixel)
+          this.addChoice('图片', this.onAddImage)
           this.addChoice('文字', this.onAddText)
           this.addChoice('形状', this.onAddShape)
           this.addChoice('调整', this.onAddAdjustment)
@@ -171,6 +180,12 @@ export struct LumenEditorLayersPanel {
             })
             LumenIconButton({
               isDarkMode: this.isDarkMode,
+              iconName: 'pen',
+              accessibleLabel: layer.type === '文字' || layer.type === '形状' ? '编辑图层内容' : '重命名图层',
+              action: () => this.onEdit(layer)
+            })
+            LumenIconButton({
+              isDarkMode: this.isDarkMode,
               iconName: layer.locked ? 'lock' : 'unlock',
               accessibleLabel: layer.locked ? '解锁图层' : '锁定图层',
               action: () => this.onToggleLock(layer.id)
@@ -205,6 +220,35 @@ export struct LumenEditorLayersPanel {
         .clip(true)
       }, (layer: EditorLayer) => `${layer.id}-${this.selectedLayerIds.join(',')}-${layer.visible}-${layer.locked}-${
         layer.opacity}-${layer.blendMode}-${layer.clipToBelow}-${layer.parentGroupId}-${layer.groupCollapsed}`)
+
+      if (this.selectedLayerIds.length === 1) {
+        Column({ space: 8 }) {
+          Row() {
+            Text('所选图层').fontSize(LUMEN_METRICS.fontXs).fontWeight(FontWeight.Medium)
+              .fontColor(this.tokens().textSecondary)
+            Blank()
+            Text(`${Math.round(this.selectedOpacity)}%`).fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.tokens().textPrimary)
+          }.width('100%')
+          Slider({ value: this.selectedOpacity, min: 0, max: 100, step: 1 })
+            .width('100%').enabled(!this.selectedLocked)
+            .selectedColor(this.tokens().accent).trackColor(this.tokens().control)
+            .blockColor(this.tokens().textPrimary)
+            .onChange((value: number, mode: SliderChangeMode) => {
+              this.onSelectedOpacityChange(value);
+              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                this.onSelectedOpacityCommit();
+              }
+            })
+          Button(`混合模式 · ${this.selectedBlendModeLabel}`)
+            .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
+            .borderRadius(10).enabled(!this.selectedLocked)
+            .onClick(() => this.onCycleSelectedBlendMode())
+        }
+        .width('100%').padding(10).margin({ top: 4 }).borderRadius(12)
+        .backgroundColor(this.tokens().panelMuted).alignItems(HorizontalAlign.Start)
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

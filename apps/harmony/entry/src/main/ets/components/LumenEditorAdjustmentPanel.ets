@@ -519,11 +519,11 @@ export struct LumenEditorAdjustmentPanel {
 
   @Builder
   private effectsControls() {
-    this.precisionSlider('纹理', 'texture', this.values.texture, -100, 100)
-    this.precisionSlider('清晰度', 'clarity', this.values.clarity, -100, 100)
-    this.precisionSlider('去朦胧', 'dehaze', this.values.dehaze, -100, 100)
-    this.precisionSlider('锐化', 'sharpening', this.values.sharpening, 0, 100)
-    this.precisionSlider('降噪', 'noise-reduction', this.values.noiseReduction, 0, 100)
+    this.precisionSlider('纹理', 'texture', this.values.texture, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('清晰度', 'clarity', this.values.clarity, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('去朦胧', 'dehaze', this.values.dehaze, -100, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('锐化', 'sharpening', this.values.sharpening, 0, 100, '', 1, 0, 0, true, true)
+    this.precisionSlider('降噪', 'noise-reduction', this.values.noiseReduction, 0, 100, '', 1, 0, 0, true, true)
     this.precisionSlider('暗角', 'vignette', this.values.vignette, -100, 100, '', 1, 0, 0, true, true)
     Text('风光光效').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary).margin({ top: 6 })
@@ -616,7 +616,9 @@ export struct LumenEditorAdjustmentPanel {
       }.width('100%')
     } else {
       Text('镜头校正').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
-      .fontColor(this.tokens().textPrimary)
+        .fontColor(this.tokens().textPrimary)
+      Text('取景范围请使用底部“裁切”；这里仅校正镜头、透视与图层变换。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
     this.precisionSlider('桶形 / 枕形 k1', 'geometry-k1', this.values.geometryK1, -1, 1, '', 0.01, 2)
     this.precisionSlider('高阶畸变 k2', 'geometry-k2', this.values.geometryK2, -1, 1, '', 0.01, 2)
     this.precisionSlider('高阶畸变 k3', 'geometry-k3', this.values.geometryK3, -0.5, 0.5, '', 0.01, 2)
@@ -632,10 +634,8 @@ export struct LumenEditorAdjustmentPanel {
     this.precisionSlider('垂直透视', 'geometry-vertical-perspective', this.values.geometryVerticalPerspective, -75, 75, '%')
     this.precisionSlider('水平透视', 'geometry-horizontal-perspective', this.values.geometryHorizontalPerspective, -75, 75, '%')
     this.precisionSlider('校正缩放', 'geometry-scale', this.values.geometryScale, 50, 200, '%', 1, 0, 100)
-    this.precisionSlider('对称裁切', 'geometry-crop', this.values.geometryCrop, 0, 40, '%')
     Text('图层变换').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary).padding({ top: 8 })
-    this.precisionSlider('图层边缘裁剪', 'layer-crop', this.values.layerCrop, 0, 40, '%')
     this.precisionSlider('水平位置', 'layer-x', this.values.layerX, -900, 900)
     this.precisionSlider('垂直位置', 'layer-y', this.values.layerY, -600, 600)
     this.precisionSlider('缩放', 'layer-scale', this.values.layerScale, 20, 300, '%', 1, 0, 100)
@@ -726,13 +726,13 @@ export struct LumenEditorAdjustmentPanel {
         .width('100%').padding(14).borderRadius(12).backgroundColor(this.tokens().panelMuted)
         .alignItems(HorizontalAlign.Start)
       } else {
-        if (this.section !== 'geometry') {
+        if (!this.basicOnly || this.section !== 'geometry') {
           this.histogram()
           Row() {
             this.sectionTab('光线', 'tone')
             this.sectionTab('色彩', 'color')
             if (!this.basicOnly) this.sectionTab('细节', 'effects')
-            if (!this.basicOnly && !this.isAdjustmentLayer) this.sectionTab('几何', 'geometry')
+            if (!this.basicOnly && !this.isAdjustmentLayer) this.sectionTab('光学', 'geometry')
           }
           .width('100%').height(52).padding(2).borderRadius(12).backgroundColor(this.tokens().control)
         }
@@ -746,7 +746,7 @@ export struct LumenEditorAdjustmentPanel {
           this.geometryControls()
         }
         if (this.section === 'geometry') {
-          Button('重置裁切与旋转')
+          Button(this.basicOnly ? '重置裁切与旋转' : '重置光学与几何')
             .width('100%').height(48).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control)
             .borderRadius(10).onClick(() => this.onResetSection())

@@ -46,7 +46,6 @@ import {
   SnappedLayerMove,
   updateLayerSelectionIds
 } from './LayerLayoutMath';
-
 const EMPTY_EDITOR_ASSET: ImportedAsset = {
   source: '文件',
   uri: '',
@@ -58,14 +57,12 @@ const EMPTY_EDITOR_ASSET: ImportedAsset = {
   modifiedTimeText: '',
   isOriginalPhoto: false
 };
-
 const DEFAULT_VIEWPORT: CanvasViewport = {
   zoom: 1,
   offsetX: 0,
   offsetY: 0,
   rotation: 0
 };
-
 const RENDER_CANVAS_WIDTH = 900;
 const RENDER_CANVAS_HEIGHT = 600;
 const LEGACY_RENDER_CANVAS_WIDTH = 520;
@@ -79,27 +76,23 @@ const DEFAULT_BLEND_MODE = 'normal';
 const BLEND_OPTIONS = [
   'normal', 'multiply', 'screen', 'overlay', 'soft-light', 'hard-light', 'color', 'luminosity'
 ];
-
 interface LayerBounds {
   x: number;
   y: number;
   width: number;
   height: number;
 }
-
 interface LayerMeta extends LayerBounds {
   rotation: number;
   scaleX: number;
   scaleY: number;
   blendMode: string;
 }
-
 export interface EditorLayerMoveResult {
   session: EditorSession;
   snappedX: boolean;
   snappedY: boolean;
 }
-
 export class EditorSessionService {
   static createBlankSession(width: number = 6000, height: number = 4000, colorProfile: string = 'sRGB'): EditorSession {
     if (!Number.isFinite(width) || !Number.isFinite(height) || Math.floor(width) !== width || Math.floor(height) !== height ||
@@ -109,14 +102,12 @@ export class EditorSessionService {
     const document = EditorSessionService.createDocument(undefined, '未命名项目', width, height, colorProfile);
     return EditorSessionService.createSession(document);
   }
-
   static createSessionFromAsset(asset: ImportedAsset): EditorSession {
     const lastDot = asset.fileName.lastIndexOf('.');
     const projectName = asset.fileName === '' ? '导入项目' : (lastDot > 0 ? asset.fileName.substring(0, lastDot) : asset.fileName);
     const document = EditorSessionService.createDocument(asset, projectName);
     return EditorSessionService.createSession(document);
   }
-
   static appendAssetAsLayer(session: EditorSession, asset: ImportedAsset): EditorSession {
     const nextLayers = session.document.layers.slice();
     nextLayers.push(EditorSessionService.createAssetLayer(asset, session.document.layers.length + 1));
