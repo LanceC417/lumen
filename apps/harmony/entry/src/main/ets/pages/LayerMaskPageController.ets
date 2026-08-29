@@ -117,6 +117,25 @@ export class LayerMaskPageController {
     else if (action === 'remove') this.controller.remove(serviceBridge);
   }
 
+  /**
+   * 局部面板的一键识别必须先展示蒙版工作台，让进度、阶段和停止按钮立即可见。
+   * 不预先创建全显蒙版，避免一次无意义的 PNG 写入和历史节点拖慢识别启动。
+   */
+  async openAndRunSemantic(bridge: LayerMaskPageBridge, action: LumenLayerMaskAction): Promise<void> {
+    if (bridge.state.layerMaskBusy) return;
+    await this.open(bridge, false);
+    if (!bridge.state.showLayerMaskDialog) return;
+    this.action(bridge, action);
+  }
+
+  dockAction(bridge: LayerMaskPageBridge, action: LumenLayerMaskAction): void {
+    if (action === 'semantic-sky' || action === 'semantic-ground' || action === 'semantic-stars') {
+      void this.openAndRunSemantic(bridge, action);
+      return;
+    }
+    this.action(bridge, action);
+  }
+
   parameter(bridge: LayerMaskPageBridge, id: LumenLayerMaskParameterId, value: number): void {
     if (id === 'brush-radius') bridge.state.layerMaskBrushRadius = value / 2;
     else if (id === 'brush-hardness') bridge.state.layerMaskBrushHardness = value;
@@ -153,7 +172,7 @@ export class LayerMaskPageController {
     bridge.requestAdjustmentPreview();
   }
 
-  async open(bridge: LayerMaskPageBridge): Promise<void> {
+  async open(bridge: LayerMaskPageBridge, createInitialMask: boolean = true): Promise<void> {
     if (!bridge.gateMaskTools()) return;
     const session = bridge.getSession();
     const layer = EditorPageQuery.selectedMaskLayer(session);
@@ -177,7 +196,7 @@ export class LayerMaskPageController {
     bridge.state.layerMaskMessage = '';
     this.controller.resetForOpen(this.serviceBridge(bridge));
     this.brushPoints = [];
-    if (!EditorPageQuery.selectedHasMask(session)) {
+    if (createInitialMask && !EditorPageQuery.selectedHasMask(session)) {
       await this.controller.createSolid(this.serviceBridge(bridge), true);
     }
   }

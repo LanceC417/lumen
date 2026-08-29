@@ -74,14 +74,14 @@ export struct LumenLayerMaskDialog {
     Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
-      .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => action())
+      .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.busy).onClick(() => action())
   }
 
   @Builder
   private ghost(label: string, action: () => void) {
     Button(label).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
-      .borderRadius(10).onClick(() => action())
+      .borderRadius(10).enabled(!this.busy).onClick(() => action())
   }
 
   @Builder
@@ -95,7 +95,8 @@ export struct LumenLayerMaskDialog {
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step }).width('100%')
-        .selectedColor(this.tokens().accent).onChange((nextValue: number) => this.onParameterChange(id, nextValue))
+        .selectedColor(this.tokens().accent).enabled(!this.busy)
+        .onChange((nextValue: number) => this.onParameterChange(id, nextValue))
     }.width('100%')
   }
 
@@ -134,7 +135,9 @@ export struct LumenLayerMaskDialog {
         Text(this.paintMode === 'erase' ? '擦除蒙版区域' : '添加蒙版区域')
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(this.busy ? '处理中…' : `蒙版：${this.maskKindLabel}`)
+        Text(this.semanticRunning
+          ? `识别中 ${Math.round(this.semanticProgress * 100)}%`
+          : (this.busy ? '处理中…' : `蒙版：${this.maskKindLabel}`))
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.busy ? this.tokens().accent : this.tokens().textTertiary)
       }.width('100%')
@@ -191,6 +194,8 @@ export struct LumenLayerMaskDialog {
           if (this.semanticRunning) {
             Progress({ value: Math.round(this.semanticProgress * 100), total: 100, type: ProgressType.Linear })
               .width('100%').height(4).color(this.tokens().accent)
+            Text(`正在本机识别 · ${Math.round(this.semanticProgress * 100)}%`)
+              .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accent)
           }
           Button(this.semanticSettingsExpanded ? '收起识别设置' : '识别设置')
             .width('100%').height(34).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)

@@ -304,6 +304,10 @@ export class LayerMaskController {
   }
 
   async createSemantic(bridge: LayerMaskControllerBridge, kind: string): Promise<void> {
+    if (this.semanticToken !== undefined) {
+      bridge.setMessage('已有识别任务正在运行，可先停止后再重试');
+      return;
+    }
     const context = bridge.getContext();
     const layer = bridge.getSelectedLayer();
     if (context === undefined || layer === undefined) return;
@@ -323,6 +327,10 @@ export class LayerMaskController {
     const progressHandler = (progress: SemanticMaskProgress): void => {
       if (this.semanticToken === token && !token.cancelled) {
         bridge.setSemanticProgress(progress.fraction);
+        const phaseLabel = progress.phase === 'decoding' ? '读取照片' :
+          (progress.phase === 'analyzing' ? '分析区域' :
+            (progress.phase === 'feathering' ? '细化边缘' : '保存蒙版'));
+        bridge.setMessage(`${initialMessage} · ${phaseLabel} ${Math.round(progress.fraction * 100)}%`);
       }
     };
     try {
@@ -353,8 +361,10 @@ export class LayerMaskController {
         layer.maskUri === undefined ? '' : layer.maskUri, settings.combineMode);
     } catch (error) {
       const maskError = error as RasterMaskError;
-      bridge.setMessage(maskError.code === 'CANCELLED'
-        ? '识别已停止' : LayerMaskController.errorMessage(maskError as Error));
+      const failureMessage = maskError.code === 'CANCELLED'
+        ? '识别已停止' : LayerMaskController.errorMessage(maskError as Error);
+      bridge.setMessage(failureMessage);
+      bridge.setStatus(failureMessage);
     } finally {
       if (this.semanticToken === token) this.semanticToken = undefined;
       bridge.setBusy(false);

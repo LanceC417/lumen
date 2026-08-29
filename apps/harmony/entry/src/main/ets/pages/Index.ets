@@ -610,7 +610,7 @@ struct Index {
       openClone: (): void => { void this.localRepairToolController.open(this.localRepairToolBridge(), 'clone'); },
       openMask: (): void => { void this.layerMaskPageController.open(this.layerMaskPageBridge()); },
       maskAction: (action: LumenLayerMaskAction): void =>
-        this.layerMaskPageController.action(this.layerMaskPageBridge(), action),
+        this.layerMaskPageController.dockAction(this.layerMaskPageBridge(), action),
       rotateLayer: (delta: number): void => this.rotateSelectedLayerBy(delta),
       createBlankLayer: (): void => {
         void this.layerCreationPageController.createBlank(this.layerCreationPageBridge());

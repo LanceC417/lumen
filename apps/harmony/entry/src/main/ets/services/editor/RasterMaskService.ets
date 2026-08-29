@@ -44,7 +44,8 @@ import {
   createStarMaskCoverage,
   RasterSemanticMaskPhase,
   RasterSkyMaskOptions,
-  RasterStarMaskOptions
+  RasterStarMaskOptions,
+  resolveSemanticAnalysisSize
 } from './SemanticMaskMath';
 
 const MASK_DIRECTORY_NAME: string = 'lumen-masks';
@@ -53,6 +54,9 @@ const MAXIMUM_MASK_PIXELS: number = 24_000_000;
 const MAXIMUM_BRUSH_POINTS: number = 20_000;
 const MAXIMUM_COLOR_DISTANCE: number = Math.sqrt(3 * 255 * 255);
 const SEMANTIC_MASK_CANCELLED_MARKER: string = 'LUMEN_SEMANTIC_MASK_CANCELLED';
+const SKY_MASK_ANALYSIS_LONGEST_EDGE: number = 1_280;
+const RANGE_MASK_ANALYSIS_LONGEST_EDGE: number = 2_048;
+const STAR_MASK_ANALYSIS_LONGEST_EDGE: number = 2_048;
 
 export interface SemanticMaskCancelToken {
   cancelled: boolean;
@@ -329,7 +333,10 @@ export class RasterMaskService {
     if (spec.minimum > spec.maximum) {
       throw new RasterMaskError('INVALID_PARAMETER', '亮度下限不能大于亮度上限', true);
     }
-    const decoded = await RasterMaskService.decodeSourceRgba(sourceUri);
+    // 范围选择保存有界软蒙版，最终预览和导出再按归一坐标采样。
+    const decoded = await RasterMaskService.decodeSourceRgba(
+      sourceUri, RANGE_MASK_ANALYSIS_LONGEST_EDGE
+    );
     try {
       const coverage = createLuminanceRangeMask(
         decoded.pixels,
@@ -358,7 +365,9 @@ export class RasterMaskService {
     RasterMaskService.assertByte(spec.target.blue, '目标蓝色');
     RasterMaskService.assertRange(spec.tolerance, 0, MAXIMUM_COLOR_DISTANCE, '颜色容差');
     RasterMaskService.assertRange(spec.feather, 0, MAXIMUM_COLOR_DISTANCE, '颜色羽化');
-    const decoded = await RasterMaskService.decodeSourceRgba(sourceUri);
+    const decoded = await RasterMaskService.decodeSourceRgba(
+      sourceUri, RANGE_MASK_ANALYSIS_LONGEST_EDGE
+    );
     try {
       const coverage = createColorRangeMask(
         decoded.pixels,
@@ -423,7 +432,10 @@ export class RasterMaskService {
     RasterMaskService.assertSemanticNotCancelled(activeToken);
     RasterMaskService.assertSemanticTokenAvailable(activeToken);
     RasterMaskService.emitSemanticProgress(progressHandler, 'decoding', 0, 1, 0);
-    const decoded = await RasterMaskService.decodeSourceRgba(sourceUri);
+    // 星点需要比天空保留更多小尺度信息，但仍不应按相机原片的数千万像素阻塞交互。
+    const decoded = await RasterMaskService.decodeSourceRgba(
+      sourceUri, STAR_MASK_ANALYSIS_LONGEST_EDGE
+    );
     RasterMaskService.assertSemanticNotCancelled(activeToken);
     RasterMaskService.emitSemanticProgress(progressHandler, 'decoding', 1, 1, 0.14);
     try {
@@ -435,6 +447,7 @@ export class RasterMaskService {
       const coverage = await RasterMaskService.executeSemanticTask(
         task, decoded, activeToken, progressHandler, false
       );
+      RasterMaskService.assertConfidentSemanticCoverage(coverage, 'stars');
       RasterMaskService.emitSemanticProgress(progressHandler, 'encoding', 0, 1, 0.90);
       const descriptor = await RasterMaskService.writeMask(
         context, coverage, decoded.width, decoded.height, 'stars'
@@ -502,7 +515,11 @@ export class RasterMaskService {
     RasterMaskService.assertSemanticNotCancelled(activeToken);
     RasterMaskService.assertSemanticTokenAvailable(activeToken);
     RasterMaskService.emitSemanticProgress(progressHandler, 'decoding', 0, 1, 0);
-    const decoded = await RasterMaskService.decodeSourceRgba(sourceUri);
+    // 语义蒙版按有界分析图工作，预览和导出会按归一坐标双线性采样该蒙版。
+    // 这避免为一次交互识别解码、遍历并重新编码完整的 24MP/50MP 原片。
+    const decoded = await RasterMaskService.decodeSourceRgba(
+      sourceUri, SKY_MASK_ANALYSIS_LONGEST_EDGE
+    );
     RasterMaskService.assertSemanticNotCancelled(activeToken);
     RasterMaskService.emitSemanticProgress(progressHandler, 'decoding', 1, 1, 0.14);
     try {
@@ -520,6 +537,7 @@ export class RasterMaskService {
       const coverage = await RasterMaskService.executeSemanticTask(
         task, decoded, activeToken, progressHandler, true
       );
+      if (!ground) RasterMaskService.assertConfidentSemanticCoverage(coverage, 'sky');
       RasterMaskService.emitSemanticProgress(progressHandler, 'encoding', 0, 1, 0.90);
       const kind: LayerMaskKind = ground ? 'ground' : 'sky';
       const descriptor = await RasterMaskService.writeMask(
@@ -601,6 +619,32 @@ export class RasterMaskService {
     }
     RasterMaskService.emitSemanticProgress(progressHandler, 'encoding', 1, 1, 1);
     return descriptor;
+  }
+
+  /** 空结果和零星噪点必须作为“未识别到”返回，不能写盘后宣称识别成功。 */
+  private static assertConfidentSemanticCoverage(coverage: Uint8Array, kind: 'sky' | 'stars'): void {
+    let selectedPixels = 0;
+    let maximum = 0;
+    let coverageSum = 0;
+    for (let index = 0; index < coverage.length; index += 1) {
+      const value = coverage[index];
+      maximum = Math.max(maximum, value);
+      coverageSum += value;
+      if (value >= 24) selectedPixels += 1;
+    }
+    const meanCoverage = coverage.length === 0 ? 0 : coverageSum / coverage.length;
+    const accepted = kind === 'sky'
+      ? maximum >= 48 && selectedPixels >= Math.max(24, Math.ceil(coverage.length * 0.0015)) &&
+        meanCoverage >= 0.35
+      : maximum >= 64 && selectedPixels >= 3 && coverageSum >= 192;
+    if (accepted) return;
+    throw new RasterMaskError(
+      'NO_CONFIDENT_REGION',
+      kind === 'sky'
+        ? '未识别到可信天空，未创建蒙版；如果画面确有天空，可提高灵敏度后重试或使用画笔添加'
+        : '未识别到可信星点，未创建蒙版；可提高星点灵敏度后重试',
+      true
+    );
   }
 
   private static emitSemanticProgress(
@@ -781,7 +825,10 @@ export class RasterMaskService {
     }
   }
 
-  private static async decodeSourceRgba(sourceUri: string): Promise<DecodedRgba> {
+  private static async decodeSourceRgba(
+    sourceUri: string,
+    longestEdge: number = 0
+  ): Promise<DecodedRgba> {
     if (sourceUri.trim() === '' || !fileIo.accessSync(sourceUri)) {
       throw new RasterMaskError('SOURCE_MISSING', '蒙版分析的源图像不存在', true);
     }
@@ -790,8 +837,15 @@ export class RasterMaskService {
     try {
       const info = await handle.source.getImageInfo(0) as ImageInfoValue;
       RasterMaskService.assertSize(info.size.width, info.size.height);
+      let desired: ImageSizeValue = { width: info.size.width, height: info.size.height };
+      if (longestEdge > 0) {
+        const analysisSize = resolveSemanticAnalysisSize(
+          info.size.width, info.size.height, longestEdge
+        );
+        desired = { width: analysisSize.width, height: analysisSize.height };
+      }
       pixelMap = await handle.source.createPixelMap({
-        desiredSize: { width: info.size.width, height: info.size.height },
+        desiredSize: desired,
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         editable: true
       });

@@ -18,6 +18,9 @@ const presetSource = source('../entry/src/main/ets/services/editor/AdjustmentPre
 const presetDialogSource = source('../entry/src/main/ets/components/LumenEditorLibraryDialogs.ets');
 const exportDialogSource = source('../entry/src/main/ets/components/LumenEditorExportDialog.ets');
 const exportServiceSource = source('../entry/src/main/ets/services/render/CanvasExportService.ets');
+const maskPageSource = source('../entry/src/main/ets/pages/LayerMaskPageController.ets');
+const maskDialogSource = source('../entry/src/main/ets/components/LumenLayerMaskDialog.ets');
+const maskServiceSource = source('../entry/src/main/ets/services/editor/RasterMaskService.ets');
 
 describe('V1 基础专业能力产品合同', () => {
   test('底部只公开调整、局部、图层和裁切四个基础模式', () => {
@@ -49,6 +52,15 @@ describe('V1 基础专业能力产品合同', () => {
     }
     assert.match(commandSource, /id === 'luminance-mask'\) bridge\.maskAction\('luminance'\)/);
     assert.match(pageSource, /gateMaskTools: \(\): boolean => true/);
+  });
+
+  test('一键语义蒙版展示真实进度、限制分析尺寸并拒绝空识别', () => {
+    assert.match(pageSource, /layerMaskPageController\.dockAction\(this\.layerMaskPageBridge\(\), action\)/);
+    assert.match(maskPageSource, /open\(bridge, false\)/);
+    assert.match(maskDialogSource, /识别中 \$\{Math\.round\(this\.semanticProgress \* 100\)\}%/);
+    assert.match(maskServiceSource, /SKY_MASK_ANALYSIS_LONGEST_EDGE: number = 1_280/);
+    assert.match(maskServiceSource, /STAR_MASK_ANALYSIS_LONGEST_EDGE: number = 2_048/);
+    assert.match(maskServiceSource, /NO_CONFIDENT_REGION/);
   });
 
   test('图层模式支持图片、像素、文字、形状、调整图层、组与常用属性', () => {

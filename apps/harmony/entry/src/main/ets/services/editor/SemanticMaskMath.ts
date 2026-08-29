@@ -18,6 +18,20 @@ export interface RasterStarMaskOptions {
   colorProtection: number;
 }
 
+export interface RasterSkySceneAssessment {
+  confidence: number;
+  colorSupport: number;
+  topSupport: number;
+  strongEdgeRatio: number;
+  sampleCount: number;
+  plausible: boolean;
+}
+
+export interface RasterSemanticAnalysisSize {
+  width: number;
+  height: number;
+}
+
 export type RasterSemanticMaskPhase = 'analyzing' | 'feathering';
 export type RasterSemanticMaskCheckpoint = (
   phase: RasterSemanticMaskPhase,
@@ -30,6 +44,7 @@ const MAXIMUM_SKY_FEATHER_RADIUS = 64;
 const MAXIMUM_STAR_RADIUS = 8;
 const MAXIMUM_STAR_PAINT_VISITS = 80_000_000;
 const MAXIMUM_STAR_CANDIDATES = 1_000_000;
+const MAXIMUM_SKY_ASSESSMENT_SAMPLES = 32_768;
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -57,6 +72,25 @@ function validateRgba(rgba: Uint8Array, width: number, height: number): void {
   }
 }
 
+/** 保持长宽比限制语义分析尺寸；蒙版在预览和导出阶段按归一坐标采样。 */
+export function resolveSemanticAnalysisSize(
+  width: number,
+  height: number,
+  longestEdge: number
+): RasterSemanticAnalysisSize {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
+    !Number.isInteger(longestEdge) || longestEdge <= 0) {
+    throw new RangeError('Semantic analysis dimensions must be positive integers');
+  }
+  const sourceLongestEdge = Math.max(width, height);
+  if (sourceLongestEdge <= longestEdge) return { width, height };
+  const scale = longestEdge / sourceLongestEdge;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale))
+  };
+}
+
 function validateSkyOptions(options: RasterSkyMaskOptions): void {
   assertUnit(options.sensitivity, 'Sky sensitivity');
   assertUnit(options.edgeProtection, 'Sky edge protection');
@@ -81,6 +115,95 @@ function validateStarOptions(options: RasterStarMaskOptions): void {
 function luminanceAt(rgba: Uint8Array, pixelIndex: number): number {
   const offset = pixelIndex * 4;
   return rgba[offset] * 0.2126 + rgba[offset + 1] * 0.7152 + rgba[offset + 2] * 0.0722;
+}
+
+/**
+ * 在昂贵的逐像素传播之前先判断画面顶部是否具备基本天空特征。
+ *
+ * 旧实现会无条件把顶部颜色当作“天空模板”，因此白色天花板、墙面和室内拱顶也会
+ * 获得高分。这里要求顶部区域同时具备冷色/蓝色、冷中性色或高色度暖霞之一，并把
+ * 密集结构边缘作为反证。它有意采用保守策略：不确定时返回无天空，交给用户画笔补选，
+ * 而不是生成一个看似成功但覆盖错误主体的蒙版。
+ */
+export function assessSkyScene(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  sensitivity: number
+): RasterSkySceneAssessment {
+  validateRgba(rgba, width, height);
+  assertUnit(sensitivity, 'Sky sensitivity');
+  const bandHeight = Math.max(1, Math.min(height, Math.round(height * 0.28)));
+  const stride = Math.max(1, Math.ceil(width * bandHeight / MAXIMUM_SKY_ASSESSMENT_SAMPLES));
+  const topLimit = Math.max(1, Math.round(bandHeight * 0.38));
+  let sampleCount = 0;
+  let colorSupportSum = 0;
+  let topSampleCount = 0;
+  let topSupportedCount = 0;
+  let strongEdgeCount = 0;
+  for (let index = 0; index < width * bandHeight; index += stride) {
+    const x = index % width;
+    const y = Math.floor(index / width);
+    const offset = index * 4;
+    if (rgba[offset + 3] < 32) continue;
+    const red = rgba[offset];
+    const green = rgba[offset + 1];
+    const blue = rgba[offset + 2];
+    const maximum = Math.max(red, green, blue);
+    const minimum = Math.min(red, green, blue);
+    const chroma = maximum - minimum;
+    const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+    // 蓝天也可能偏青，因此以 B-R 与 G-R 的联合关系判断，不强制 B 必须大于 G。
+    const blueSupport = smoothStep((blue - red - 3) / 42) *
+      smoothStep((green - red + 5) / 30);
+    // 阴天天空允许接近中性，但必须略偏冷；纯灰或暖白室内表面不作为天空证据。
+    const coolNeutralSupport = chroma <= 30 && luminance >= 34 && luminance <= 238 &&
+      blue >= red + 2 && blue >= green - 6 ? 0.62 : 0;
+    // 日落可以偏暖，但必须有明确色度，避免米白色天花板进入模型。
+    const warmSupport = red - blue >= 18 && green - blue >= 3 && chroma >= 28 &&
+      luminance >= 35 && luminance <= 242
+      ? 0.54 * smoothStep((chroma - 18) / 70) : 0;
+    const colorSupport = Math.max(blueSupport, coolNeutralSupport, warmSupport);
+    colorSupportSum += colorSupport;
+    if (y < topLimit) {
+      topSampleCount += 1;
+      if (colorSupport >= 0.34) topSupportedCount += 1;
+    }
+
+    let gradient = 0;
+    let neighborCount = 0;
+    if (x > 0) {
+      gradient += Math.abs(luminance - luminanceAt(rgba, index - 1));
+      neighborCount += 1;
+    }
+    if (y > 0) {
+      gradient += Math.abs(luminance - luminanceAt(rgba, index - width));
+      neighborCount += 1;
+    }
+    if (neighborCount > 0 && gradient / neighborCount >= 30) strongEdgeCount += 1;
+    sampleCount += 1;
+  }
+  if (sampleCount === 0) {
+    return {
+      confidence: 0, colorSupport: 0, topSupport: 0, strongEdgeRatio: 1,
+      sampleCount: 0, plausible: false
+    };
+  }
+  const colorSupport = colorSupportSum / sampleCount;
+  const topSupport = topSampleCount === 0 ? 0 : topSupportedCount / topSampleCount;
+  const strongEdgeRatio = strongEdgeCount / sampleCount;
+  const confidence = clamp01(
+    colorSupport * 0.70 + topSupport * 0.16 + (1 - strongEdgeRatio) * 0.14
+  );
+  const threshold = 0.48 - sensitivity * 0.08;
+  return {
+    confidence,
+    colorSupport,
+    topSupport,
+    strongEdgeRatio,
+    sampleCount,
+    plausible: confidence >= threshold && topSupport >= 0.12
+  };
 }
 
 function boostedStarLuminance(rgba: Uint8Array, pixelIndex: number): number {
@@ -192,6 +315,11 @@ export function createSkyMaskCoverage(
 ): Uint8Array {
   validateRgba(rgba, width, height);
   validateSkyOptions(options);
+  const scene = assessSkyScene(rgba, width, height, options.sensitivity);
+  if (!scene.plausible) {
+    emitCheckpoint(checkpoint, cancellationCheck, 'analyzing', height, height);
+    return new Uint8Array(width * height);
+  }
   const topBandHeight = Math.max(1, Math.min(64, Math.round(height * 0.04)));
   const stride = Math.max(1, Math.ceil(width * topBandHeight / 8192));
   let sampleCount = 0;
@@ -228,7 +356,8 @@ export function createSkyMaskCoverage(
     referenceRed * referenceRed - referenceGreen * referenceGreen - referenceBlue * referenceBlue
   );
   const referenceSpread = Math.sqrt(variance);
-  const colorTolerance = 46 + options.sensitivity * 92 + Math.min(72, referenceSpread * 1.35);
+  // 顶部越杂乱越不能无限放宽颜色距离，否则室内结构会反过来扩大错误选区。
+  const colorTolerance = 44 + options.sensitivity * 76 + Math.min(30, referenceSpread * 0.45);
   const edgeStart = 5 + (1 - options.edgeProtection) * 8;
   const edgeWidth = 22 + (1 - options.edgeProtection) * 52;
   const cutoff = 0.38 - options.sensitivity * 0.18;

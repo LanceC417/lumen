@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import {
+  assessSkyScene,
   createGroundMaskCoverage,
   createSkyMaskCoverage,
-  createStarMaskCoverage
+  createStarMaskCoverage,
+  resolveSemanticAnalysisSize
 } from '../entry/src/main/ets/services/editor/SemanticMaskMath.ts';
 import test, { describe } from 'node:test';
 
@@ -47,6 +49,35 @@ test('semantic mask math 模块行为保持稳定', () => {
     assert.equal(sky[index] + ground[index], 255, 'opaque sky and ground must be exact complements');
   }
   assert.ok(ground[8 * landscapeWidth + 2] > 220, 'lower landscape should be selected as ground');
+
+  const indoorWidth = 32;
+  const indoorHeight = 24;
+  const indoor = createRgba(indoorWidth, indoorHeight, (x, y) => {
+    // 明亮暖白天花板、深色拱梁和室内墙面；顶部颜色不等于天空证据。
+    if (y < 9) {
+      const beam = x % 8 <= 1 || (x + y) % 13 === 0;
+      return beam ? [58, 50, 44, 255] : [232, 222, 208, 255];
+    }
+    return [128 + x % 18, 98 + y % 14, 72, 255];
+  });
+  const indoorAssessment = assessSkyScene(indoor, indoorWidth, indoorHeight, 0.55);
+  assert.equal(indoorAssessment.plausible, false, 'obvious indoor ceiling must fail sky preflight');
+  const indoorSky = createSkyMaskCoverage(indoor, indoorWidth, indoorHeight, {
+    sensitivity: 0.55, featherRadius: 4, edgeProtection: 0.68
+  });
+  assert.equal(Math.max(...indoorSky), 0, 'rejected indoor scene must return an empty sky mask');
+
+  const overcast = createRgba(24, 18, (x, y) => y < 10
+    ? [132 + y, 145 + x % 3, 164 + x % 4, 255]
+    : [54, 68 + x % 4, 42, 255]);
+  assert.equal(
+    assessSkyScene(overcast, 24, 18, 0.55).plausible,
+    true,
+    'cool neutral overcast sky should remain eligible'
+  );
+
+  assert.deepEqual(resolveSemanticAnalysisSize(8064, 6048, 1280), { width: 1280, height: 960 });
+  assert.deepEqual(resolveSemanticAnalysisSize(900, 600, 1280), { width: 900, height: 600 });
 
   const transparentLandscape = new Uint8Array(landscape);
   transparentLandscape[(8 * landscapeWidth + 2) * 4 + 3] = 96;
