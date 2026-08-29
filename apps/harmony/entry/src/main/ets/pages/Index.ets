@@ -467,6 +467,7 @@ struct Index {
       requestInteractiveDraftPreview: (session: EditorSession, controlId: string, baseValue: number, value: number,
         begin: boolean): void => this.editorDocumentPageController.previewInteractiveAdjustment(this.editorDocumentPageBridge(), controlId, baseValue, value, begin, session),
       resetNeutralPreview: (layerId: string, session: EditorSession): void => this.editorDocumentPageController.resetNeutralAdjustmentPreview(this.editorDocumentPageBridge(), layerId, session),
+      resetSectionPreview: (layerId: string, session: EditorSession): boolean => this.editorDocumentPageController.resetAdjustmentSectionPreview(this.editorDocumentPageBridge(), layerId, session),
       selectedNeedsRasterPreview: (): boolean => EditorCanvasPageViewModel.selectedNeedsRasterPreview(this.editorSession)
     };
   }
@@ -1215,7 +1216,6 @@ struct Index {
   private updateEditorSession(nextSession: EditorSession, recordHistory: boolean = true): void {
     this.editorDocumentPageController.update(this.editorDocumentPageBridge(), nextSession, recordHistory);
   }
-
   private requestCanvasCompositePreview(session: EditorSession, delay: number = 160, force: boolean = false): void {
     this.editorDocumentPageController.requestCanvasPreview(
       this.editorDocumentPageBridge(), session, delay, force

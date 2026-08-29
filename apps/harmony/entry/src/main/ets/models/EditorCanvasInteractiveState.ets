@@ -20,11 +20,6 @@ export class EditorCanvasInteractiveState {
   scaleX: number = 1;
   scaleY: number = 1;
   rotation: number = 0;
-  opticalScaleX: number = 1;
-  opticalScaleY: number = 1;
-  opticalOffsetX: number = 0;
-  opticalOffsetY: number = 0;
-  opticalRotation: number = 0;
   colorMatrix: number[] = [
     1, 0, 0, 0, 0,
     0, 1, 0, 0, 0,

@@ -9,8 +9,7 @@ import {
 } from '../services/editor/EditorHistoryController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
 import {
-  resolveEditorCanvasInteractiveTransition,
-  resolveEditorCanvasOpticalProxy
+  resolveEditorCanvasInteractiveTransition
 } from '../services/editor/EditorCanvasPresentationMath';
 import { AdjustmentPipelineService } from '../services/render/AdjustmentPipelineService';
 import {
@@ -236,14 +235,6 @@ export class EditorDocumentPageController {
     live.scaleX = selected.scaleX;
     live.scaleY = selected.scaleY;
     live.rotation = selected.rotation;
-    const opticalProxy = resolveEditorCanvasOpticalProxy(
-      controlId, bridge.preview.interactiveAdjustmentBaseValue, value
-    );
-    live.opticalScaleX = opticalProxy.scaleX;
-    live.opticalScaleY = opticalProxy.scaleY;
-    live.opticalOffsetX = opticalProxy.offsetX * selected.width;
-    live.opticalOffsetY = opticalProxy.offsetY * selected.height;
-    live.opticalRotation = opticalProxy.rotation;
     if (controlId === 'glow') live.glow = value;
     else if (controlId === 'highlight-bloom') live.highlightBloom = value;
     else if (controlId === 'gradient-smoothing') live.gradientSmoothing = value;
@@ -357,11 +348,6 @@ export class EditorDocumentPageController {
     live.scaleX = 1;
     live.scaleY = 1;
     live.rotation = 0;
-    live.opticalScaleX = 1;
-    live.opticalScaleY = 1;
-    live.opticalOffsetX = 0;
-    live.opticalOffsetY = 0;
-    live.opticalRotation = 0;
     live.colorMatrix = [
       1, 0, 0, 0, 0,
       0, 1, 0, 0, 0,
@@ -458,6 +444,22 @@ export class EditorDocumentPageController {
 
   requestInteractivePreview(bridge: EditorDocumentPageBridge): void {
     this.previewCoordinator.requestInteractiveAdjustment(this.previewBridge(bridge));
+  }
+
+  resetAdjustmentSectionPreview(bridge: EditorDocumentPageBridge, layerId: string,
+    resetSession: EditorSession): boolean {
+    this.clearInteractiveAdjustment(bridge);
+    this.cancelScheduledHistogram();
+    this.previewCoordinator.cancelAdjustment(layerId);
+    const selected = EditorPreviewCoordinator.selectedDisplayLayer(resetSession);
+    if (selected === undefined || !EditorPreviewCoordinator.needsRasterPreview(selected)) {
+      this.resetNeutralAdjustmentPreview(bridge, layerId, resetSession);
+      return false;
+    }
+    // 仍有其他像素调整时不能直接退回原图；先生成真实低延迟帧，再后台精确化。
+    this.previewCoordinator.requestFastThenFinalAdjustment(this.previewBridge(bridge));
+    bridge.chrome.editorStatusMessage = '正在还原光学校正';
+    return true;
   }
 
   /** 中性重置必须同步撤下旧精确帧，不能等待 @State 发布后再反查会话。 */
@@ -664,15 +666,8 @@ export class EditorDocumentPageController {
       bridge.chrome.editorStatusMessage = '';
     } else if (bridge.preview.interactiveAdjustmentActive &&
       bridge.preview.interactiveAdjustmentLayerId === result.layerId) {
-      // 草稿精确覆盖到当前触点后从这一帧重新累计 GPU 增量，避免把相对手势起点的
-      // 几何代理再次叠加到已经校正过的草稿上，造成一次明显跳变。
+      // 草稿精确帧已经对应当前触点，后续请求从这个值继续合并。
       bridge.preview.interactiveAdjustmentBaseValue = bridge.preview.interactiveAdjustmentValue;
-      const live = bridge.preview.canvasInteractiveState;
-      live.opticalScaleX = 1;
-      live.opticalScaleY = 1;
-      live.opticalOffsetX = 0;
-      live.opticalOffsetY = 0;
-      live.opticalRotation = 0;
     }
     if (!result.usedOriginalSource && result.uri !== '') {
       const context = bridge.getContext();

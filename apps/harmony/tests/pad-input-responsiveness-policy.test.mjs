@@ -89,14 +89,20 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'dragging must use a bounded but visibly sharp interactive frame');
   assert.match(geometryPreviewRequest, /}, profile\.debounceMs\);/,
     'geometry work must be coalesced instead of starting for every slider sample');
-  assert.match(renderPolicy, /device === 'pad' \? 1280 : 1600/,
-    'the shared policy must keep Pad interactive work below the settled frame size');
+  assert.match(renderPolicy, /device === 'pad' \? 960 : 1280/,
+    'the real optical draft must stay within the Pad interactive latency budget');
   assert.match(geometryPreviewRequest, /pendingInteractive = true/,
     'geometry input arriving during an active preview must retain only the latest frame');
   assert.match(geometryPreviewRequest, /AdjustmentPreviewService\.cancel\(runningToken\)/,
     'a geometry gesture must preempt an obsolete 2048px final task instead of waiting behind it');
   assert.match(geometryPreviewRequest, /adjustmentLongestEdges/,
     'preemption must distinguish a final task from an already bounded interactive task');
+  assert.doesNotMatch(documentController, /resolveEditorCanvasOpticalProxy|opticalScaleX/,
+    'lens distortion must never be represented by an affine scale/translation proxy');
+  assert.match(adjustmentController, /id\.indexOf\('geometry-'\) === 0/,
+    'optical controls must publish real bounded raster drafts while dragging');
+  assert.match(previewCoordinator, /requestFastThenFinalAdjustment/,
+    'group reset must publish a fast truthful frame before the settled frame when other edits remain');
   const cancelAdjustment = methodBody(previewCoordinator, 'cancelAdjustment', 'private async renderCanvas');
   assert.match(cancelAdjustment, /clearTimeout\(this\.adjustmentTimer\)/,
     'starting a new live gesture must cancel a not-yet-started final frame');

@@ -252,6 +252,22 @@ export class EditorPreviewCoordinator {
     }, profile.debounceMs);
   }
 
+  /**
+   * 分组重置可能仍保留其他需要像素管线的调整。先发布一张有界、低延迟的
+   * 真实帧，然后自动精确化；不能让数值已归零时画布还等待 2048px 最终帧。
+   */
+  requestFastThenFinalAdjustment(bridge: EditorPreviewCoordinatorBridge): void {
+    const selectedLayer = EditorPreviewCoordinator.selectedLayer(bridge.getSession());
+    if (selectedLayer === undefined || !EditorPreviewCoordinator.needsRasterPreview(selectedLayer)) {
+      this.requestFinalAdjustment(bridge, 0);
+      return;
+    }
+    this.cancelAdjustment(selectedLayer.id);
+    this.pendingFinal = true;
+    const profile = resolveAdjustmentRenderProfile(bridge.getDeviceType(), 'interactive');
+    void this.renderAdjustment(bridge, profile.longestEdge);
+  }
+
   cancelAdjustment(layerId: string): void {
     if (this.adjustmentTimer >= 0) {
       clearTimeout(this.adjustmentTimer);

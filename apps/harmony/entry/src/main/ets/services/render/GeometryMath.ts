@@ -86,6 +86,13 @@ interface ChannelSample {
   alpha: number;
 }
 
+interface RgbaSample {
+  red: number;
+  green: number;
+  blue: number;
+  alpha: number;
+}
+
 interface GeometryMappingState {
   inputWidth: number;
   inputHeight: number;
@@ -419,6 +426,64 @@ function sampleChannelPremultipliedInto(
   target.alpha = clamp(weightedAlpha, 0, 1) * 255;
 }
 
+/**
+ * 无横向色差时 RGB 三个通道的采样坐标完全相同。一次读取四个邻域像素并同时
+ * 累加 RGBA，避免为每个输出像素重复执行三次边界判断和十二次源像素定位。
+ */
+function sampleRgbaPremultipliedInto(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  target: RgbaSample
+): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < -1 || y < -1 || x > width || y > height) {
+    target.red = 0;
+    target.green = 0;
+    target.blue = 0;
+    target.alpha = 0;
+    return;
+  }
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = x0 + 1;
+  const y1 = y0 + 1;
+  const fractionX = x - x0;
+  const fractionY = y - y0;
+  let weightedAlpha = 0;
+  let weightedRed = 0;
+  let weightedGreen = 0;
+  let weightedBlue = 0;
+  for (let index = 0; index < 4; index += 1) {
+    const right = index === 1 || index === 3;
+    const bottom = index >= 2;
+    const pixelX = right ? x1 : x0;
+    const pixelY = bottom ? y1 : y0;
+    const weightX = right ? fractionX : 1 - fractionX;
+    const weightY = bottom ? fractionY : 1 - fractionY;
+    const weight = weightX * weightY;
+    if (weight <= 0 || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) continue;
+    const offset = (pixelY * width + pixelX) * 4;
+    const alphaWeight = weight * pixels[offset + 3] / 255;
+    weightedAlpha += alphaWeight;
+    weightedRed += pixels[offset] * alphaWeight;
+    weightedGreen += pixels[offset + 1] * alphaWeight;
+    weightedBlue += pixels[offset + 2] * alphaWeight;
+  }
+  if (weightedAlpha <= DENOMINATOR_EPSILON) {
+    target.red = 0;
+    target.green = 0;
+    target.blue = 0;
+    target.alpha = 0;
+    return;
+  }
+  target.red = weightedRed / weightedAlpha;
+  target.green = weightedGreen / weightedAlpha;
+  target.blue = weightedBlue / weightedAlpha;
+  target.alpha = clamp(weightedAlpha, 0, 1) * 255;
+}
+
 function byteValue(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
@@ -464,6 +529,8 @@ export function transformRgba8888(
   const red: ChannelSample = { value: 0, alpha: 0 };
   const green: ChannelSample = { value: 0, alpha: 0 };
   const blue: ChannelSample = { value: 0, alpha: 0 };
+  const rgba: RgbaSample = { red: 0, green: 0, blue: 0, alpha: 0 };
+  const hasChromaticOffset = parameters.redScale !== 1 || parameters.blueScale !== 1;
   let fullyTransparentPixelCount = 0;
   let partiallyTransparentPixelCount = 0;
   for (let y = 0; y < outputSize.height; y += 1) {
@@ -474,14 +541,25 @@ export function transformRgba8888(
         fullyTransparentPixelCount += 1;
         continue;
       }
-      sampleChannelPremultipliedInto(pixels, width, height, coordinate.redX, coordinate.redY, 0, red);
-      sampleChannelPremultipliedInto(pixels, width, height, coordinate.greenX, coordinate.greenY, 1, green);
-      sampleChannelPremultipliedInto(pixels, width, height, coordinate.blueX, coordinate.blueY, 2, blue);
-      // 色差校正的任一通道越界时都降低 Alpha，避免画面边缘生成不真实的单色条纹。
-      const alpha = byteValue(Math.min(red.alpha, green.alpha, blue.alpha));
-      output[outputOffset] = byteValue(red.value * coordinate.vignetteGain);
-      output[outputOffset + 1] = byteValue(green.value * coordinate.vignetteGain);
-      output[outputOffset + 2] = byteValue(blue.value * coordinate.vignetteGain);
+      let alpha = 0;
+      if (!hasChromaticOffset) {
+        sampleRgbaPremultipliedInto(
+          pixels, width, height, coordinate.greenX, coordinate.greenY, rgba
+        );
+        alpha = byteValue(rgba.alpha);
+        output[outputOffset] = byteValue(rgba.red * coordinate.vignetteGain);
+        output[outputOffset + 1] = byteValue(rgba.green * coordinate.vignetteGain);
+        output[outputOffset + 2] = byteValue(rgba.blue * coordinate.vignetteGain);
+      } else {
+        sampleChannelPremultipliedInto(pixels, width, height, coordinate.redX, coordinate.redY, 0, red);
+        sampleChannelPremultipliedInto(pixels, width, height, coordinate.greenX, coordinate.greenY, 1, green);
+        sampleChannelPremultipliedInto(pixels, width, height, coordinate.blueX, coordinate.blueY, 2, blue);
+        // 色差校正的任一通道越界时都降低 Alpha，避免画面边缘生成不真实的单色条纹。
+        alpha = byteValue(Math.min(red.alpha, green.alpha, blue.alpha));
+        output[outputOffset] = byteValue(red.value * coordinate.vignetteGain);
+        output[outputOffset + 1] = byteValue(green.value * coordinate.vignetteGain);
+        output[outputOffset + 2] = byteValue(blue.value * coordinate.vignetteGain);
+      }
       output[outputOffset + 3] = alpha;
       if (alpha === 0) {
         fullyTransparentPixelCount += 1;

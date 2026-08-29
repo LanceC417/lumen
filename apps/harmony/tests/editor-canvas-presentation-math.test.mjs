@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   editorBlendModeLabel,
-  resolveEditorCanvasOpticalProxy,
   resolveEditorCanvasInteractiveTransition,
   resolveEditorCanvasLiveEffectDelta,
   resolveEditorCanvasLiveEffects
@@ -116,15 +115,4 @@ test('细节参数拖动使用轻量 GPU 增量并保持画面即时变化', () 
   assert.ok(clarity.contrast > 1);
   assert.ok(dehaze.contrast > 1 && dehaze.saturation > 1);
   assert.ok(denoise.blur > 0);
-});
-
-test('光学参数拖动先产生连续 GPU 几何代理', () => {
-  const begin = resolveEditorCanvasOpticalProxy('geometry-k1', -0.4, -0.4);
-  const moving = resolveEditorCanvasOpticalProxy('geometry-k1', -0.4, 0.6);
-  const horizon = resolveEditorCanvasOpticalProxy('geometry-horizon', 2, 17);
-  const perspective = resolveEditorCanvasOpticalProxy('geometry-vertical-perspective', 0, 60);
-  assert.deepEqual(begin, { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0, rotation: 0 });
-  assert.ok(moving.scaleX > 1 && moving.scaleY > 1);
-  assert.equal(horizon.rotation, 15);
-  assert.ok(perspective.scaleY > 1);
 });

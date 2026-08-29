@@ -91,28 +91,23 @@ export struct LumenEditorCanvasLayer {
   }
 
   private displayedX(): number {
-    return this.interactiveApplies()
-      ? this.interactiveState.x + this.interactiveState.opticalOffsetX : this.layer.x;
+    return this.interactiveApplies() ? this.interactiveState.x : this.layer.x;
   }
 
   private displayedY(): number {
-    return this.interactiveApplies()
-      ? this.interactiveState.y + this.interactiveState.opticalOffsetY : this.layer.y;
+    return this.interactiveApplies() ? this.interactiveState.y : this.layer.y;
   }
 
   private displayedScaleX(): number {
-    return this.interactiveApplies()
-      ? this.interactiveState.scaleX * this.interactiveState.opticalScaleX : this.layer.scaleX;
+    return this.interactiveApplies() ? this.interactiveState.scaleX : this.layer.scaleX;
   }
 
   private displayedScaleY(): number {
-    return this.interactiveApplies()
-      ? this.interactiveState.scaleY * this.interactiveState.opticalScaleY : this.layer.scaleY;
+    return this.interactiveApplies() ? this.interactiveState.scaleY : this.layer.scaleY;
   }
 
   private displayedRotation(): number {
-    return this.interactiveApplies()
-      ? this.interactiveState.rotation + this.interactiveState.opticalRotation : this.layer.rotation;
+    return this.interactiveApplies() ? this.interactiveState.rotation : this.layer.rotation;
   }
 
   private exactPreviewSource(): image.PixelMap | ResourceStr {

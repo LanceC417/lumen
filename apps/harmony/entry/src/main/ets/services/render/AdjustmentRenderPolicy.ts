@@ -18,9 +18,12 @@ export function resolveAdjustmentRenderProfile(device: AdjustmentRenderDevice,
   if (intent === 'histogram') return { longestEdge: 256, debounceMs: 100, tileSize: 64 };
   if (intent === 'interactive') {
     return {
-      longestEdge: device === 'pad' ? 1280 : 1600,
-      debounceMs: device === 'pad' ? 90 : 72,
-      tileSize: 128
+      // 光学草稿使用真实 Brown-Conrady 重采样，不再用缩放/位移伪装畸变。
+      // Pad 上把最长边控制在 960px，高质量插值仍足够判断线条，同时把触点到草稿的
+      // 像素数降为 2048px 精确帧的约四分之一。
+      longestEdge: device === 'pad' ? 960 : 1280,
+      debounceMs: device === 'pad' ? 40 : 32,
+      tileSize: 96
     };
   }
   return {

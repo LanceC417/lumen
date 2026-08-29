@@ -30,6 +30,7 @@ export interface EditorAdjustmentPageBridge {
   requestInteractiveDraftPreview: (session: EditorSession, controlId: string,
     baseValue: number, value: number, begin: boolean) => void;
   resetNeutralPreview: (layerId: string, session: EditorSession) => void;
+  resetSectionPreview: (layerId: string, session: EditorSession) => boolean;
   selectedNeedsRasterPreview: () => boolean;
 }
 
@@ -178,15 +179,15 @@ export class EditorAdjustmentPageController {
     else if (id === 'highlight-bloom') this.setLayerEffect(bridge, layerId, 'highlightBloom', value);
     else if (id === 'gradient-smoothing') this.setLayerEffect(bridge, layerId, 'gradientSmoothing', value);
     else if (id === 'layer-opacity') this.setBasic(bridge, layerId, 'opacity', value);
-    else if (id === 'geometry-k1') this.setGeometry(bridge, 'k1', value, '主畸变');
-    else if (id === 'geometry-k2') this.setGeometry(bridge, 'k2', value, '高阶畸变');
-    else if (id === 'geometry-k3') this.setGeometry(bridge, 'k3', value, '高阶畸变');
-    else if (id === 'geometry-p1') this.setGeometry(bridge, 'p1', value, '切向畸变');
-    else if (id === 'geometry-p2') this.setGeometry(bridge, 'p2', value, '切向畸变');
-    else if (id === 'geometry-red-scale') this.setGeometry(bridge, 'redScale', value, '红色差');
-    else if (id === 'geometry-blue-scale') this.setGeometry(bridge, 'blueScale', value, '蓝色差');
-    else if (id === 'geometry-vignette-amount') this.setGeometry(bridge, 'vignetteAmount', value, '暗角补偿');
-    else if (id === 'geometry-vignette-falloff') this.setGeometry(bridge, 'vignetteFalloff', value, '暗角衰减');
+    else if (id === 'geometry-k1') this.setGeometry(bridge, 'k1', value, '镜头畸变');
+    else if (id === 'geometry-k2') this.setGeometry(bridge, 'k2', value, '边缘畸变微调');
+    else if (id === 'geometry-k3') this.setGeometry(bridge, 'k3', value, '边角畸变微调');
+    else if (id === 'geometry-p1') this.setGeometry(bridge, 'p1', value, '垂直偏心校正');
+    else if (id === 'geometry-p2') this.setGeometry(bridge, 'p2', value, '水平偏心校正');
+    else if (id === 'geometry-red-scale') this.setGeometry(bridge, 'redScale', value, '红 / 青边校正');
+    else if (id === 'geometry-blue-scale') this.setGeometry(bridge, 'blueScale', value, '蓝 / 黄边校正');
+    else if (id === 'geometry-vignette-amount') this.setGeometry(bridge, 'vignetteAmount', value, '边缘亮度补偿');
+    else if (id === 'geometry-vignette-falloff') this.setGeometry(bridge, 'vignetteFalloff', value, '亮度补偿过渡');
     else if (id === 'geometry-horizon') this.setGeometry(bridge, 'horizonDegrees', value, '地平线');
     else if (id === 'geometry-vertical-perspective')
       this.setGeometry(bridge, 'verticalPerspective', value / 100, '垂直透视');
@@ -244,12 +245,20 @@ export class EditorAdjustmentPageController {
     const session = bridge.getSession();
     const layerId = session.selectedLayerId;
     if (layerId === '' || EditorPageQuery.layerLocked(session, layerId)) return;
-    bridge.updateSession(EditorAdjustmentController.resetSection(
-      session, layerId, bridge.chrome.editorAdjustSection
-    ), recordHistory);
+    const section = bridge.chrome.editorAdjustSection;
+    const resetSession = EditorAdjustmentController.resetSection(session, layerId, section);
+    bridge.updateSession(resetSession, recordHistory);
     if (bridge.chrome.editorAdjustSection === 'geometry') this.syncCropValues(bridge);
-    setTimeout(() => bridge.requestFinalPreview(0), 0);
-    bridge.chrome.editorStatusMessage = '当前分组已重置';
+    if (section === 'geometry') {
+      // 光学重置要么同步撤下旧畸变帧，要么先发布保留其他调整的快速帧；
+      // 不再直接排队 2048px 最终渲染。
+      const awaitingPreview = bridge.resetSectionPreview(layerId, resetSession);
+      bridge.chrome.editorStatusMessage = awaitingPreview
+        ? '正在还原光学校正' : '光学与几何已重置';
+    } else {
+      setTimeout(() => bridge.requestFinalPreview(0), 0);
+      bridge.chrome.editorStatusMessage = '当前分组已重置';
+    }
   }
 
   resetAll(bridge: EditorAdjustmentPageBridge): void {

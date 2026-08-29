@@ -105,8 +105,12 @@ describe('S0 editor interaction contract', () => {
       /precisionSlider\('纹理', 'texture', this\.textureValue,[\s\S]*?precisionSlider\('清晰度', 'clarity', this\.clarityValue,/,
       'detail controls must not depend on a stale nested values snapshot');
     assert.match(panelSource,
-      /precisionSlider\('桶形 \/ 枕形 k1', 'geometry-k1', this\.geometryK1Value,[\s\S]*?precisionSlider\('高阶畸变 k2', 'geometry-k2', this\.geometryK2Value,/,
+      /precisionSlider\('镜头畸变', 'geometry-k1', this\.geometryK1Value,[\s\S]*?precisionSlider\('边缘畸变微调', 'geometry-k2', this\.geometryK2Value,/,
       'optics controls must not depend on a stale nested values snapshot');
+    assert.match(panelSource, /advancedOpticsExpanded[\s\S]*?高级镜头模型/,
+      'calibration coefficients must be disclosed behind a user-facing advanced group');
+    assert.doesNotMatch(panelSource, /桶形 \/ 枕形 k1|高阶畸变 k2|切向畸变 p1/,
+      'raw Brown-Conrady symbols must not be exposed as primary product labels');
   });
 
   test('裁切提供四边自由调整、常用比例与应用取消事务', () => {

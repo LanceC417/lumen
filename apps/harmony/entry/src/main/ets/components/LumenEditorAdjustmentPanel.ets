@@ -194,6 +194,7 @@ export struct LumenEditorAdjustmentPanel {
   @State private lastCommittedControlValue: number = 0;
   @State private activeGestureControlId: string = '';
   @State private activeGestureBaseValue: number = 0;
+  @State private advancedOpticsExpanded: boolean = false;
   onSelectSection: (section: string) => void = (_section: string): void => {};
   onSelectCurveChannel: (channel: string) => void = (_channel: string): void => {};
   onSelectHslChannel: (channel: string) => void = (_channel: string): void => {};
@@ -748,28 +749,48 @@ export struct LumenEditorAdjustmentPanel {
     } else {
       Text('镜头校正').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary)
-      Text('取景范围请使用底部“裁切”；这里仅校正镜头、透视与图层变换。')
+      Text('取景范围请使用底部“裁切”；这里校正镜头畸变、边缘色散与透视。')
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-    this.precisionSlider('桶形 / 枕形 k1', 'geometry-k1', this.geometryK1Value, -1, 1, '', 0.01, 2)
-    this.precisionSlider('高阶畸变 k2', 'geometry-k2', this.geometryK2Value, -1, 1, '', 0.01, 2)
-    this.precisionSlider('高阶畸变 k3', 'geometry-k3', this.geometryK3Value, -0.5, 0.5, '', 0.01, 2)
-    this.precisionSlider('切向畸变 p1', 'geometry-p1', this.geometryP1Value, -0.2, 0.2, '', 0.005, 3)
-    this.precisionSlider('切向畸变 p2', 'geometry-p2', this.geometryP2Value, -0.2, 0.2, '', 0.005, 3)
-    this.precisionSlider('红色差比例', 'geometry-red-scale', this.geometryRedScaleValue, 0.95, 1.05, '', 0.001, 3, 1)
-    this.precisionSlider('蓝色差比例', 'geometry-blue-scale', this.geometryBlueScaleValue, 0.95, 1.05, '', 0.001, 3, 1)
-    this.precisionSlider('镜头暗角补偿', 'geometry-vignette-amount', this.geometryVignetteAmountValue, 0, 3, '', 0.05, 2)
-    this.precisionSlider('暗角衰减', 'geometry-vignette-falloff', this.geometryVignetteFalloffValue, 0.25, 8, '', 0.05, 2, 2)
-    Text('透视与拉平').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
-      .fontColor(this.tokens().textPrimary).padding({ top: 8 })
-    this.precisionSlider('地平线', 'geometry-horizon', this.geometryHorizonValue, -45, 45, '°', 0.1, 1)
-    this.precisionSlider('垂直透视', 'geometry-vertical-perspective', this.geometryVerticalPerspectiveValue, -75, 75, '%')
-    this.precisionSlider('水平透视', 'geometry-horizontal-perspective', this.geometryHorizontalPerspectiveValue, -75, 75, '%')
-    this.precisionSlider('校正缩放', 'geometry-scale', this.geometryScaleValue, 50, 200, '%', 1, 0, 100)
-    Text('图层变换').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
-      .fontColor(this.tokens().textPrimary).padding({ top: 8 })
-    this.precisionSlider('水平位置', 'layer-x', this.layerXValue, -900, 900)
-    this.precisionSlider('垂直位置', 'layer-y', this.layerYValue, -600, 600)
-    this.precisionSlider('缩放', 'layer-scale', this.layerScaleValue, 20, 300, '%', 1, 0, 100)
+      Text('镜头畸变会让本应笔直的线条向外鼓或向内收。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      this.precisionSlider('镜头畸变', 'geometry-k1', this.geometryK1Value, -1, 1, '', 0.01, 2)
+      this.precisionSlider('红 / 青边校正', 'geometry-red-scale', this.geometryRedScaleValue,
+        0.95, 1.05, '', 0.001, 3, 1)
+      this.precisionSlider('蓝 / 黄边校正', 'geometry-blue-scale', this.geometryBlueScaleValue,
+        0.95, 1.05, '', 0.001, 3, 1)
+      this.precisionSlider('边缘亮度补偿', 'geometry-vignette-amount',
+        this.geometryVignetteAmountValue, 0, 3, '', 0.05, 2)
+      Button(this.advancedOpticsExpanded ? '收起高级镜头模型' : '高级镜头模型')
+        .width('100%').height(44).fontSize(LUMEN_METRICS.fontXs)
+        .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().panelMuted)
+        .borderRadius(10).onClick(() => {
+          this.advancedOpticsExpanded = !this.advancedOpticsExpanded;
+        })
+      if (this.advancedOpticsExpanded) {
+        Column({ space: 8 }) {
+          Text('仅用于镜头标定或复杂边角畸变；普通修图使用“镜头畸变”即可。')
+            .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+          this.precisionSlider('边缘畸变微调', 'geometry-k2', this.geometryK2Value, -1, 1, '', 0.01, 2)
+          this.precisionSlider('边角畸变微调', 'geometry-k3', this.geometryK3Value, -0.5, 0.5, '', 0.01, 2)
+          this.precisionSlider('垂直偏心校正', 'geometry-p1', this.geometryP1Value, -0.2, 0.2, '', 0.005, 3)
+          this.precisionSlider('水平偏心校正', 'geometry-p2', this.geometryP2Value, -0.2, 0.2, '', 0.005, 3)
+          this.precisionSlider('亮度补偿过渡', 'geometry-vignette-falloff',
+            this.geometryVignetteFalloffValue, 0.25, 8, '', 0.05, 2, 2)
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      }
+      Text('透视与拉平').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        .fontColor(this.tokens().textPrimary).padding({ top: 8 })
+      this.precisionSlider('地平线', 'geometry-horizon', this.geometryHorizonValue, -45, 45, '°', 0.1, 1)
+      this.precisionSlider('垂直透视', 'geometry-vertical-perspective',
+        this.geometryVerticalPerspectiveValue, -75, 75, '%')
+      this.precisionSlider('水平透视', 'geometry-horizontal-perspective',
+        this.geometryHorizontalPerspectiveValue, -75, 75, '%')
+      this.precisionSlider('校正缩放', 'geometry-scale', this.geometryScaleValue, 50, 200, '%', 1, 0, 100)
+      Text('图层变换').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        .fontColor(this.tokens().textPrimary).padding({ top: 8 })
+      this.precisionSlider('水平位置', 'layer-x', this.layerXValue, -900, 900)
+      this.precisionSlider('垂直位置', 'layer-y', this.layerYValue, -600, 600)
+      this.precisionSlider('缩放', 'layer-scale', this.layerScaleValue, 20, 300, '%', 1, 0, 100)
       this.precisionSlider('旋转', 'layer-rotation', this.layerRotationValue, -180, 180, '°')
     }
   }
