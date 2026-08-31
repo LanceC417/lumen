@@ -104,6 +104,7 @@ export struct LumenEditorAdjustmentPanel {
   @Prop isDarkMode: boolean = true;
   @Prop section: string = 'tone';
   @Prop curveChannel: string = 'master';
+  @Prop toneModelVersion: number = 2;
   @Prop hslChannel: string = 'blue';
   @Prop gradingZone: string = 'midtones';
   @Prop locked: boolean = false;
@@ -202,12 +203,16 @@ export struct LumenEditorAdjustmentPanel {
   onSelectGradingZone: (zone: string) => void = (_zone: string): void => {};
   onValueChange: (id: LumenAdjustmentControlId, value: number) => void =
     (_id: LumenAdjustmentControlId, _value: number): void => {};
+  onConstrainValue: (id: LumenAdjustmentControlId, value: number) => number =
+    (_id: LumenAdjustmentControlId, value: number): number => value;
+  onUpgradeToneModel: () => void = (): void => {};
   onLiveValueChange: (id: LumenAdjustmentControlId, value: number,
     baseValue: number, begin: boolean) => void =
     (_id: LumenAdjustmentControlId, _value: number, _baseValue: number, _begin: boolean): void => {};
   onCommit: (id: LumenAdjustmentControlId, rasterPreviewOnCommit: boolean) => void =
     (_id: LumenAdjustmentControlId, _rasterPreviewOnCommit: boolean): void => {};
   onInteractivePreview: () => void = (): void => {};
+  onFinishLivePreview: () => void = (): void => {};
   onPreviewUnadjusted: (visible: boolean) => void = (_visible: boolean): void => {};
   onToggleShadowClippingWarning: () => void = (): void => {};
   onToggleHighlightClippingWarning: () => void = (): void => {};
@@ -344,8 +349,9 @@ export struct LumenEditorAdjustmentPanel {
     return true;
   }
 
-  private handleSliderChange(id: LumenAdjustmentControlId, nextValue: number, baseValue: number,
+  private handleSliderChange(id: LumenAdjustmentControlId, requestedValue: number, baseValue: number,
     mode: SliderChangeMode, rasterPreviewOnCommit: boolean, interactiveRasterPreview: boolean): void {
+    const nextValue = this.onConstrainValue(id, requestedValue);
     if (mode === SliderChangeMode.Begin) {
       this.activeGestureControlId = id;
       this.activeGestureBaseValue = baseValue;
@@ -373,6 +379,9 @@ export struct LumenEditorAdjustmentPanel {
       this.onCommit(id, rasterPreviewOnCommit);
     } else if (!completed) {
       this.onLiveValueChange(id, nextValue, gestureBase, mode === SliderChangeMode.Begin);
+    } else {
+      // 拖回起点也要结束草稿，但不能生成一条未改变参数的历史记录。
+      this.onFinishLivePreview();
     }
     if (completed && this.activeGestureControlId === id) {
       this.activeGestureControlId = '';
@@ -392,7 +401,7 @@ export struct LumenEditorAdjustmentPanel {
     }
     const bounded = Math.max(minimum, Math.min(maximum, parsed));
     const snapped = step > 0 ? minimum + Math.round((bounded - minimum) / step) * step : bounded;
-    const nextValue = Number(snapped.toFixed(decimals));
+    const nextValue = this.onConstrainValue(id, Number(snapped.toFixed(decimals)));
     this.publishLiveValue(id, nextValue);
     this.rememberControlValue(id, nextValue);
     if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, nextValue, baseValue, true);
@@ -407,12 +416,14 @@ export struct LumenEditorAdjustmentPanel {
   private resetControl(id: LumenAdjustmentControlId, currentValue: number, resetValue: number,
     rasterPreviewOnCommit: boolean): void {
     if (this.locked) return;
-    this.publishLiveValue(id, resetValue);
-    this.rememberControlValue(id, resetValue);
-    if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, resetValue, currentValue, true);
-    this.onValueChange(id, resetValue);
+    const nextValue = this.onConstrainValue(id, resetValue);
+    this.publishLiveValue(id, nextValue);
+    this.rememberControlValue(id, nextValue);
+    if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, nextValue, currentValue, true);
+    this.onValueChange(id, nextValue);
     this.onCommit(id, rasterPreviewOnCommit);
-    this.exactValueHint = '已重置当前参数';
+    this.exactValueHint = Math.abs(nextValue - resetValue) > 0.000001
+      ? '已恢复至相邻曲线节点允许的范围；重置本组可恢复完整直线' : '已重置当前参数';
   }
 
   private resetAllControls(): void {
@@ -573,6 +584,17 @@ export struct LumenEditorAdjustmentPanel {
 
   @Builder
   private toneControls() {
+    if (this.toneModelVersion !== 2) {
+      Text('旧版配方保持原貌；升级会重新解释光线参数，可撤销。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+      Button('升级保色引擎').height(40).width('100%')
+        .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().accentText)
+        .backgroundColor(this.tokens().accent).borderRadius(10).enabled(!this.locked)
+        .onClick(() => this.onUpgradeToneModel())
+    } else {
+      Text('保色光线引擎 · 亮度优先').width('100%').fontSize(LUMEN_METRICS.fontXs)
+        .fontColor(this.tokens().textSecondary)
+    }
     this.precisionSlider('曝光', 'exposure', this.exposureValue, -3, 3, ' EV', 0.1, 1)
     this.precisionSlider('亮度', 'brightness', this.brightnessValue, -100, 100)
     this.precisionSlider('对比度', 'contrast', this.contrastValue, -100, 100)
@@ -589,9 +611,17 @@ export struct LumenEditorAdjustmentPanel {
         this.choiceButton('G', 'green', this.curveChannel, this.onSelectCurveChannel)
         this.choiceButton('B', 'blue', this.curveChannel, this.onSelectCurveChannel)
       }.width('100%')
-      this.precisionSlider('暗部', 'curve-shadow', this.values.curveShadow, 0, 100, '%', 1, 0, 25, true, true)
-      this.precisionSlider('中间调', 'curve-midpoint', this.values.curveMidpoint, 0, 100, '%', 1, 0, 50, true, true)
-      this.precisionSlider('亮部', 'curve-highlight', this.values.curveHighlight, 0, 100, '%', 1, 0, 75, true, true)
+      Text(this.curveChannel === 'master' && this.toneModelVersion === 2
+        ? '保色亮度曲线 · 输出受相邻节点约束，避免明暗反转'
+        : this.curveChannel === 'master' ? '旧版 RGB 主曲线 · 可改变饱和度与色相'
+        : '独立颜色通道 · 用于主动调色，允许反转')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+      this.precisionSlider('暗部输入 25% → 输出', 'curve-shadow', this.values.curveShadow,
+        0, 100, '%', 1, 0, 25, true, true)
+      this.precisionSlider('中间调输入 50% → 输出', 'curve-midpoint', this.values.curveMidpoint,
+        0, 100, '%', 1, 0, 50, true, true)
+      this.precisionSlider('亮部输入 75% → 输出', 'curve-highlight', this.values.curveHighlight,
+        0, 100, '%', 1, 0, 75, true, true)
     }
   }
 
@@ -884,6 +914,11 @@ export struct LumenEditorAdjustmentPanel {
         .width('100%').padding(14).borderRadius(12).backgroundColor(this.tokens().panelMuted)
         .alignItems(HorizontalAlign.Start)
       } else {
+        if (this.locked) {
+          Text('当前图层已锁定，请在「图层」中选择可编辑图层或解锁。')
+            .width('100%').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().warning)
+            .padding(12).borderRadius(10).backgroundColor(this.tokens().panelMuted)
+        }
         if (!this.basicOnly || this.section !== 'geometry') {
           this.histogram()
           Row() {

@@ -111,14 +111,12 @@ export class EditorSessionService {
   static appendAssetAsLayer(session: EditorSession, asset: ImportedAsset): EditorSession {
     const nextLayers = session.document.layers.slice();
     nextLayers.push(EditorSessionService.createAssetLayer(asset, session.document.layers.length + 1));
-
     const nextDocument = EditorSessionService.copyDocument(session.document);
     nextDocument.hasImportedAsset = true;
     if (!session.document.hasImportedAsset) {
       nextDocument.importedAsset = asset;
     }
     nextDocument.layers = nextLayers;
-
     const selectedLayerIndex = nextLayers.length - 1;
     const selectedLayerId = nextLayers[selectedLayerIndex].id;
     return {
@@ -164,6 +162,9 @@ export class EditorSessionService {
     resultLayer.locked = !defaultVisible;
     if (!defaultVisible) {
       resultLayer.type = '工作流诊断';
+      // 诊断只作为隐藏的辅助产物挂接，不能抢走成片或用户当前多选的精调焦点。
+      next.selectedLayerId = session.selectedLayerId;
+      next.selectedLayerIds = session.selectedLayerIds.slice();
     }
     const normalizedName = layerName.trim();
     if (normalizedName !== '') {
@@ -171,7 +172,6 @@ export class EditorSessionService {
     }
     return next;
   }
-
   /** 为旧版已挂接的同一输出补写来源标识，不改变像素或变换。 */
   static claimWorkflowOutputLayer(session: EditorSession, layerId: string, jobId: string,
     artifactId: string, workflowResult?: WorkflowEditableResultMetadata,
@@ -1434,7 +1434,7 @@ export class EditorSessionService {
   static resetLayerTone(session: EditorSession, layerId: string): EditorSession {
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
-      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments());
+      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments(AdjustmentPipelineService.fromLayer(layer).toneModelVersion));
       nextLayer.brightness = 0;
       return nextLayer;
     });
@@ -1458,7 +1458,7 @@ export class EditorSessionService {
   static resetAllLayerAdjustments(session: EditorSession, layerId: string): EditorSession {
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
-      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments());
+      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments(AdjustmentPipelineService.fromLayer(layer).toneModelVersion));
       nextLayer.brightness = 0;
       nextLayer.glow = 0;
       nextLayer.highlightBloom = 0;
@@ -1999,7 +1999,7 @@ export class EditorSessionService {
     layer.rawHighlightProtection = source.highlightProtection;
     layer.rawWorkingPrecision = source.workingPrecision;
     layer.rawOutputBitsPerChannel = source.outputBitsPerChannel;
-    EditorSessionService.applyLayerAdjustments(layer, AdjustmentPipelineService.defaultAdjustments());
+    EditorSessionService.applyLayerAdjustments(layer, AdjustmentPipelineService.defaultAdjustments(AdjustmentPipelineService.fromLayer(layer).toneModelVersion));
     layer.brightness = 0;
     layer.glow = 0;
   }

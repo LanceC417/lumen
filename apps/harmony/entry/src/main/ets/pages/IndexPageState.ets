@@ -123,6 +123,9 @@ export class ExportPageState {
 export class WorkflowPageState {
   selectedWorkflowKind: string = '';
   workflowJobs: WorkflowJob[] = [];
+  workflowWorkbenchJobId: string = '';
+  workflowWorkbenchAssets: WorkflowAsset[] = [];
+  workflowWorkbenchFeedback: string = '';
   workflowStatusMessage: string = '';
   workflowInFlight: boolean = false;
   workflowDeliveryBusyJobId: string = '';

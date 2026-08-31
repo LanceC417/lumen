@@ -1,12 +1,15 @@
 import nativeAdjustment, { NativeBasicAdjustmentOptions } from 'liblumen_adjustment.so';
 import { EditorLayer, LayerAdjustments } from '../../models/EditorSession';
 import { LuminanceHistogram } from './HistogramMath';
+import { isAdjustmentCurveIdentity } from './AdjustmentColorMath';
+import { createPhotographicCurveLut } from './PhotographicCurveMath';
 
-/** 高频基础调色的 Native SIMD/编译优化入口；参数语义仍由 AdjustmentPipelineService 决定。 */
+/** 高频基础调色的 Native 编译优化入口；参数语义仍由 AdjustmentPipelineService 决定。 */
 export class NativeAdjustmentRenderService {
   static applyBasic(pixels: Uint8Array, width: number, height: number,
     layer: EditorLayer, adjustments: LayerAdjustments): LuminanceHistogram {
     const options: NativeBasicAdjustmentOptions = {
+      toneModelVersion: adjustments.toneModelVersion === 2 ? 2 : 1,
       exposure: adjustments.exposure,
       brightness: layer.brightness === undefined ? 0 : layer.brightness,
       contrast: adjustments.contrast,
@@ -17,8 +20,14 @@ export class NativeAdjustmentRenderService {
       temperature: adjustments.temperature,
       tint: adjustments.tint,
       vibrance: adjustments.vibrance,
-      saturation: adjustments.saturation
+      saturation: adjustments.saturation,
+      dehaze: adjustments.dehaze
     };
+    if (adjustments.toneModelVersion === 2 && !isAdjustmentCurveIdentity(adjustments.toneCurve)) {
+      // createPhotographicCurveLut allocates a new, non-shared Float32Array.
+      const curve: Float32Array = createPhotographicCurveLut(adjustments.toneCurve);
+      options.masterCurveLut = curve.buffer as ArrayBuffer;
+    }
     const data = new Float64Array(64 * 4 + 5);
     if (!nativeAdjustment.applyBasicRgba(pixels.buffer, width, height, options, data.buffer)) {
       throw new Error('Native 基础调整未完成');

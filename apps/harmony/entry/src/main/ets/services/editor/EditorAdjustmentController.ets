@@ -9,6 +9,11 @@ import {
   ToneCurvePoint
 } from '../../models/EditorSession';
 import { EditorSessionService } from './EditorSessionService';
+import {
+  constrainPhotographicCurveOutput,
+  normalizePhotographicMasterCurve,
+  samplePhotographicCurve
+} from '../render/PhotographicCurveMath';
 
 /**
  * 检查器高级调色控制器。
@@ -42,15 +47,11 @@ export class EditorAdjustmentController {
   static setCurveControl(session: EditorSession, layerId: string, channel: string,
     input: number, percent: number): EditorSession {
     const adjustments = EditorSessionService.getLayerAdjustments(session, layerId);
-    const source = EditorAdjustmentController.curvePoints(adjustments, channel);
-    const target = Math.max(0, Math.min(1, percent / 100));
-    const points: ToneCurvePoint[] = [
-      { input: 0, output: 0 },
-      { input: 0.25, output: input === 0.25 ? target : EditorAdjustmentController.curveOutput(source, 0.25) },
-      { input: 0.5, output: input === 0.5 ? target : EditorAdjustmentController.curveOutput(source, 0.5) },
-      { input: 0.75, output: input === 0.75 ? target : EditorAdjustmentController.curveOutput(source, 0.75) },
-      { input: 1, output: 1 }
-    ];
+    const points = EditorAdjustmentController.curveControlPoints(adjustments, channel);
+    const target = EditorAdjustmentController.constrainCurveControl(adjustments, channel, input, percent) / 100;
+    for (let index = 0; index < points.length; index += 1) {
+      if (Math.abs(points[index].input - input) < 1e-8) points[index].output = target;
+    }
     if (channel === 'master') {
       return EditorSessionService.setLayerToneCurve(session, layerId, points);
     }
@@ -59,6 +60,39 @@ export class EditorAdjustmentController {
     else if (channel === 'green') curves.green = points;
     else curves.blue = points;
     return EditorSessionService.setLayerRgbCurves(session, layerId, curves);
+  }
+
+  /** Same rule is called before the panel caches a thumb position and again at write time. */
+  static constrainCurveControl(adjustments: LayerAdjustments, channel: string,
+    input: number, percent: number): number {
+    const target = Number.isFinite(percent) ? Math.max(0, Math.min(1, percent / 100)) : input;
+    if (channel !== 'master' || adjustments.toneModelVersion !== 2) return target * 100;
+    return constrainPhotographicCurveOutput(
+      EditorAdjustmentController.curveControlPoints(adjustments, channel), input, target
+    ) * 100;
+  }
+
+  private static curveControlPoints(adjustments: LayerAdjustments, channel: string): ToneCurvePoint[] {
+    const source = EditorAdjustmentController.curvePoints(adjustments, channel);
+    if (channel === 'master' && adjustments.toneModelVersion === 2) {
+      const points = normalizePhotographicMasterCurve(source);
+      // Keep imported/custom nodes; a simplified anchor must respect its true neighbors.
+      for (const input of [0.25, 0.5, 0.75]) {
+        if (!points.some((point: ToneCurvePoint): boolean => Math.abs(point.input - input) < 1e-8)) {
+          points.push({ input, output: samplePhotographicCurve(source, input) });
+        }
+      }
+      points.sort((left: ToneCurvePoint, right: ToneCurvePoint): number => left.input - right.input);
+      return points;
+    }
+    const points: ToneCurvePoint[] = [
+      { input: 0, output: 0 },
+      { input: 0.25, output: EditorAdjustmentController.curveOutput(source, 0.25) },
+      { input: 0.5, output: EditorAdjustmentController.curveOutput(source, 0.5) },
+      { input: 0.75, output: EditorAdjustmentController.curveOutput(source, 0.75) },
+      { input: 1, output: 1 }
+    ];
+    return points;
   }
 
   static hslChannel(adjustments: LayerAdjustments, channel: string): HslChannelAdjustment {

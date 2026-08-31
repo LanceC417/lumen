@@ -7,7 +7,6 @@ import {
 } from './WorkflowExecutionRuntimeService';
 import { WorkflowRasterService } from './WorkflowRasterService';
 import {
-  planWorkflowStripe,
   WORKFLOW_MEMORY_BUDGET_BYTES,
   WORKFLOW_MAX_STRIPE_PIXELS
 } from './WorkflowStripeMath';
@@ -17,7 +16,7 @@ import {
   PanoramaTransformBounds
 } from './PanoramaAlignmentMath';
 import { mapProjectivePoint } from './ProjectiveAlignmentMath';
-import { blendRgbaMultiBand, estimateMultiBandBlendPeakBytes } from './MultiBandBlendMath';
+import { blendRgbaMultiBand, estimateMultiBandBlendPeakBytes, planMultiBandStripes } from './MultiBandBlendMath';
 import { PanoramaWarpStore } from './PanoramaWorkflowContracts';
 
 // 大图融合按固定行数主动让出事件循环，避免长时间独占 ArkTS 执行线程。
@@ -126,8 +125,8 @@ export class PanoramaBlendService {
     projection: string,
     state: EngineCheckpointState
   ): Promise<void> {
-    const plan = planWorkflowStripe(bounds.width, bounds.height, 24);
-    const stripeCount = Math.ceil(bounds.height / plan.rows);
+    const plan = planMultiBandStripes(bounds.width, bounds.height, 5, WORKFLOW_MAX_STRIPE_PIXELS);
+    const stripeCount = Math.ceil(bounds.height / plan.coreRows);
     let target: fileIo.File | undefined = undefined;
     let seamTarget: fileIo.File | undefined = undefined;
     try {
@@ -138,8 +137,11 @@ export class PanoramaBlendService {
         seamRawOutput, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
       );
       let completedStripes = 0;
-      for (let startRow = 0; startRow < bounds.height; startRow += plan.rows) {
-        const rowCount = Math.min(plan.rows, bounds.height - startRow);
+      for (let coreStartRow = 0; coreStartRow < bounds.height; coreStartRow += plan.coreRows) {
+        const coreRowCount = Math.min(plan.coreRows, bounds.height - coreStartRow);
+        const startRow = Math.max(0, coreStartRow - plan.haloRows);
+        const endRow = Math.min(bounds.height, coreStartRow + coreRowCount + plan.haloRows);
+        const rowCount = endRow - startRow;
         const pixelCount = bounds.width * rowCount;
         let composite = new Uint8Array(pixelCount * 4);
         const seamEvidence = new Float32Array(pixelCount);
@@ -167,7 +169,7 @@ export class PanoramaBlendService {
           const source = WorkflowExecutionRuntimeService.readRawRows(
             store.store, sourceRows[0], sourceRows[1] - sourceRows[0]
           );
-          const blendPeakBytes = estimateMultiBandBlendPeakBytes(bounds.width, rowCount, 5);
+          const blendPeakBytes = estimateMultiBandBlendPeakBytes(bounds.width, rowCount, plan.levels);
           const blendBudgetBytes = WORKFLOW_MEMORY_BUDGET_BYTES - source.byteLength - seamEvidence.byteLength;
           WorkflowRasterService.assertWorkingBytes(
             source.byteLength + seamEvidence.byteLength + blendPeakBytes, '全景 warp 与多频带融合条带'
@@ -228,7 +230,7 @@ export class PanoramaBlendService {
             const previous = composite;
             const blended = blendRgbaMultiBand(
               previous, incoming, blendMask, bounds.width, rowCount,
-              { levels: 5, maximumPixels: WORKFLOW_MAX_STRIPE_PIXELS, maximumBytes: blendBudgetBytes }
+              { levels: plan.levels, maximumPixels: WORKFLOW_MAX_STRIPE_PIXELS, maximumBytes: blendBudgetBytes }
             );
             for (let pixel = 0; pixel < pixelCount; pixel += 1) {
               const offset = pixel * 4;
@@ -266,8 +268,11 @@ export class PanoramaBlendService {
             seamOutput[offset + 3] = WorkflowRasterService.byte(seamEvidence[pixel] * 235);
           }
         }
-        WorkflowExecutionRuntimeService.writeAllBytes(target.fd, composite);
-        WorkflowExecutionRuntimeService.writeAllBytes(seamTarget.fd, seamOutput);
+        // halo 只参与卷积，不重复写入产物；相邻条带的核心行连续且不含边界截断。
+        const coreByteStart = (coreStartRow - startRow) * bounds.width * 4;
+        const coreByteEnd = coreByteStart + coreRowCount * bounds.width * 4;
+        WorkflowExecutionRuntimeService.writeAllBytes(target.fd, composite.subarray(coreByteStart, coreByteEnd));
+        WorkflowExecutionRuntimeService.writeAllBytes(seamTarget.fd, seamOutput.subarray(coreByteStart, coreByteEnd));
         completedStripes += 1;
         await WorkflowExecutionRuntimeService.report(
           context, envelope, 'seam', completedStripes, stripeCount,

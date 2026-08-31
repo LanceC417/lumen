@@ -20,6 +20,7 @@ import { AnalyticsOutboxService } from '../services/backend/AnalyticsOutboxServi
 import { AnalyticsDeviceType } from '../services/backend/AnalyticsEventMath';
 import { RemoteAccessRepositoryService } from '../services/backend/RemoteAccessRepositoryService';
 import { CrashRecoveryService } from '../services/project/CrashRecoveryService';
+import { WorkflowNativeSmokeService } from '../services/dev/WorkflowNativeSmokeService';
 
 const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
@@ -80,6 +81,7 @@ export default class EntryAbility extends UIAbility {
       hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to recover batch exports [batch_recovery_failed]');
     }
     this.reconcileWorkflowStorage();
+    WorkflowNativeSmokeService.startIfRequested(this.context, want);
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability created');
   }
 
@@ -97,6 +99,7 @@ export default class EntryAbility extends UIAbility {
     if (!continuationRestored) {
       this.receiveExternalImportIfPresent(want, true);
     }
+    WorkflowNativeSmokeService.startIfRequested(this.context, want);
   }
 
   onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {

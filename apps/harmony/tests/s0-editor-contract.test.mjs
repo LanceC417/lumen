@@ -49,8 +49,8 @@ describe('S0 editor interaction contract', () => {
     assert.match(panelSource, /Button\('重置所有'\)/);
     assert.match(adjustmentControllerSource, /resetAll\(bridge: EditorAdjustmentPageBridge/);
     assert.match(sessionServiceSource,
-      /resetAllLayerAdjustments[\s\S]*?defaultAdjustments\(\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
-      'reset all must atomically clear hidden legacy effects and LUT as well as visible sliders');
+      /resetAllLayerAdjustments[\s\S]*?defaultAdjustments\(AdjustmentPipelineService\.fromLayer\(layer\)\.toneModelVersion\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
+      'reset all preserves the engine and atomically clears hidden effects, LUT and visible sliders');
     assert.match(adjustmentControllerSource,
       /const resetSession = EditorAdjustmentController\.resetAll[\s\S]{0,520}resetNeutralPreview\(layerId, resetSession\)/,
       'reset all must publish parameters and remove the stale rendered frame as one explicit transaction');

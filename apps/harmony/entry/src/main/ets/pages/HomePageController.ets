@@ -4,6 +4,9 @@ import {
   LumenHomeWorkflowPresentation
 } from '../components/LumenHomeComponents';
 import { ProjectMetadata } from '../models/ProjectStorage';
+import { LandscapeWorkflowKind } from '../models/LandscapeWorkflow';
+import { WorkflowAvailabilityService } from '../services/workflow/WorkflowAvailabilityService';
+import { WorkflowCatalogService } from '../services/workflow/WorkflowCatalogService';
 import { EditorPageQuery } from './EditorPageQuery';
 
 export interface HomePageBridge {
@@ -49,8 +52,41 @@ export class HomePageController {
   }
 
   workflows(): LumenHomeWorkflowPresentation[] {
-    // S0 公开版只交付单张照片编辑；未完成验收的专项工作流不进入产品入口。
-    return [];
+    const result: LumenHomeWorkflowPresentation[] = [];
+    const contracts = WorkflowCatalogService.listContracts();
+    for (let index = 0; index < contracts.length; index += 1) {
+      const contract = contracts[index];
+      const availability = WorkflowAvailabilityService.get(contract.workflowKind);
+      if (!availability.canStart) continue;
+      result.push({
+        kind: contract.workflowKind,
+        iconName: this.workflowIcon(contract.workflowKind),
+        title: contract.displayName,
+        inputLabel: `${contract.minimumAssetCount}–${contract.maximumAssetCount} 张已显影照片`,
+        resultLabel: this.workflowResult(contract.workflowKind),
+        routeOnly: false,
+        statusLabel: availability.statusLabel,
+        availabilityNotice: availability.reason
+      });
+    }
+    return result;
+  }
+
+  private workflowIcon(kind: LandscapeWorkflowKind): string {
+    if (kind === 'focus-stack') return 'spot';
+    if (kind === 'panorama') return 'crop';
+    if (kind === 'milky-way-star-reduction') return 'magic';
+    if (kind === 'timelapse') return 'menu';
+    return 'layers';
+  }
+
+  private workflowResult(kind: LandscapeWorkflowKind): string {
+    if (kind === 'hdr') return '自然融合成片 · 鬼影诊断';
+    if (kind === 'focus-stack') return '清晰区域融合 · 来源图';
+    if (kind === 'stack') return '降噪 · 长曝光 · 去人 · 光轨';
+    if (kind === 'panorama') return '宽幅拼接 · 投影与接缝';
+    if (kind === 'milky-way-star-reduction') return '天空地景分离 · 缩星与轨迹';
+    return '去闪短片 · PNG 序列';
   }
 
   handle(bridge: HomePageBridge, id: LumenHomeActionId): void {

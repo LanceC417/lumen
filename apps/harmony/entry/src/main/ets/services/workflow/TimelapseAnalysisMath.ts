@@ -101,6 +101,40 @@ export function measureCentralLuminance(
   return count === 0 ? 0 : sum / count;
 }
 
+/**
+ * ImageKit 已统一为 sRGB 的 RGBA 缩略图，先逐通道解码到线性光再测 ROI。
+ * 不能对 sRGB 加权亮度直接求曝光比：该比值随后会在线性 RGB 渲染中应用。
+ */
+export function measureCentralLinearLuminance(pixels: Uint8Array, width: number,
+  height: number, roiPercent: number): number {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
+    pixels.length !== width * height * 4) {
+    throw new RangeError('Timelapse linear luminance buffer dimensions are invalid');
+  }
+  const fraction = clamp(finite(roiPercent, 60), 10, 100) / 100;
+  const roiWidth = Math.max(1, Math.round(width * fraction));
+  const roiHeight = Math.max(1, Math.round(height * fraction));
+  const left = Math.max(0, Math.floor((width - roiWidth) * 0.5));
+  const top = Math.max(0, Math.floor((height - roiHeight) * 0.5));
+  let sum = 0;
+  let weightSum = 0;
+  for (let y = top; y < top + roiHeight; y += 1) {
+    for (let x = left; x < left + roiWidth; x += 1) {
+      const offset = (y * width + x) * 4;
+      const weight = pixels[offset + 3] / 255;
+      sum += (decodeSrgbChannel(pixels[offset] / 255) * 0.2126 +
+        decodeSrgbChannel(pixels[offset + 1] / 255) * 0.7152 +
+        decodeSrgbChannel(pixels[offset + 2] / 255) * 0.0722) * weight;
+      weightSum += weight;
+    }
+  }
+  return weightSum <= 0 ? 0 : sum / weightSum;
+}
+
+function decodeSrgbChannel(value: number): number {
+  return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+}
+
 /** 归一化 Laplacian 能量；只用于同一延时序列内的相对严重模糊检测。 */
 export function measureTimelapseSharpness(pixels: Float32Array, width: number, height: number): number {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||

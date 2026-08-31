@@ -201,7 +201,8 @@ export struct LumenEditorCanvasLayer {
       Image(this.exactPreviewSource())
         .width(this.exactFrameWidth()).height(this.exactFrameHeight()).objectFit(ImageFit.Fill)
         .interpolation(ImageInterpolation.High)
-        .alt(this.basePreviewUri).syncLoad(false)
+        // 精确源是已完成的有界帧；同步挂接且不用原图占位，防止重建节点时先闪回未调整图。
+        .syncLoad(true)
         // 拖动阶段如果已有精确帧，就在该帧上叠加相对 GPU 增量；不再先闪回原始代理。
         .brightness(this.displayedBrightness()).contrast(this.displayedContrast())
         .saturate(this.displayedSaturation()).colorFilter(this.liveFilter()).blur(this.displayedBlur())
@@ -341,6 +342,7 @@ export struct LumenEditorCanvasContextMenu {
   @Prop chromeVisible: boolean = true;
   @Prop hasSelectedLayer: boolean = false;
   @Prop hasWorkflowRecipe: boolean = false;
+  @Prop canManualTakeover: boolean = false;
   @Prop canDeleteLayer: boolean = false;
   onFitCanvas: () => void = () => {};
   onZoomIn: () => void = () => {};
@@ -364,7 +366,9 @@ export struct LumenEditorCanvasContextMenu {
         MenuItem({ content: '打开所选图层检查器', labelInfo: '双击图层' })
           .onClick(() => this.onOpenInspector())
         if (this.hasWorkflowRecipe) {
-          MenuItem({ content: '进入手动接管' }).onClick(() => this.onManualTakeover())
+          if (this.canManualTakeover) {
+            MenuItem({ content: '进入手动接管' }).onClick(() => this.onManualTakeover())
+          }
           MenuItem({ content: '重新打开合成配方' }).onClick(() => this.onReopenRecipe())
         }
         MenuItem({ content: '复制所选图层', labelInfo: 'Ctrl + D' })
@@ -436,6 +440,7 @@ export interface LumenEditorCanvasSurfaceState {
   chromeVisible: boolean;
   hasSelectedLayer: boolean;
   hasWorkflowRecipe: boolean;
+  canManualTakeover: boolean;
   canDeleteLayer: boolean;
   showShadowClippingWarning: boolean;
   showHighlightClippingWarning: boolean;
@@ -572,6 +577,7 @@ export struct LumenEditorCanvasSurface {
       chromeVisible: this.state.chromeVisible,
       hasSelectedLayer: this.state.hasSelectedLayer,
       hasWorkflowRecipe: this.state.hasWorkflowRecipe,
+      canManualTakeover: this.state.canManualTakeover,
       canDeleteLayer: this.state.canDeleteLayer,
       onFitCanvas: (): void => this.actions.onFitCanvas(),
       onZoomIn: (): void => this.actions.onZoomIn(),
@@ -677,8 +683,8 @@ export struct LumenEditorCanvasSurface {
           }
           .width(900).height(600).justifyContent(FlexAlign.Center)
         } else {
-          // ForEach 的稳定键保证两件事：Moving 只经 @ObjectLink 改 GPU 标量，不重建 Image；
-          // 内存精确帧发布时只换一次节点。Repeat 在真机异步换源时曾继续复用已解码的旧帧。
+          // 每个完成的真实草稿才换一次节点；触点输入本身不重建 Image。
+          // Repeat 在真机异步换源时曾复用旧帧，因此保留精确帧键并同步挂接完整图像。
           ForEach(this.state.presentations, (item: LumenEditorCanvasPresentation) => {
             this.canvasLayer(item)
           }, (item: LumenEditorCanvasPresentation): string =>

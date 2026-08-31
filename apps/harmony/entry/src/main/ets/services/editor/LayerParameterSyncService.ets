@@ -143,6 +143,11 @@ export class LayerParameterSyncService {
         skipped.push({ layerId: targetId, reason: '目标图层已锁定' });
         continue;
       }
+      const versionMismatch = LayerParameterSyncService.toneVersionMismatchReason(source, target, selection);
+      if (versionMismatch !== '') {
+        skipped.push({ layerId: targetId, reason: versionMismatch });
+        continue;
+      }
       const before = JSON.stringify(target);
       LayerParameterSyncService.copySelectedParameters(source, target, selection);
       if (JSON.stringify(target) === before) {
@@ -159,6 +164,24 @@ export class LayerParameterSyncService {
     return { session: nextSession, selection, appliedLayerIds: applied, skippedTargets: skipped };
   }
 
+  private static hasCompleteToneRecipe(selection: LayerParameterSyncSelection): boolean {
+    return selection.exposure && selection.whiteBalance && selection.tone && selection.color &&
+      selection.toneCurve && selection.landscapeDetail;
+  }
+
+  private static toneVersionMismatchReason(source: EditorLayer, target: EditorLayer,
+    selection: LayerParameterSyncSelection): string {
+    if (!(selection.exposure || selection.whiteBalance || selection.tone || selection.color ||
+      selection.toneCurve || selection.landscapeDetail) || LayerParameterSyncService.hasCompleteToneRecipe(selection)) {
+      return '';
+    }
+    const sourceVersion = AdjustmentPipelineService.fromLayer(source).toneModelVersion === 2 ? 2 : 1;
+    const targetVersion = AdjustmentPipelineService.fromLayer(target).toneModelVersion === 2 ? 2 : 1;
+    if (sourceVersion === targetVersion) return '';
+    // Copying just the version would silently reinterpret target categories the user did NOT select.
+    return '光线引擎版本不同，请先统一版本，或同时勾选曝光、白平衡、明暗、色彩、曲线、风光细节';
+  }
+
   private static copySelectedParameters(
     source: EditorLayer,
     target: EditorLayer,
@@ -168,6 +191,9 @@ export class LayerParameterSyncService {
       selection.toneCurve || selection.hsl || selection.landscapeDetail) {
       const sourceAdjustments = AdjustmentPipelineService.fromLayer(source);
       const targetAdjustments = AdjustmentPipelineService.fromLayer(target);
+      if (LayerParameterSyncService.hasCompleteToneRecipe(selection)) {
+        targetAdjustments.toneModelVersion = sourceAdjustments.toneModelVersion === 2 ? 2 : 1;
+      }
 
       if (selection.exposure) {
         targetAdjustments.exposure = sourceAdjustments.exposure;

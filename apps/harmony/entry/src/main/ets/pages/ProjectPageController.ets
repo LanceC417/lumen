@@ -153,7 +153,7 @@ export class ProjectPageController {
     return ProjectLibraryController.filter(bridge.state.projectSummaries, bridge.state.projectSearchQuery);
   }
 
-  restore(bridge: ProjectPageBridge, projectId?: string): boolean {
+  restore(bridge: ProjectPageBridge, projectId?: string, requestedLayerId?: string): boolean {
     const context = bridge.getContext();
     if (context === undefined) return false;
     this.refresh(bridge);
@@ -174,7 +174,11 @@ export class ProjectPageController {
       return false;
     }
     let session = restored.session;
-    const preferredLayerId = ProjectPageController.preferredBasicAdjustmentLayerId(session);
+    if (requestedLayerId !== undefined && !session.document.layers.some((layer): boolean => layer.id === requestedLayerId)) {
+      bridge.shell.sessionRecoveredMessage = '指定成片图层已不存在，请返回任务工作台重试加入项目';
+      return false;
+    }
+    const preferredLayerId = requestedLayerId ?? ProjectPageController.preferredBasicAdjustmentLayerId(session);
     if (preferredLayerId !== session.selectedLayerId) {
       session = EditorSessionService.updateSelectedLayer(session, preferredLayerId);
     }

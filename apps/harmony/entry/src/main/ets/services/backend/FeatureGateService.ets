@@ -10,6 +10,7 @@ import {
   FeatureGateDecision,
   RemoteAccessSnapshot
 } from './RemoteAccessMath';
+import { WorkflowAvailabilityService } from '../workflow/WorkflowAvailabilityService';
 
 /** Single UI-facing boundary for all server-managed feature decisions. */
 export class FeatureGateService {
@@ -30,6 +31,19 @@ export class FeatureGateService {
   }
 
   static fullWorkflow(snapshot: RemoteAccessSnapshot): FeatureGateDecision {
+    return canRunFullWorkflow(snapshot);
+  }
+
+  /** 发布可用性先于权益；只有编译期调试验证可绕过权益，不可由 Pro 解锁未发布工作流。 */
+  static landscapeWorkflow(snapshot: RemoteAccessSnapshot, kind?: string): FeatureGateDecision {
+    const availability = WorkflowAvailabilityService.entry(kind);
+    if (!availability.canStart) {
+      return { allowed: false, managed: false, reason: availability.reason };
+    }
+    if (availability.localValidationEnabled) {
+      return { allowed: true, managed: false, reason: availability.reason };
+    }
+    // 将来发布证据开放能力后仍执行原有 Pro 策略，发布就绪本身不授予付费权益。
     return canRunFullWorkflow(snapshot);
   }
 

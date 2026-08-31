@@ -234,7 +234,7 @@ export class StackWorkflowExecutor {
           let completed = 0;
           while (completed < row.length) {
             const buffer = new ArrayBuffer(row.length - completed);
-            const read = fileIo.readSync(source.fd, buffer, { offset: 0, length: buffer.byteLength });
+            const read = fileIo.readSync(source.fd, buffer, { length: buffer.byteLength });
             if (read <= 0) {
               throw new WorkflowExecutionError(
                 'TEMPORAL_PROXY_READ_FAILED', '时序候选代理读取到不完整的已配准帧', true

@@ -11,6 +11,35 @@ export interface MultiBandBlendOptions {
   maximumBytes?: number;
 }
 
+export interface MultiBandStripePlan {
+  coreRows: number;
+  haloRows: number;
+  levels: number;
+}
+
+/**
+ * 高斯金字塔的卷积支撑域必须跨越条带边界；宽全景自动降低层数以保持硬像素预算。
+ * 核心行与 halo 都对齐到最低频网格，使相邻条带采样的金字塔相位一致。
+ */
+export function planMultiBandStripes(width: number, height: number, requestedLevels: number,
+  maximumPixels: number): MultiBandStripePlan {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
+    !Number.isInteger(maximumPixels) || maximumPixels < width) {
+    throw new RangeError('Multi-band stripe dimensions or memory budget are invalid');
+  }
+  const maximumRows = Math.floor(maximumPixels / width);
+  let levels = clamp(Math.round(requestedLevels), 2, 8);
+  if (height <= maximumRows) return { coreRows: height, haloRows: 0, levels };
+  while (levels > 2 && maximumRows < Math.pow(2, levels + 2) + Math.pow(2, levels - 1)) levels -= 1;
+  const alignment = Math.pow(2, levels - 1);
+  const haloRows = Math.pow(2, levels + 1);
+  const coreRows = Math.floor((maximumRows - haloRows * 2) / alignment) * alignment;
+  if (coreRows < alignment) {
+    throw new RangeError('Panorama is too wide for overlapping multi-band stripes');
+  }
+  return { coreRows, haloRows, levels };
+}
+
 /** 输入字节面、三组高斯金字塔、双拉普拉斯金字塔及融合层同时存活时的保守峰值。 */
 export function estimateMultiBandBlendPeakBytes(width: number, height: number, levels: number): number {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
@@ -94,13 +123,12 @@ function reduce(source: FloatRaster): FloatRaster {
 
 function expand(source: FloatRaster, width: number, height: number): FloatRaster {
   const pixels = new Float32Array(width * height * source.channels);
-  const scaleX = source.width / width;
-  const scaleY = source.height / height;
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       for (let channel = 0; channel < source.channels; channel += 1) {
         pixels[(y * width + x) * source.channels + channel] = sample(
-          source, (x + 0.5) * scaleX - 0.5, (y + 0.5) * scaleY - 0.5, channel
+          // reduce 在偶数网格采样；固定 2× 逆采样不能随奇数尺寸或条带边界漂移。
+          source, x * 0.5, y * 0.5, channel
         );
       }
     }

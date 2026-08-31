@@ -37,10 +37,9 @@ import {
   WORKFLOW_MEMORY_BUDGET_BYTES
 } from './WorkflowStripeMath';
 import { WorkflowStripedPngEncoder } from './WorkflowStripedPngEncoder';
-import {
-  ImageColorProfileService,
-  WORKFLOW_WIDE_GAMUT_MAX_PIXELS
-} from '../render/ImageColorProfileService';
+import { measureCentralLinearLuminance } from './TimelapseAnalysisMath';
+import { WorkflowPngService } from './WorkflowPngService';
+import { ImageColorProfileService } from '../render/ImageColorProfileService';
 
 const MAX_WORKING_BYTES: number = WORKFLOW_MEMORY_BUDGET_BYTES;
 const MAX_SINGLE_IMAGE_PIXELS: number = WORKFLOW_MAX_SOURCE_PIXELS;
@@ -76,6 +75,8 @@ export interface LumaThumbnail {
   mean: number;
   /** 场景线性光域均值；HDR 曝光标定必须使用该字段。 */
   linearMean: number;
+  /** 延时中央测光在线性光域计算；只持久一个标量，不复制整张浮点缩略图。 */
+  linearRoiMean?: number;
 }
 export interface PreparedRaster { descriptors: RasterDescriptor[]; thumbnails: LumaThumbnail[]; }
 export interface TranslationOffset {
@@ -188,7 +189,14 @@ export class WorkflowRasterService {
       );
       const thumbFrame = await WorkflowRasterService.decodeRaster(descriptor, thumbSize.width, thumbSize.height);
       descriptors.push(descriptor);
-      thumbnails.push(WorkflowRasterService.toLumaThumbnail(thumbFrame));
+      const thumbnail = WorkflowRasterService.toLumaThumbnail(thumbFrame);
+      if (envelope.task.workflowKind === 'timelapse') {
+        thumbnail.linearRoiMean = measureCentralLinearLuminance(
+          thumbFrame.pixels, thumbFrame.width, thumbFrame.height,
+          envelope.task.parameters.timelapseLuminanceRoiPercent ?? 60
+        );
+      }
+      thumbnails.push(thumbnail);
       await WorkflowExecutionRuntimeService.report(
         context, envelope, 'decode', index + 1, envelope.assetSet.assets.length,
         `已解码校验 ${index + 1} / ${envelope.assetSet.assets.length} 张素材`,
@@ -661,70 +669,11 @@ export class WorkflowRasterService {
 
   static async writePng(path: string, pixels: Uint8Array, width: number, height: number,
     requestedProfile: string): Promise<void> {
-    if (pixels.byteLength !== width * height * 4) {
-      throw new WorkflowExecutionError('OUTPUT_PIXEL_SIZE_INVALID', '输出像素缓冲区尺寸与画布不一致', false);
-    }
-    let pixelMap: image.PixelMap | undefined = undefined;
-    let packer: image.ImagePacker | undefined = undefined;
-    let target: fileIo.File | undefined = undefined;
-    try {
-      const outputProfile = ImageColorProfileService.requireProfile(requestedProfile);
-      if (outputProfile !== 'sRGB' && width * height > WORKFLOW_WIDE_GAMUT_MAX_PIXELS) {
-        throw new Error(
-          `${outputProfile} 工作流 PNG 需要整图色彩转换；当前安全上限为 1200 万像素，` +
-          `本次输出为 ${width} × ${height}。请选择 sRGB 或降低输出尺寸。`
-        );
-      }
-      pixelMap = await image.createPixelMap(pixels.buffer, {
-        size: { width, height },
-        srcPixelFormat: image.PixelMapFormat.RGBA_8888,
-        pixelFormat: image.PixelMapFormat.RGBA_8888,
-        editable: true,
-        alphaType: image.AlphaType.UNPREMUL
-      });
-      await ImageColorProfileService.convertWorkingSrgbPixelMap(pixelMap, outputProfile);
-      target = fileIo.openSync(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      packer = image.createImagePacker();
-      await packer.packToFile(pixelMap, target.fd, { format: 'image/png', quality: 100 });
-      fileIo.fsyncSync(target.fd);
-      const stat = fileIo.statSync(target.fd);
-      if (stat.size <= 0) {
-        throw new Error('编码器写出了空文件');
-      }
-      fileIo.closeSync(target);
-      target = undefined;
-      await ImageColorProfileService.verifyEncodedFile(path, outputProfile);
-    } catch (error) {
-      if (fileIo.accessSync(path)) {
-        try {
-          fileIo.unlinkSync(path);
-        } catch (_cleanupError) {
-        }
-      }
-      const message = (error as Error).message;
-      throw new WorkflowExecutionError(
-        'OUTPUT_ENCODE_FAILED', `无法写入 PNG 输出${message === '' ? '' : `：${message}`}`, true
-      );
-    } finally {
-      if (packer !== undefined) {
-        try {
-          await packer.release();
-        } catch (_error) {
-        }
-      }
-      if (pixelMap !== undefined) {
-        try {
-          await pixelMap.release();
-        } catch (_error) {
-        }
-      }
-      if (target !== undefined) {
-        try {
-          fileIo.closeSync(target);
-        } catch (_error) {
-        }
-      }
-    }
+    await WorkflowPngService.writePng(path, pixels, width, height, requestedProfile);
+  }
+
+  static canReuseCompletedPng(path: string, width: number, height: number): boolean {
+    return WorkflowPngService.canReuseCompletedPng(path, width, height);
   }
 
   /**

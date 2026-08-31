@@ -422,6 +422,8 @@ export interface LumenHomeWorkflowPresentation {
   inputLabel: string;
   resultLabel: string;
   routeOnly: boolean;
+  statusLabel: string;
+  availabilityNotice: string;
 }
 
 export interface LumenHomeJobPresentation {
@@ -441,7 +443,7 @@ export interface LumenHomeJobPresentation {
 export type LumenHomeActionId = 'recent' | 'import' | 'gallery' | 'raw' | 'clipboard' | 'clipboard-authorized' | 'new-canvas' |
   'batch-export' | 'service-status' | 'feedback';
 export type LumenHomeJobActionId = 'candidates' | 'save-video' | 'save-sequence' | 'save-image' |
-  'open-project' | 'resume' | 'pause' | 'cancel';
+  'open-project' | 'open-workbench' | 'resume' | 'pause' | 'cancel';
 
 /**
  * 首页完整布局。项目仓库、文件选择器与任务执行仍在页面，组件只消费展示快照并
@@ -475,7 +477,7 @@ export struct LumenHomeShell {
 
   private tokens(): LumenThemeTokens { return resolveLumenTheme(this.isDarkMode); }
 
-  private hasReleasedWorkflow(kind: LandscapeWorkflowKind): boolean {
+  private hasAvailableWorkflow(kind: LandscapeWorkflowKind): boolean {
     return this.workflows.some((item: LumenHomeWorkflowPresentation): boolean => item.kind === kind);
   }
 
@@ -524,6 +526,7 @@ export struct LumenHomeShell {
       onSaveSequence: (): void => this.onJobAction('save-sequence', item.job),
       onSaveImage: (): void => this.onJobAction('save-image', item.job),
       onOpenProject: (): void => this.onJobAction('open-project', item.job),
+      onOpenWorkbench: (): void => this.onJobAction('open-workbench', item.job),
       onResume: (): void => this.onJobAction('resume', item.job),
       onPause: (): void => this.onJobAction('pause', item.job),
       onCancel: (): void => this.onJobAction('cancel', item.job)
@@ -533,7 +536,7 @@ export struct LumenHomeShell {
   @Builder
   private stagedWorkflowCard(kind: LandscapeWorkflowKind, icon: string, title: string,
     input: string, output: string) {
-    if (!this.hasReleasedWorkflow(kind)) {
+    if (!this.hasAvailableWorkflow(kind)) {
       LumenWorkflowCard({
         isDarkMode: this.isDarkMode, iconName: icon, title, inputLabel: input, resultLabel: output,
         statusLabel: '筹备中', isEnabled: true,
@@ -549,16 +552,23 @@ export struct LumenHomeShell {
         Text('风光专项').fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         Blank()
-        Text('S3+').fontSize(10).fontColor(this.tokens().textTertiary)
+        Text(this.workflows.length > 0 ? '开发验证' : '待开放')
+          .fontSize(10).fontColor(this.tokens().textTertiary)
       }.width('100%').height(52).padding({ left: 16, right: 16 })
         .border({ width: { bottom: 1 }, color: this.tokens().divider })
+      if (this.workflows.length > 0) {
+        Text(this.workflows[0].availabilityNotice)
+          .width('100%').fontSize(10).fontColor(this.tokens().warning).lineHeight(16)
+          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+          .backgroundColor(this.tokens().warningBg)
+      }
       Scroll() {
         Column({ space: 10 }) {
           ForEach(this.workflows, (workflow: LumenHomeWorkflowPresentation) => {
             LumenWorkflowCard({
               isDarkMode: this.isDarkMode, iconName: workflow.iconName, title: workflow.title,
               inputLabel: workflow.inputLabel, resultLabel: workflow.resultLabel,
-              routeOnly: workflow.routeOnly, statusLabel: '已开放',
+              routeOnly: workflow.routeOnly, statusLabel: workflow.statusLabel,
               action: (): void => this.onSelectWorkflow(workflow.kind)
             })
           }, (workflow: LumenHomeWorkflowPresentation): string => workflow.kind)
@@ -572,7 +582,7 @@ export struct LumenHomeShell {
             Text(this.stagedMessage).width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textSecondary).lineHeight(18)
               .padding(12).borderRadius(10).backgroundColor(this.tokens().warningBg)
-          } else {
+          } else if (this.workflows.length === 0) {
             Text('筹备中的入口只展示真实规划；通过发布门禁前不会执行处理。')
               .width('100%').fontSize(10).fontColor(this.tokens().textTertiary).lineHeight(16)
           }

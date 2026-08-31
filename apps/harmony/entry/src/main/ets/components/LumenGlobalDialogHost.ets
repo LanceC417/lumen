@@ -1,7 +1,7 @@
 /** 全局弹层使用互斥路由，避免多个 show 布尔值同时渲染并争夺触控焦点。 */
 export type LumenGlobalDialogId =
   'none' | 'new-canvas' | 'raw-development' | 'leave-project' |
-  'workflow-start' | 'deep-space-info' | 'temporal-candidate' | 'timelapse-review' |
+  'workflow-start' | 'workflow-run' | 'deep-space-info' | 'temporal-candidate' | 'timelapse-review' |
   'general-layer' | 'adjustment-preset' | 'lut-library' |
   'parameter-sync' | 'selection-brush' | 'layer-mask' | 'local-repair' |
   'source-frame-brush' | 'batch-export' | 'service-status' | 'onboarding' |

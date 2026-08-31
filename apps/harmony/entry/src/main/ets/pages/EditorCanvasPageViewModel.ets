@@ -6,6 +6,8 @@ import { EditorLayer, EditorSession, LayerAdjustments } from '../models/EditorSe
 import { GeometryCrop } from '../models/GeometryContracts';
 import {
   EditorCanvasLiveEffects,
+  identityLiveEffects,
+  requiresEditorRasterDraft,
   resolveEditorCanvasLiveEffectDelta,
   resolveEditorCanvasLiveEffects
 } from '../services/editor/EditorCanvasPresentationMath';
@@ -72,7 +74,16 @@ export class EditorCanvasPageViewModel {
     layer: EditorLayer): AdjustmentPreviewEntry | undefined {
     for (let index = preview.adjustmentPreviews.length - 1; index >= 0; index -= 1) {
       const entry = preview.adjustmentPreviews[index];
-      if (entry.layerId === layer.id && entry.sourceUri === layer.assetUri) return entry;
+      if (entry.layerId !== layer.id || entry.sourceUri !== layer.assetUri) continue;
+      try {
+        // RAW redevelop can replace displayAssetUri while keeping its original assetUri.
+        // The coordinator's signature includes both; an old display source is not a draft.
+        const source = JSON.parse(entry.signature) as EditorLayer;
+        if (source.assetUri === layer.assetUri &&
+          (source.displayAssetUri ?? '') === (layer.displayAssetUri ?? '')) return entry;
+      } catch (_error) {
+        // A source we cannot identify must never be displayed as the current photograph.
+      }
     }
     return undefined;
   }
@@ -128,15 +139,24 @@ export class EditorCanvasPageViewModel {
       const current = EditorPageQuery.layer(session, layer.id);
       const source = current === undefined ? layer : current;
       const exactPreview = EditorCanvasPageViewModel.adjustmentPreview(session, preview, source);
+      const nextAdjustments = AdjustmentPipelineService.fromLayer(source);
+      const photographic = nextAdjustments.toneModelVersion === 2;
       const interactive = preview.interactiveAdjustmentActive &&
         preview.interactiveAdjustmentLayerId === source.id && !preview.previewUnadjustedColor;
-      const transitionPreview = interactive
+      // Opening/upgrading v2 and non-deferred curve edits also await exact frames.
+      // Keep only a same-source completed frame; neutral reset/compare must show base.
+      const retainPhotographicPreview = photographic && !preview.previewUnadjustedColor &&
+        !AdjustmentPipelineService.isNeutral(source);
+      const transitionPreview = interactive || retainPhotographicPreview
         ? EditorCanvasPageViewModel.latestAdjustmentPreview(preview, source) : undefined;
       const displayedExactPreview = exactPreview === undefined ? transitionPreview : exactPreview;
-      const nextAdjustments = AdjustmentPipelineService.fromLayer(source);
       let nextBrightness = source.brightness === undefined ? 0 : source.brightness;
       let liveEffects: EditorCanvasLiveEffects;
-      if (interactive) {
+      if (photographic || (interactive && requiresEditorRasterDraft(preview.interactiveAdjustmentControlId))) {
+        // v2 never uses legacy encoded-space approximations, including before its
+        // first exact frame. A pending frame may be old, but its colors are not guessed.
+        liveEffects = identityLiveEffects();
+      } else if (interactive) {
         nextBrightness = EditorCanvasPageViewModel.applyInteractiveValue(
           nextAdjustments, nextBrightness,
           preview.interactiveAdjustmentControlId, preview.interactiveAdjustmentValue
@@ -209,7 +229,7 @@ export class EditorCanvasPageViewModel {
   static surfaceState(isDarkMode: boolean, session: EditorSession, project: ProjectPageState,
     chrome: EditorChromePageState,
     preview: EditorPreviewPageState, fitScale: number, centerOffsetX: number, centerOffsetY: number,
-    hasWorkflowRecipe: boolean): LumenEditorCanvasSurfaceState {
+    hasWorkflowRecipe: boolean, canManualTakeover: boolean = false): LumenEditorCanvasSurfaceState {
     const structured = EditorPreviewCoordinator.hasStructuredLayers(session);
     // 基础调节始终有原始显示代理和 GPU 实时反馈；精确化在后台完成，不阻塞画布。
     const awaitingAdjustmentPreview = false;
@@ -251,6 +271,7 @@ export class EditorCanvasPageViewModel {
       chromeVisible: chrome.editorChromeVisible,
       hasSelectedLayer: EditorPageQuery.hasSelectedLayer(session),
       hasWorkflowRecipe,
+      canManualTakeover,
       canDeleteLayer: EditorPageQuery.hasSelectedLayer(session) &&
         !EditorPageQuery.layerLocked(session, session.selectedLayerId) && session.document.layers.length > 1,
       showShadowClippingWarning: chrome.showShadowClippingWarning,

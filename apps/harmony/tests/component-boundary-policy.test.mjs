@@ -38,14 +38,20 @@ describe('ArkUI 组件边界', () => {
     for (const componentName of [
       'LumenHomeShell',
       'LumenEditorCanvasSurface',
-      'LumenEditorBottomDock',
-      'LumenWorkflowStartDialog'
+      'LumenEditorBottomDock'
     ]) {
       assert.match(page, new RegExp(`\\b${componentName}\\b`),
         `${componentName} 必须由页面组合，不能重新内联成巨型 Builder`);
     }
+    const workflowSection = source('../entry/src/main/ets/pages/WorkflowStartPageSection.ets');
+    assert.match(page, /\bWorkflowStartPageSection\b/,
+      '工作流启动界面必须通过独立装配组件展示');
+    assert.match(workflowSection, /\bLumenWorkflowStartDialog\b/,
+      '页面装配组件必须继续组合独立的工作流展示组件');
+    assert.match(workflowSection, /@ObjectLink state: WorkflowPageState/,
+      '工作流装配层必须观察共享状态而不是复制页面状态');
     assert.doesNotMatch(page,
-      /private\s+(homeShell|editorBottomDock|editorCanvasPanel|editorCanvasContent|workflowRecipeControls)\s*\(/,
+      /private\s+(homeShell|editorBottomDock|editorCanvasPanel|editorCanvasContent|workflowRecipeControls|workflowStartDialog)\s*\(/,
       '已迁移的视图不得以旧 Builder 名称回流 Index.ets');
   });
 

@@ -10,6 +10,7 @@ import {
 } from '../../models/EditorSession';
 import { CubeLutRenderService } from './CubeLutRenderService';
 import {
+  AdjustmentGlobalToneInput,
   applyAdjustmentGlobalTone,
   applyThreeWayColorGrading,
   createAdjustmentGlobalToneKernel,
@@ -20,8 +21,12 @@ import {
   isAdjustmentRgbCurvesNeutral,
   isThreeWayColorGradingNeutral,
   sampleAdjustmentCurveLut,
-  sampleAdjustmentCurveLutExtended
+  sampleAdjustmentCurveLutExtended,
+  srgbToLinearChannel
 } from './AdjustmentColorMath';
+import { applyPhotographicTone, createPhotographicToneKernel,
+  remapPhotographicLuminance } from './PhotographicToneMath';
+import { createPhotographicCurveLut, normalizePhotographicMasterCurve } from './PhotographicCurveMath';
 import {
   AdjustmentSpatialKernel,
   createAdjustmentSpatialKernel,
@@ -58,8 +63,9 @@ export interface AdjustmentPipelineExecutionOptions {
  * 最终在解码后的 RGBA 像素上执行。空间滤镜使用有限行环形缓冲区，不复制整张 50MP 图像。
  */
 export class AdjustmentPipelineService {
-  static defaultAdjustments(): LayerAdjustments {
+  static defaultAdjustments(toneModelVersion: number = 2): LayerAdjustments {
     return {
+      toneModelVersion: toneModelVersion === 2 ? 2 : 1,
       exposure: 0,
       contrast: 0,
       highlights: 0,
@@ -91,6 +97,7 @@ export class AdjustmentPipelineService {
       return AdjustmentPipelineService.defaultAdjustments();
     }
     return {
+      toneModelVersion: input.toneModelVersion === 2 ? 2 : 1,
       exposure: AdjustmentPipelineService.clampFinite(input.exposure, -5, 5, 0),
       contrast: AdjustmentPipelineService.clampFinite(input.contrast, -100, 100, 0),
       highlights: AdjustmentPipelineService.clampFinite(input.highlights, -100, 100, 0),
@@ -107,7 +114,9 @@ export class AdjustmentPipelineService {
       sharpening: AdjustmentPipelineService.clampFinite(input.sharpening, 0, 100, 0),
       noiseReduction: AdjustmentPipelineService.clampFinite(input.noiseReduction, 0, 100, 0),
       vignette: AdjustmentPipelineService.clampFinite(input.vignette, -100, 100, 0),
-      toneCurve: AdjustmentPipelineService.normalizeCurve(input.toneCurve),
+      toneCurve: input.toneModelVersion === 2
+        ? normalizePhotographicMasterCurve(AdjustmentPipelineService.normalizeCurve(input.toneCurve))
+        : AdjustmentPipelineService.normalizeCurve(input.toneCurve),
       rgbCurves: AdjustmentPipelineService.normalizeRgbCurves(input.rgbCurves),
       colorGrading: AdjustmentPipelineService.normalizeColorGrading(input.colorGrading),
       hsl: AdjustmentPipelineService.normalizeHsl(input.hsl)
@@ -120,6 +129,7 @@ export class AdjustmentPipelineService {
       return AdjustmentPipelineService.normalizeAdjustments(layer.adjustments);
     }
     const migrated = AdjustmentPipelineService.defaultAdjustments();
+    migrated.toneModelVersion = 1;
     migrated.exposure = layer.exposure === undefined ? 0 : layer.exposure;
     migrated.contrast = layer.contrast === undefined ? 0 : layer.contrast;
     migrated.temperature = layer.temperature === undefined ? 0 : layer.temperature;
@@ -135,8 +145,8 @@ export class AdjustmentPipelineService {
   }
 
   /**
-   * 这些参数在提交后必须经过统一像素管线生成精确帧。拖动期间由画布上的单一
-   * GPU 代理实时反馈，不能同时排队生成中间 PNG；松手后才允许后台精确化。
+   * 拖动与提交均经过统一像素管线；只允许预览尺寸不同，不能换用编码空间的近似滤镜。
+   * 交互草稿由协调器 latest-only 合帧，松手再后台精确化。
    */
   static requiresRasterPreview(layer: EditorLayer): boolean {
     return !AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer) ||
@@ -222,8 +232,9 @@ export class AdjustmentPipelineService {
   }
 
   private static supportsNativeBasicGlobalStage(adjustments: LayerAdjustments): boolean {
-    return Math.abs(adjustments.dehaze) < EPSILON && Math.abs(adjustments.vignette) < EPSILON &&
-      AdjustmentPipelineService.isLinearCurve(adjustments.toneCurve) &&
+    return (adjustments.toneModelVersion === 2 || Math.abs(adjustments.dehaze) < EPSILON) &&
+      Math.abs(adjustments.vignette) < EPSILON &&
+      (adjustments.toneModelVersion === 2 || AdjustmentPipelineService.isLinearCurve(adjustments.toneCurve)) &&
       isAdjustmentRgbCurvesNeutral(adjustments.rgbCurves) &&
       isThreeWayColorGradingNeutral(adjustments.colorGrading) &&
       AdjustmentPipelineService.isNeutralHsl(adjustments.hsl);
@@ -414,6 +425,7 @@ export class AdjustmentPipelineService {
   static globalStageSignature(layer: EditorLayer): string {
     const adjustments = AdjustmentPipelineService.fromLayer(layer);
     return JSON.stringify({
+      toneModelVersion: adjustments.toneModelVersion,
       exposure: adjustments.exposure, brightness: layer.brightness,
       contrast: adjustments.contrast, highlights: adjustments.highlights,
       shadows: adjustments.shadows, whites: adjustments.whites, blacks: adjustments.blacks,
@@ -606,7 +618,7 @@ export class AdjustmentPipelineService {
     yieldBetweenRows: boolean = true,
     options?: AdjustmentPipelineExecutionOptions
   ): Promise<void> {
-    const globalToneKernel = createAdjustmentGlobalToneKernel({
+    const toneInput: AdjustmentGlobalToneInput = {
       exposure: adjustments.exposure,
       contrast: adjustments.contrast,
       highlights: adjustments.highlights,
@@ -619,8 +631,13 @@ export class AdjustmentPipelineService {
       saturation: adjustments.saturation,
       dehaze: adjustments.dehaze,
       brightness: legacyBrightness
-    });
-    const curve = createAdjustmentCurveLutFloat(adjustments.toneCurve);
+    };
+    const photographic = adjustments.toneModelVersion === 2;
+    const globalToneKernel = createAdjustmentGlobalToneKernel(toneInput);
+    const photographicKernel = photographic ? createPhotographicToneKernel(toneInput) : undefined;
+    const curve = photographic ? createPhotographicCurveLut(adjustments.toneCurve)
+      : createAdjustmentCurveLutFloat(adjustments.toneCurve);
+    const hasMasterCurve = !AdjustmentPipelineService.isLinearCurve(adjustments.toneCurve);
     const redCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.red);
     const greenCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.green);
     const blueCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.blue);
@@ -650,8 +667,22 @@ export class AdjustmentPipelineService {
         let green = srgbToLinear[pixels[offset + 1]];
         let blue = srgbToLinear[pixels[offset + 2]];
 
-        applyAdjustmentGlobalTone(red, green, blue, globalToneKernel, globalToneResult);
-        // 曝光、白平衡和全局明暗在场景线性光中完成；进入 HSL/曲线前回到感知编码空间。
+        if (photographicKernel !== undefined) {
+          applyPhotographicTone(red, green, blue, photographicKernel, globalToneResult);
+          // v2 主曲线的横轴为 sRGB 编码亮度；只映射 Y，再按共同增益重建 RGB。
+          // 主曲线在有意改变颜色的 HSL、分级和 RGB 通道曲线之前执行。
+          if (hasMasterCurve) {
+            const luminance = globalToneResult[0] * 0.2126 + globalToneResult[1] * 0.7152 +
+              globalToneResult[2] * 0.0722;
+            const encoded = sampleAdjustmentCurveLut(linearToSrgb, luminance);
+            const target = srgbToLinearChannel(sampleAdjustmentCurveLut(curve, encoded));
+            remapPhotographicLuminance(globalToneResult[0], globalToneResult[1], globalToneResult[2],
+              target, globalToneResult);
+          }
+        } else {
+          applyAdjustmentGlobalTone(red, green, blue, globalToneKernel, globalToneResult);
+        }
+        // 此处输入是已显影的 SDR sRGB；不是 RAW/HDR 传感器数据或任意工作色域。
         red = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[0]);
         green = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[1]);
         blue = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[2]);
@@ -672,9 +703,9 @@ export class AdjustmentPipelineService {
           blue = gradingResult[2];
         }
 
-        red = sampleAdjustmentCurveLutExtended(redCurve, sampleAdjustmentCurveLutExtended(curve, red));
-        green = sampleAdjustmentCurveLutExtended(greenCurve, sampleAdjustmentCurveLutExtended(curve, green));
-        blue = sampleAdjustmentCurveLutExtended(blueCurve, sampleAdjustmentCurveLutExtended(curve, blue));
+        red = sampleAdjustmentCurveLutExtended(redCurve, photographic ? red : sampleAdjustmentCurveLutExtended(curve, red));
+        green = sampleAdjustmentCurveLutExtended(greenCurve, photographic ? green : sampleAdjustmentCurveLutExtended(curve, green));
+        blue = sampleAdjustmentCurveLutExtended(blueCurve, photographic ? blue : sampleAdjustmentCurveLutExtended(curve, blue));
 
         if (Math.abs(adjustments.vignette) >= EPSILON) {
           const normalizedX = width <= 1 ? 0 : (x / (width - 1) - 0.5) * 2;

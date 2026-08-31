@@ -6,8 +6,14 @@ import {
   StackIntent,
   TimelapseBadFramePolicy,
   TimelapseKeyframe,
-  WorkflowAsset
+  WorkflowAsset,
+  WorkflowDiagnostic
 } from '../models/LandscapeWorkflow';
+import {
+  workflowWorkbenchPreviewIndex,
+  workflowWorkbenchReviewSummary,
+  WorkflowWorkbenchReviewSummary
+} from '../models/WorkflowWorkbenchPresentation';
 import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
 import { LumenIcon } from './LumenIcon';
 import {
@@ -22,6 +28,7 @@ import {
 } from './LumenTimelapseRecipeControls';
 import { LumenPanoramaCoordinateField, LumenPanoramaRecipeControls } from './LumenPanoramaRecipeControls';
 import { LumenWorkflowAssetReviewRow } from './LumenWorkflowAssetReviewRow';
+import { LumenWorkflowStageBar } from './LumenWorkflowStageBar';
 
 /** 工作流弹窗的只读展示快照。业务参数仍由页面持有并写入任务。 */
 export interface LumenWorkflowRecipeViewModel {
@@ -98,13 +105,14 @@ const EMPTY_RECIPE: LumenWorkflowRecipeViewModel = {
 };
 
 /**
- * 专项工作流启动弹窗。组件维护配方折叠状态和素材列表布局；页面只提供视图模型、
+ * 专项工作流选材与复核工作台。组件维护配方折叠、预览选择和窄屏分区；页面只提供视图模型、
  * 参数变更回调与最终确认动作，防止工作流表单继续膨胀主页面。
  */
 @Component
 export struct LumenWorkflowStartDialog {
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 580;
+  @Prop modalHeight: number = 740;
   @Prop title: string = '';
   @Prop description: string = '';
   @Prop inputText: string = '';
@@ -119,9 +127,14 @@ export struct LumenWorkflowStartDialog {
   @Prop inFlight: boolean = false;
   @Prop primaryLabel: string = '开始处理';
   @Prop primaryEnabled: boolean = true;
-  @State private recipeExpanded: boolean = true;
+  @Prop canReselect: boolean = false;
+  @State private recipeExpanded: boolean = false;
+  @State private selectedPreviewAssetId: string = '';
+  @State private failedPreviewUri: string = '';
+  @State private compactSection: string = 'preview';
   onCancel: () => void = () => {};
   onConfirm: () => void = () => {};
+  onReselect: () => void = () => {};
   onApplyRecommendedGroup: () => void = () => {};
   onToggleAsset: (assetId: string) => void = () => {};
   onCycleMilkyWayRole: (assetId: string) => void = () => {};
@@ -156,6 +169,34 @@ export struct LumenWorkflowStartDialog {
       if (this.reviewItems[index].asset.included) count += 1;
     }
     return count;
+  }
+
+  private reviewSummary(): WorkflowWorkbenchReviewSummary {
+    return workflowWorkbenchReviewSummary(this.reviewItems.map((item: LumenWorkflowReviewPresentation) => item.asset));
+  }
+
+  private previewItem(): LumenWorkflowReviewPresentation | undefined {
+    const index = workflowWorkbenchPreviewIndex(
+      this.reviewItems.map((item: LumenWorkflowReviewPresentation) => item.asset),
+      this.selectedPreviewAssetId, this.referenceAssetId
+    );
+    return index < 0 ? undefined : this.reviewItems[index];
+  }
+
+  private previewAssetId(): string { return this.previewItem()?.asset.assetId ?? ''; }
+
+  private previewDiagnostics(): WorkflowDiagnostic[] { return this.previewItem()?.asset.diagnostics ?? []; }
+
+  private referenceName(): string {
+    for (let index = 0; index < this.reviewItems.length; index += 1) {
+      if (this.reviewItems[index].asset.assetId === this.referenceAssetId) return this.reviewItems[index].asset.displayName;
+    }
+    return '尚未选择';
+  }
+
+  private selectPreview(assetId: string): void {
+    this.selectedPreviewAssetId = assetId;
+    if (this.modalWidth < 1040) this.compactSection = 'preview';
   }
 
   @Builder
@@ -240,7 +281,7 @@ export struct LumenWorkflowStartDialog {
         onSelect: this.onOutputColorProfileChange
       })
     }
-    .width('100%').alignItems(HorizontalAlign.Start)
+    .width('100%').alignItems(HorizontalAlign.Start).enabled(!this.inFlight)
   }
 
   @Builder
@@ -262,78 +303,250 @@ export struct LumenWorkflowStartDialog {
     }.width('100%')
   }
 
+  @Builder
+  private assetPane() {
+    Column({ space: 10 }) {
+      Column({ space: 4 }) {
+        Text(this.showAssetReview ? `素材组 · ${this.includedCount()} / ${this.reviewItems.length} 张` : '素材组')
+          .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+        Text('点击缩略图预览 · 箭头调整顺序').fontSize(10).fontColor(this.tokens().textTertiary)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 4, right: 4, top: 4, bottom: 4 })
+      if (this.reviewItems.length > 0) {
+        Scroll() {
+          Column({ space: 8 }) {
+            ForEach(this.reviewItems, (item: LumenWorkflowReviewPresentation) => {
+              LumenWorkflowAssetReviewRow({
+                isDarkMode: this.isDarkMode, asset: item.asset, previewUri: item.previewUri,
+                qualityLabel: item.qualityLabel, milkyWay: this.recipe.kind === 'milky-way-star-reduction',
+                milkyWayRoleLabel: item.milkyWayRoleLabel, referenceAssetId: this.referenceAssetId,
+                selected: this.previewAssetId() === item.asset.assetId,
+                busy: this.inFlight,
+                onPreview: (assetId: string): void => this.selectPreview(assetId),
+                onToggleIncluded: this.onToggleAsset, onCycleMilkyWayRole: this.onCycleMilkyWayRole,
+                onChooseReference: this.onChooseReference, onMove: this.onMoveAsset
+              })
+            }, (item: LumenWorkflowReviewPresentation): string => item.asset.assetId)
+          }.width('100%')
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+      } else {
+        Text('选中的照片会托管到本机素材组；原文件保持不变。')
+          .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).lineHeight(19)
+          .padding(12).borderRadius(10).backgroundColor(this.tokens().panelMuted)
+        Blank()
+      }
+    }.width('100%').height('100%').padding(12).alignItems(HorizontalAlign.Start)
+      .backgroundColor(this.tokens().sideBar)
+  }
+
+  @Builder
+  private previewImage(uri: string) {
+    Image(uri).width('100%').height('100%').objectFit(ImageFit.Contain)
+      .onError(() => { this.failedPreviewUri = uri; })
+      .onComplete(() => { if (this.failedPreviewUri === uri) this.failedPreviewUri = ''; })
+    if (this.failedPreviewUri === uri) {
+      Text('这张素材的预览无法载入，请查看检查信息或选择其他素材。')
+        .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary).padding(18)
+        .backgroundColor(this.tokens().panelMuted).borderRadius(10)
+    }
+  }
+
+  @Builder
+  private previewPane() {
+    Column({ space: 12 }) {
+      if (this.previewItem() !== undefined) {
+        Row({ space: 8 }) {
+          Text(this.previewItem()?.asset.displayName ?? '').fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.tokens().textSecondary).layoutWeight(1).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.previewAssetId() === this.referenceAssetId ? '参考帧' :
+            this.previewItem()?.asset.included ? '参与合成' : '已排除')
+            .fontSize(10).fontColor(this.tokens().accent).padding({ left: 8, right: 8, top: 5, bottom: 5 })
+            .borderRadius(7).backgroundColor(this.tokens().warningBg)
+        }.width('100%')
+        Stack() {
+          if (this.previewItem()?.previewUri !== '' && this.previewItem()?.asset.state === 'available') {
+            this.previewImage(this.previewItem()?.previewUri ?? '')
+          } else {
+            Column({ space: 10 }) {
+              LumenIcon({ name: 'layers', iconSize: 36, color: this.tokens().textTertiary })
+              Text('该素材暂时无法预览').fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
+              Text('查看检查区的具体原因，或排除此素材。').fontSize(LUMEN_METRICS.fontXs)
+                .fontColor(this.tokens().textTertiary)
+            }
+          }
+        }.width('100%').layoutWeight(1)
+        Text('原图预览 · 检查结果来自实际素材；合成后的诊断将在处理完成后提供。')
+          .width('100%').fontSize(10).fontColor(this.tokens().textTertiary).textAlign(TextAlign.Center)
+          .padding({ top: 8, bottom: 8 })
+      } else {
+        Blank()
+        LumenIcon({ name: 'layers', iconSize: 46, color: this.tokens().accent })
+        Text(this.inFlight ? '正在准备素材' : '选择参与处理的照片').fontSize(21)
+          .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary).textAlign(TextAlign.Center)
+        Text(this.inputText).fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
+          .textAlign(TextAlign.Center)
+        Text('先检查素材与参考帧，再按配方自动处理。\n未处理前不会显示模拟结果。')
+          .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).lineHeight(21)
+          .textAlign(TextAlign.Center)
+        if (this.inFlight) LoadingProgress().width(30).height(30).color(this.tokens().accent)
+        Blank()
+      }
+    }.width('100%').height('100%').padding(20).backgroundColor(this.tokens().workspace)
+  }
+
+  @Builder
+  private diagnosticCard(diagnostic: WorkflowDiagnostic) {
+    Column({ space: 6 }) {
+      Text(diagnostic.message).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        .fontColor(this.tokens().textPrimary).width('100%')
+      if (diagnostic.recoverySuggestion !== '') {
+        Text(diagnostic.recoverySuggestion).fontSize(LUMEN_METRICS.fontXs)
+          .fontColor(this.tokens().textSecondary).lineHeight(18).width('100%')
+      }
+    }.width('100%').padding(12).borderRadius(10).backgroundColor(this.tokens().panelMuted)
+      .border({ width: { left: 3 }, color: diagnostic.severity === 'error' ? this.tokens().danger :
+        diagnostic.severity === 'warning' ? this.tokens().warning : this.tokens().infoText })
+  }
+
+  @Builder
+  private reviewSection() {
+    Column({ space: 12 }) {
+      Text(this.showAssetReview ? '自动检查 · 素材复核' : '准备情况')
+        .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+      this.infoRow('需要', this.inputText)
+      this.infoRow('得到', this.resultText)
+      if (this.showAssetReview) {
+        this.infoRow('可读取', `${this.reviewSummary().availableCount} / ${this.reviewItems.length} 张`)
+        this.infoRow('基础检查', `${this.reviewSummary().analyzedCount} / ${this.reviewSummary().selectedCount} 张参与素材`)
+        this.infoRow('参考帧', this.referenceName())
+        if (this.reviewSummary().attentionCount > 0 || this.reviewSummary().unavailableAnalysisCount > 0) {
+          Text(`${this.reviewSummary().attentionCount} 张参与素材有提示；` +
+            `${this.reviewSummary().unavailableAnalysisCount} 张缺少质量分析。请逐张复核后决定是否保留。`)
+            .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().warning)
+            .lineHeight(18).padding(12).borderRadius(10).backgroundColor(this.tokens().warningBg)
+        } else {
+          Text('参与素材的基础检查已完成。曝光剪切、运动和接缝仍需结合原图及处理结果判断。')
+            .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+            .lineHeight(18).padding(12).borderRadius(10).backgroundColor(this.tokens().panelMuted)
+        }
+        if (this.groupingSummary !== '') {
+          Column({ space: 10 }) {
+            Text('分组建议').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+              .fontColor(this.tokens().textPrimary)
+            Text(this.groupingSummary).width('100%').fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.tokens().textSecondary).lineHeight(18)
+            if (this.canApplyRecommendedGroup) {
+              Button('采用建议组').height(36).fontSize(LUMEN_METRICS.fontXs)
+                .fontColor(this.tokens().accentText).borderRadius(9).backgroundColor(this.tokens().accent)
+                .enabled(!this.inFlight).onClick(() => this.onApplyRecommendedGroup())
+            }
+          }.width('100%').padding(12).alignItems(HorizontalAlign.Start).borderRadius(10)
+            .backgroundColor(this.tokens().panelMuted)
+        }
+        if (this.previewItem() !== undefined) {
+          Text('当前预览素材').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary).margin({ top: 4 })
+          Text(this.previewItem()?.asset.displayName ?? '').width('100%').fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.tokens().textSecondary)
+          Text(this.previewItem()?.qualityLabel ?? '').width('100%').fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.tokens().textTertiary).lineHeight(18)
+          ForEach(this.previewDiagnostics(), (diagnostic: WorkflowDiagnostic) => {
+            this.diagnosticCard(diagnostic)
+          }, (diagnostic: WorkflowDiagnostic): string => diagnostic.id)
+        }
+      } else {
+        Text('支持先使用默认配方；需要时展开下方参数。选择后将复制素材并检查清晰度、曝光与分组。')
+          .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).lineHeight(19)
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private inspectorPane() {
+    Scroll() {
+      Column({ space: 20 }) {
+        if (this.statusMessage !== '') {
+          Text(this.statusMessage).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            .fontColor(this.tokens().textSecondary).lineHeight(19).padding(12).borderRadius(10)
+            .backgroundColor(this.tokens().panelMuted)
+        }
+        this.reviewSection()
+        this.recipeSection()
+      }.width('100%').padding(18).alignItems(HorizontalAlign.Start)
+    }.width('100%').height('100%').scrollBar(BarState.Auto).backgroundColor(this.tokens().sideBar)
+  }
+
+  @Builder
+  private compactTab(id: string, label: string) {
+    Button(label).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontSm)
+      .fontColor(this.compactSection === id ? this.tokens().accent : this.tokens().textSecondary)
+      .backgroundColor(this.compactSection === id ? this.tokens().warningBg : this.tokens().control)
+      .borderRadius(8).onClick(() => { this.compactSection = id; })
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor(this.tokens().shadow)
         .onClick(() => { if (!this.inFlight) this.onCancel(); })
       Column() {
-        Column({ space: 5 }) {
-          Text(this.title).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
-            .fontColor(this.tokens().textPrimary)
-          Text(this.description).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).maxLines(2)
-        }
-        .width('100%').alignItems(HorizontalAlign.Start)
-        .padding({ left: 22, right: 22, top: 20, bottom: 16 })
-        .border({ width: { bottom: 1 }, color: this.tokens().divider })
-
-        Column({ space: 14 }) {
-          this.infoRow('需要', this.inputText)
-          this.infoRow('得到', this.resultText)
-          this.recipeSection()
-          if (this.showAssetReview) {
-            Row() {
-              Text(`素材检查 · ${this.includedCount()}/${this.reviewItems.length} 张参与`)
-                .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
-                .fontColor(this.tokens().textPrimary)
-              Blank()
-              Text('轻触勾选 · 上下拖动排序').fontSize(LUMEN_METRICS.fontXs)
-                .fontColor(this.tokens().textTertiary)
-            }.width('100%')
-            if (this.groupingSummary !== '') {
-              Row({ space: 8 }) {
-                Text(this.groupingSummary).layoutWeight(1).fontSize(LUMEN_METRICS.fontXs)
-                  .fontColor(this.tokens().textSecondary).maxLines(2)
-                if (this.canApplyRecommendedGroup) {
-                  Button('采用建议组').height(32).padding({ left: 11, right: 11 })
-                    .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accentText)
-                    .borderRadius(9).backgroundColor(this.tokens().accent)
-                    .onClick(() => this.onApplyRecommendedGroup())
-                }
-              }
-              .width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
-              .borderRadius(LUMEN_METRICS.radiusSm).backgroundColor(this.tokens().panelMuted)
+        Column({ space: 12 }) {
+          Row({ space: 14 }) {
+            Column({ space: 4 }) {
+              Text(this.title).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+                .fontColor(this.tokens().textPrimary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.description).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            if (this.showAssetReview && this.canReselect) {
+              LumenGhostButton({ isDarkMode: this.isDarkMode, label: '重新选择', isEnabled: !this.inFlight,
+                action: this.onReselect })
             }
-            Scroll() {
-              Column({ space: 6 }) {
-                ForEach(this.reviewItems, (item: LumenWorkflowReviewPresentation) => {
-                  LumenWorkflowAssetReviewRow({
-                    isDarkMode: this.isDarkMode, asset: item.asset, previewUri: item.previewUri,
-                    qualityLabel: item.qualityLabel, milkyWay: this.recipe.kind === 'milky-way-star-reduction',
-                    milkyWayRoleLabel: item.milkyWayRoleLabel, referenceAssetId: this.referenceAssetId,
-                    onToggleIncluded: this.onToggleAsset, onCycleMilkyWayRole: this.onCycleMilkyWayRole,
-                    onChooseReference: this.onChooseReference, onMove: this.onMoveAsset
-                  })
-                }, (item: LumenWorkflowReviewPresentation): string => item.asset.assetId)
-              }.width('100%')
-            }.width('100%').height(260).scrollBar(BarState.Auto)
-          }
-          if (this.statusMessage !== '') {
-            Text(this.statusMessage).fontSize(LUMEN_METRICS.fontXs)
-              .fontColor(this.tokens().textTertiary).width('100%').maxLines(2)
-          }
+            Text(this.showAssetReview ? '检查与确认' : '选择素材').fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.tokens().accent).padding({ left: 10, right: 10, top: 7, bottom: 7 })
+              .borderRadius(8).backgroundColor(this.tokens().warningBg)
+          }.width('100%')
+          LumenWorkflowStageBar({ isDarkMode: this.isDarkMode, currentStep: this.showAssetReview ? 2 : 1,
+            compact: this.modalWidth < 1040 })
+        }.width('100%').padding({ left: 20, right: 20, top: 16, bottom: 12 })
+          .border({ width: { bottom: 1 }, color: this.tokens().divider })
+
+        if (this.modalWidth >= 1040) {
+          Row() {
+            Column() { this.assetPane() }.width(270).height('100%')
+              .border({ width: { right: 1 }, color: this.tokens().divider })
+            Column() { this.previewPane() }.layoutWeight(1).height('100%')
+            Column() { this.inspectorPane() }.width(330).height('100%')
+              .border({ width: { left: 1 }, color: this.tokens().divider })
+          }.width('100%').layoutWeight(1)
+        } else {
+          Row({ space: 6 }) {
+            this.compactTab('assets', `素材 ${this.reviewItems.length}`)
+            this.compactTab('preview', '预览')
+            this.compactTab('inspect', '检查与配方')
+          }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          Column() {
+            if (this.compactSection === 'assets') this.assetPane()
+            else if (this.compactSection === 'inspect') this.inspectorPane()
+            else this.previewPane()
+          }.width('100%').layoutWeight(1)
         }
-        .width('100%').alignItems(HorizontalAlign.Start).padding(22)
 
         Row({ space: LUMEN_METRICS.spaceSm }) {
-          Blank()
-          LumenGhostButton({ isDarkMode: this.isDarkMode, label: '取消', action: this.onCancel })
+          Column({ space: 4 }) {
+            Text(this.showAssetReview ? `已选 ${this.reviewSummary().selectedCount} 张 · 原片不变` : '本机处理 · 原片不变')
+              .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+            if (this.statusMessage !== '') {
+              Text(this.statusMessage).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          LumenGhostButton({ isDarkMode: this.isDarkMode, label: '取消', isEnabled: !this.inFlight, action: this.onCancel })
           LumenPrimaryButton({ isDarkMode: this.isDarkMode, label: this.primaryLabel,
-            isEnabled: this.primaryEnabled, action: this.onConfirm })
+            isEnabled: this.primaryEnabled && !this.inFlight, action: this.onConfirm })
         }
         .width('100%').padding({ left: 22, right: 22, top: 14, bottom: 14 })
         .border({ width: { top: 1 }, color: this.tokens().divider })
       }
-      .width(this.modalWidth).borderRadius(14).backgroundColor(this.tokens().panelElevated)
+      .width(this.modalWidth).height(this.modalHeight).borderRadius(14).backgroundColor(this.tokens().panelElevated)
       .border({ width: 1, color: this.tokens().border }).clip(true)
     }.width('100%').height('100%')
   }

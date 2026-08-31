@@ -19,11 +19,13 @@ import { AssetQualityAnalysisService } from './AssetQualityAnalysisService';
 import { AssetGroupingRecommendationService } from './AssetGroupingRecommendationService';
 import { RawDevelopmentResult } from '../raw/RawDevelopmentContracts';
 import { RawDevelopmentService } from '../raw/RawDevelopmentService';
+import { rawReleaseReady } from '../raw/RawFormatPolicy';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
 import {
   findWorkflowDimensionMismatch,
   hasReviewableWorkflowSubset,
   isWorkflowSelectionValid,
+  workflowInputFileSuffixFilter,
   WorkflowFrameDimensions
 } from './WorkflowAssetPreflightMath';
 
@@ -33,8 +35,6 @@ const ASSET_PAYLOAD_DIRECTORY_NAME: string = 'assets';
 const QUARANTINE_DIRECTORY_NAME: string = 'quarantine';
 const ASSET_SET_FILE_SUFFIX: string = '.asset-set.json';
 const ABANDONED_REVIEW_RETENTION_MS: number = 7 * 24 * 60 * 60 * 1000;
-const IMAGE_FILE_SUFFIX_FILTER: string =
-  '图片与 RAW|jpg,jpeg,png,heif,heic,tif,tiff,dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
 const MAX_ASSET_COUNT: number = 500;
 const DECODE_PROBE_LONG_EDGE: number = 64;
 
@@ -65,7 +65,7 @@ export class AssetSetRepositoryService {
     AssetSetRepositoryService.cleanupAbandonedReviews(context);
     const contract = WorkflowCatalogService.getContract(workflowKind);
     const options = new picker.DocumentSelectOptions();
-    options.fileSuffixFilters = [IMAGE_FILE_SUFFIX_FILTER];
+    options.fileSuffixFilters = [workflowInputFileSuffixFilter()];
     options.maxSelectNumber = Math.min(MAX_ASSET_COUNT, contract.maximumAssetCount);
     const uris = await new picker.DocumentViewPicker(context).select(options);
     if (uris.length === 0) {
@@ -482,11 +482,20 @@ export class AssetSetRepositoryService {
       ));
       return asset;
     }
+    if (asset.sourceWasRaw === true && !rawReleaseReady()) {
+      asset.state = 'unsupported';
+      asset.diagnostics.push(AssetSetRepositoryService.diagnostic(
+        'error', 'asset', 'RAW_RELEASE_VALIDATION_REQUIRED', assetId,
+        `${displayName} 的 RAW 相机与色彩证据尚未通过验证，未复制此文件`,
+        '请先显影为 JPEG、PNG、HEIF 或 TIFF 再加入工作流；调试工作流不会绕过 RAW 门禁。'
+      ));
+      return asset;
+    }
     if (!WorkflowCatalogService.isAcceptedExtension(workflowKind, extension)) {
       asset.state = 'unsupported';
       asset.diagnostics.push(AssetSetRepositoryService.diagnostic(
         'error', 'asset', 'UNSUPPORTED_EXTENSION', assetId,
-        `${displayName} 的文件格式不受此工作流支持`, '转换为支持的图片或 RAW 格式后重试。'
+        `${displayName} 的文件格式不受此工作流支持`, '转换为 JPEG、PNG、HEIF 或 TIFF 后重试。'
       ));
       return asset;
     }
@@ -600,6 +609,7 @@ export class AssetSetRepositoryService {
     asset: WorkflowAsset,
     index: number
   ): Promise<RawDevelopmentResult> {
+    if (!rawReleaseReady()) throw new Error('RAW 原片仍在验证中，请使用已显影的普通图片');
     if (asset.rawSourceUri === undefined || asset.rawSourceUri.trim() === '') {
       throw new Error('RAW 托管原片路径为空');
     }
@@ -627,6 +637,7 @@ export class AssetSetRepositoryService {
     asset: WorkflowAsset,
     index: number
   ): Promise<void> {
+    if (!rawReleaseReady()) throw new Error('RAW 原片尚未通过发布验证，不能重新执行此素材集');
     asset.sourceWasRaw = true;
     if (asset.rawSourceUri === undefined || asset.rawSourceUri.trim() === '') {
       // schema v1 旧素材把原始 RAW 放在 localUri；首次重校验时原地迁移，不把 RAW 交给多帧引擎。

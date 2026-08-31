@@ -36,7 +36,7 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, Number.isFinite(value) ? value : minimum));
 }
 
-function identityLiveEffects(): EditorCanvasLiveEffects {
+export function identityLiveEffects(): EditorCanvasLiveEffects {
   return {
     brightness: 1,
     contrast: 1,
@@ -46,11 +46,22 @@ function identityLiveEffects(): EditorCanvasLiveEffects {
   };
 }
 
+/** 色调必须在统一的线性光像素管线中计算，不能用编码空间的 UI 滤镜近似。 */
+export function requiresEditorRasterDraft(controlId: string): boolean {
+  return controlId === 'exposure' || controlId === 'brightness' || controlId === 'contrast' ||
+    controlId === 'highlights' || controlId === 'shadows' || controlId === 'whites' || controlId === 'blacks' ||
+    controlId === 'temperature' || controlId === 'tint' || controlId === 'vibrance' || controlId === 'saturation' ||
+    controlId === 'texture' || controlId === 'clarity' || controlId === 'dehaze' ||
+    controlId === 'sharpening' || controlId === 'noise-reduction' || controlId === 'vignette' ||
+    controlId.indexOf('geometry-') === 0;
+}
+
 function absoluteLiveEffects(
   adjustments: EditorCanvasAdjustmentInput,
   legacyBrightness: number
 ): EditorCanvasLiveEffects {
-  // 与最终像素管线使用相同的指数曝光/对比度标尺，避免松手精确化时大幅跳变。
+  // 仅用于尚无精确帧时的旧项目显示代理；相同标尺不代表与线性光管线颜色等价。
+  // 光线、色彩和细节的手势不可使用这里的编码空间近似。
   const toneGain = 1 + adjustments.shadows * 0.0014 + adjustments.highlights * 0.0011 +
     adjustments.whites * 0.0009 + adjustments.blacks * 0.0007;
   const luminanceGain = Math.pow(2, clamp(adjustments.exposure, -5, 5)) *

@@ -55,6 +55,10 @@ export class WorkflowStartPageController {
   }
 
   select(bridge: WorkflowStartPageBridge, kind: LumenHomeWorkflowKind): void {
+    if (bridge.state.workflowInFlight) {
+      bridge.state.workflowStatusMessage = '已有任务正在准备或处理，请先暂停或等待完成';
+      return;
+    }
     if (kind === 'deep-space-info') {
       bridge.state.showDeepSpaceInfo = true;
       return;
@@ -184,6 +188,7 @@ export class WorkflowStartPageController {
   }
 
   async confirmRecompute(bridge: WorkflowStartPageBridge): Promise<void> {
+    if (!bridge.gateWorkflow()) return;
     const state = bridge.state;
     if ((state.workflowRecomputeSourceTaskId === '' && state.workflowRecomputeSourceLayerId === '') ||
       state.selectedWorkflowKind === '' || state.workflowInFlight) return;
@@ -263,9 +268,13 @@ export class WorkflowStartPageController {
       if (assetSet.state !== 'valid') {
         state.workflowStatusMessage = assetSet.diagnostics.length === 0
           ? '所选素材不符合工作流要求' : assetSet.diagnostics[0].message;
+        AssetSetRepositoryService.discardPendingReview(context, assetSet.assetSetId);
         return;
       }
-      if (!this.publishReview(state, assetSet, '素材')) state.workflowStatusMessage = '没有可处理的本地素材';
+      if (!this.publishReview(state, assetSet, '素材')) {
+        AssetSetRepositoryService.discardPendingReview(context, assetSet.assetSetId);
+        state.workflowStatusMessage = '没有可处理的本地素材';
+      }
     } catch (error) {
       state.workflowStatusMessage = `素材准备失败：${WorkflowJobService.formatError(error as Error)}`;
     } finally {
@@ -353,6 +362,13 @@ export class WorkflowStartPageController {
     bridge.state.workflowRecomputeSourceTaskId = '';
     bridge.state.workflowRecomputeSourceLayerId = '';
     bridge.state.selectedWorkflowKind = '';
+  }
+
+  async reselect(bridge: WorkflowStartPageBridge): Promise<void> {
+    if (bridge.state.workflowInFlight || bridge.state.workflowRecomputeSourceTaskId !== '' ||
+      bridge.state.workflowRecomputeSourceLayerId !== '') return;
+    this.clearReview(bridge);
+    await this.startSelected(bridge);
   }
 
   confirmDialog(bridge: WorkflowStartPageBridge): void {

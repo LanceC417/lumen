@@ -8,7 +8,7 @@ import {
 } from '../models/LayerParameterSyncContracts';
 import { AdjustmentPresetRepositoryService } from '../services/editor/AdjustmentPresetRepositoryService';
 import { CubeLutRepositoryService } from '../services/editor/CubeLutRepositoryService';
-import { LayerParameterSyncService } from '../services/editor/LayerParameterSyncService';
+import { LayerParameterSyncService, LayerParameterSyncSkippedTarget } from '../services/editor/LayerParameterSyncService';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
 import { GROUP_LAYER_TYPE } from '../services/editor/LayerStructureMath';
 import { ImportService } from '../services/import/ImportService';
@@ -81,6 +81,7 @@ export class EditorLibraryPageController {
       return;
     }
     bridge.updateSession(EditorSessionService.setLayerAdjustments(session, layerId, preset.adjustments));
+    bridge.state.editorAdjustmentUiNonce += 1;
     bridge.requestPreview(0);
     bridge.state.adjustmentPresetMessage = `已应用“${preset.name}”`;
     bridge.state.editorStatusMessage = bridge.state.adjustmentPresetMessage;
@@ -318,6 +319,10 @@ export class EditorLibraryPageController {
         : `已同步 ${result.appliedLayerIds.length} 个同组图层`;
       if (result.skippedTargets.length > 0) {
         bridge.state.parameterSyncMessage += `，跳过 ${result.skippedTargets.length} 个`;
+        const versionSkip = result.skippedTargets.find((item: LayerParameterSyncSkippedTarget): boolean =>
+          item.reason.includes('引擎版本不同'));
+        const reason = versionSkip === undefined ? result.skippedTargets[0].reason : versionSkip.reason;
+        bridge.state.parameterSyncMessage += `：${reason}`;
       }
       bridge.state.editorStatusMessage = bridge.state.parameterSyncMessage;
     } catch (error) {

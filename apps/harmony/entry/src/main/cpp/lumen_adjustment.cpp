@@ -6,6 +6,7 @@
 #include <string>
 
 #include "napi/native_api.h"
+#include "photographic_tone_math.h"
 
 namespace {
 
@@ -15,6 +16,7 @@ constexpr std::size_t kHistogramBinCount = 64;
 constexpr std::size_t kHistogramValueCount = kHistogramBinCount * 4 + 5;
 
 struct BasicAdjustmentOptions {
+    double toneModelVersion = 1.0;
     double exposure = 0.0;
     double brightness = 0.0;
     double contrast = 0.0;
@@ -26,6 +28,9 @@ struct BasicAdjustmentOptions {
     double tint = 0.0;
     double vibrance = 0.0;
     double saturation = 0.0;
+    double dehaze = 0.0;
+    const float *masterCurveLut = nullptr;
+    std::size_t masterCurveSize = 0;
 };
 
 double Clamp(double value, double minimum, double maximum)
@@ -72,6 +77,27 @@ napi_value Throw(napi_env env, const std::string &message)
 
 bool ReadOptions(napi_env env, napi_value value, BasicAdjustmentOptions &options)
 {
+    bool hasVersion = false;
+    bool hasDehaze = false;
+    if (napi_has_named_property(env, value, "toneModelVersion", &hasVersion) != napi_ok ||
+        (hasVersion && (!ReadNamedDouble(env, value, "toneModelVersion", options.toneModelVersion) ||
+            (options.toneModelVersion != 1.0 && options.toneModelVersion != 2.0))) ||
+        napi_has_named_property(env, value, "dehaze", &hasDehaze) != napi_ok ||
+        (hasDehaze && !ReadNamedDouble(env, value, "dehaze", options.dehaze))) return false;
+    bool hasCurve = false;
+    if (napi_has_named_property(env, value, "masterCurveLut", &hasCurve) != napi_ok) return false;
+    if (hasCurve) {
+        napi_value buffer;
+        void *data = nullptr;
+        std::size_t bytes = 0;
+        if (options.toneModelVersion != 2.0 ||
+            napi_get_named_property(env, value, "masterCurveLut", &buffer) != napi_ok ||
+            napi_get_arraybuffer_info(env, buffer, &data, &bytes) != napi_ok || data == nullptr ||
+            bytes % sizeof(float) != 0 || bytes < 2 * sizeof(float) || bytes > 65536 * sizeof(float)) return false;
+        options.masterCurveLut = static_cast<const float *>(data);
+        options.masterCurveSize = bytes / sizeof(float);
+        if (!lumen::photographic::ValidateMasterCurve(options.masterCurveLut, options.masterCurveSize)) return false;
+    }
     return ReadNamedDouble(env, value, "exposure", options.exposure) &&
         ReadNamedDouble(env, value, "brightness", options.brightness) &&
         ReadNamedDouble(env, value, "contrast", options.contrast) &&
@@ -132,6 +158,24 @@ napi_value ApplyBasicRgba(napi_env env, napi_callback_info info)
     const double redWhiteBalance = std::max(0.55, 1.0 + temperature * 0.22 + tint * 0.07);
     const double greenWhiteBalance = std::max(0.55, 1.0 - tint * 0.14);
     const double blueWhiteBalance = std::max(0.55, 1.0 - temperature * 0.22 + tint * 0.07);
+    const bool photographicTone = options.toneModelVersion == 2.0;
+    lumen::photographic::Kernel photographicKernel;
+    if (photographicTone) {
+        lumen::photographic::Input input;
+        input.exposure = options.exposure;
+        input.brightness = options.brightness;
+        input.contrast = options.contrast;
+        input.highlights = options.highlights;
+        input.shadows = options.shadows;
+        input.whites = options.whites;
+        input.blacks = options.blacks;
+        input.temperature = options.temperature;
+        input.tint = options.tint;
+        input.vibrance = options.vibrance;
+        input.saturation = options.saturation;
+        input.dehaze = options.dehaze;
+        photographicKernel = lumen::photographic::CreateKernel(input);
+    }
     auto *pixels = static_cast<uint8_t *>(rawData);
     auto *histogram = static_cast<double *>(histogramRawData);
     std::array<uint64_t, kHistogramBinCount> luminanceCounts{};
@@ -148,29 +192,46 @@ napi_value ApplyBasicRgba(napi_env env, napi_callback_info info)
 
     for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
         const std::size_t offset = pixel * 4;
-        double red = decodeLut[pixels[offset]] * redWhiteBalance * exposureGain * brightnessGain;
-        double green = decodeLut[pixels[offset + 1]] * greenWhiteBalance * exposureGain * brightnessGain;
-        double blue = decodeLut[pixels[offset + 2]] * blueWhiteBalance * exposureGain * brightnessGain;
-        double luminance = Clamp(red * 0.2126 + green * 0.7152 + blue * 0.0722, 0.0, 1.0);
-        const double inverse = 1.0 - luminance;
-        const double shadowMask = inverse * inverse;
-        const double highlightMask = luminance * luminance;
-        const double toneShift = shadows * 0.38 * shadowMask + highlights * 0.34 * highlightMask +
-            blacks * 0.28 * inverse * shadowMask + whites * 0.28 * luminance * highlightMask;
-        red = (red + toneShift - 0.5) * contrastGain + 0.5;
-        green = (green + toneShift - 0.5) * contrastGain + 0.5;
-        blue = (blue + toneShift - 0.5) * contrastGain + 0.5;
-        luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
-        const double maximum = std::max(red, std::max(green, blue));
-        const double minimum = std::min(red, std::min(green, blue));
-        const double currentSaturation = maximum <= 0.0001 ? 0.0 :
-            Clamp((maximum - minimum) / maximum, 0.0, 1.0);
-        const double vibranceWeight = 0.25 + (1.0 - currentSaturation) * 0.75;
-        const double colorGain = std::max(0.0, saturationGain *
-            std::max(0.0, 1.0 + vibrance * vibranceWeight * 0.9));
-        red = Sample(encodeLut, luminance + (red - luminance) * colorGain);
-        green = Sample(encodeLut, luminance + (green - luminance) * colorGain);
-        blue = Sample(encodeLut, luminance + (blue - luminance) * colorGain);
+        double red;
+        double green;
+        double blue;
+        if (photographicTone) {
+            std::array<double, 3> result;
+            lumen::photographic::Apply(decodeLut[pixels[offset]], decodeLut[pixels[offset + 1]],
+                decodeLut[pixels[offset + 2]], photographicKernel, result);
+            if (options.masterCurveLut != nullptr) {
+                lumen::photographic::ApplyMasterCurve(result, encodeLut.data(), encodeLut.size(),
+                    options.masterCurveLut, options.masterCurveSize);
+            }
+            red = Sample(encodeLut, result[0]);
+            green = Sample(encodeLut, result[1]);
+            blue = Sample(encodeLut, result[2]);
+        } else {
+            // Version 1 stays byte-compatible with existing saved recipes.
+            red = decodeLut[pixels[offset]] * redWhiteBalance * exposureGain * brightnessGain;
+            green = decodeLut[pixels[offset + 1]] * greenWhiteBalance * exposureGain * brightnessGain;
+            blue = decodeLut[pixels[offset + 2]] * blueWhiteBalance * exposureGain * brightnessGain;
+            double luminance = Clamp(red * 0.2126 + green * 0.7152 + blue * 0.0722, 0.0, 1.0);
+            const double inverse = 1.0 - luminance;
+            const double shadowMask = inverse * inverse;
+            const double highlightMask = luminance * luminance;
+            const double toneShift = shadows * 0.38 * shadowMask + highlights * 0.34 * highlightMask +
+                blacks * 0.28 * inverse * shadowMask + whites * 0.28 * luminance * highlightMask;
+            red = (red + toneShift - 0.5) * contrastGain + 0.5;
+            green = (green + toneShift - 0.5) * contrastGain + 0.5;
+            blue = (blue + toneShift - 0.5) * contrastGain + 0.5;
+            luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+            const double maximum = std::max(red, std::max(green, blue));
+            const double minimum = std::min(red, std::min(green, blue));
+            const double currentSaturation = maximum <= 0.0001 ? 0.0 :
+                Clamp((maximum - minimum) / maximum, 0.0, 1.0);
+            const double vibranceWeight = 0.25 + (1.0 - currentSaturation) * 0.75;
+            const double colorGain = std::max(0.0, saturationGain *
+                std::max(0.0, 1.0 + vibrance * vibranceWeight * 0.9));
+            red = Sample(encodeLut, luminance + (red - luminance) * colorGain);
+            green = Sample(encodeLut, luminance + (green - luminance) * colorGain);
+            blue = Sample(encodeLut, luminance + (blue - luminance) * colorGain);
+        }
         const auto outputRed = static_cast<uint8_t>(Clamp(red * 255.0 + 0.5, 0.0, 255.0));
         const auto outputGreen = static_cast<uint8_t>(Clamp(green * 255.0 + 0.5, 0.0, 255.0));
         const auto outputBlue = static_cast<uint8_t>(Clamp(blue * 255.0 + 0.5, 0.0, 255.0));

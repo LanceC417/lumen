@@ -9,6 +9,8 @@ import {
 } from '../services/editor/EditorHistoryController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
 import {
+  identityLiveEffects,
+  requiresEditorRasterDraft,
   resolveEditorCanvasInteractiveTransition
 } from '../services/editor/EditorCanvasPresentationMath';
 import { AdjustmentPipelineService } from '../services/render/AdjustmentPipelineService';
@@ -192,7 +194,7 @@ export class EditorDocumentPageController {
     }
   }
 
-  /** 高频滑轨入口：只发布一个标量和约 10Hz 的 64 桶近似直方图，不碰 EditorSession。 */
+  /** 高频滑轨入口：真实草稿保留在控制器中，不将每个触点保存成项目或历史。 */
   previewInteractiveAdjustment(bridge: EditorDocumentPageBridge, controlId: string,
     baseValue: number, value: number, begin: boolean, draftSession?: EditorSession): void {
     const session = draftSession === undefined ? bridge.getSession() : draftSession;
@@ -223,7 +225,9 @@ export class EditorDocumentPageController {
         break;
       }
     }
-    const effects = resolveEditorCanvasInteractiveTransition(
+    const rasterDraft = requiresEditorRasterDraft(controlId);
+    const effects = rasterDraft || AdjustmentPipelineService.fromLayer(selected).toneModelVersion === 2
+      ? identityLiveEffects() : resolveEditorCanvasInteractiveTransition(
       AdjustmentPipelineService.fromLayer(selected),
       selected.brightness === undefined ? 0 : selected.brightness,
       controlId, bridge.preview.interactiveAdjustmentBaseValue, value, hasExactFrame
@@ -253,11 +257,11 @@ export class EditorDocumentPageController {
       live.scaleY = value / 100;
     } else if (controlId === 'layer-rotation') live.rotation = value;
     live.active = true;
-    this.scheduleInteractiveHistogram(bridge);
+    if (!rasterDraft) this.scheduleInteractiveHistogram(bridge);
     if (draftSession !== undefined) this.requestInteractivePreview(bridge);
   }
 
-  /** 松手后保留“旧精确帧 + GPU 增量”，直到新精确帧真正发布，避免中间闪回代理图。 */
+  /** 松手后保留最后完整帧，直到同一像素管线的新帧就绪，避免闪回原图或切换色调算法。 */
   settleInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
     if (!bridge.preview.interactiveAdjustmentActive) return;
     const needsFastRasterFrame = this.interactiveDraftSession !== undefined;
@@ -275,10 +279,10 @@ export class EditorDocumentPageController {
     setTimeout(() => {
       if (bridge.preview.interactiveAdjustmentActive &&
         bridge.preview.interactiveAdjustmentSettling) {
-        // 当前输入事件结束后 @State 会话才稳定可见；此时再释放光学草稿并启动最终帧。
+        // 当前输入事件结束后 @State 会话才稳定可见；此时再释放交互草稿并启动最终帧。
         this.interactiveDraftSession = undefined;
         if (needsFastRasterFrame) {
-          // 镜头、色边和暗角补偿没有可信的 GPU 近似。松手时先用已提交会话生成一张
+          // 色调和光学不能使用编码空间的 GPU 近似。松手时先用已提交会话生成一张
           // 低分辨率真实帧，再静默精确化；避免快速拖动直接等待最终帧而像“没有生效”。
           this.previewCoordinator.requestFastThenFinalAdjustment(this.previewBridge(bridge));
         } else {
@@ -407,6 +411,9 @@ export class EditorDocumentPageController {
         ? bridge.getSession() : this.interactiveDraftSession,
       getHostContext: (): common.Context | undefined => bridge.getContext(),
       getDeviceType: (): 'pc' | 'pad' | 'unknown' => bridge.getDeviceType(),
+      isRasterGestureActive: (layerId: string): boolean => bridge.preview.interactiveAdjustmentActive &&
+        !bridge.preview.interactiveAdjustmentSettling && bridge.preview.interactiveAdjustmentLayerId === layerId &&
+        requiresEditorRasterDraft(bridge.preview.interactiveAdjustmentControlId),
       onCanvasStale: (): void => { bridge.preview.canvasCompositePreviewStale = true; },
       onCanvasStateChanged: (phase, message): void => {
         bridge.preview.canvasPreviewPhase = phase;
@@ -421,6 +428,8 @@ export class EditorDocumentPageController {
         this.publishAdjustmentPreview(bridge, result, signature);
       },
       onAdjustmentRemoved: (layerId: string, removeFile: boolean): void => {
+        if (bridge.preview.interactiveAdjustmentSettling &&
+          bridge.preview.interactiveAdjustmentLayerId === layerId) this.clearInteractiveAdjustment(bridge);
         this.publishAdjustmentPreviewRemoval(bridge, layerId, removeFile);
         this.requestHistogramForSession(bridge, bridge.getSession());
       },
@@ -681,8 +690,10 @@ export class EditorDocumentPageController {
       bridge.chrome.editorStatusMessage = '';
     } else if (bridge.preview.interactiveAdjustmentActive &&
       bridge.preview.interactiveAdjustmentLayerId === result.layerId) {
-      // 草稿精确帧已经对应当前触点，后续请求从这个值继续合并。
-      bridge.preview.interactiveAdjustmentBaseValue = bridge.preview.interactiveAdjustmentValue;
+      // 真实草稿可能略落后于触点；它不叠加 GPU 增量，不能把它错标成当前触点的基线。
+      if (!requiresEditorRasterDraft(bridge.preview.interactiveAdjustmentControlId)) {
+        bridge.preview.interactiveAdjustmentBaseValue = bridge.preview.interactiveAdjustmentValue;
+      }
     }
     if (!result.usedOriginalSource && result.uri !== '') {
       const context = bridge.getContext();
@@ -692,7 +703,11 @@ export class EditorDocumentPageController {
     }
     // 中性结果返回的是无损原片，但画布仍显示已经定向的显示代理；直方图必须与画面同源。
     if (result.usedOriginalSource) {
-      this.requestHistogramForSession(bridge, bridge.getSession(), true);
+      const selected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
+      const displayUri = selected === undefined || selected.displayAssetUri === undefined
+        ? '' : selected.displayAssetUri.trim();
+      // 完成的帧可能落后于触点；不能重新套用当前草稿的非零参数。
+      this.requestHistogram(bridge, displayUri === '' ? result.uri : displayUri);
     } else if (result.histogram !== undefined) {
       this.histogramVersion += 1;
       bridge.preview.histogramBins = result.histogram.bins;
@@ -706,7 +721,7 @@ export class EditorDocumentPageController {
       bridge.preview.histogramHighlightClipping = result.histogram.highlightClippingRatio;
       bridge.preview.histogramBusy = false;
       if (bridge.chrome.showShadowClippingWarning || bridge.chrome.showHighlightClippingWarning) {
-        this.requestHistogramForSession(bridge, bridge.getSession(), true);
+        this.requestHistogram(bridge, result.uri);
       }
     } else {
       this.requestHistogram(bridge, result.uri);

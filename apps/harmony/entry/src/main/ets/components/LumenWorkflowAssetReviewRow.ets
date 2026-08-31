@@ -1,11 +1,12 @@
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { WorkflowAsset } from '../models/LandscapeWorkflow';
+import { workflowWorkbenchQualityPercent } from '../models/WorkflowWorkbenchPresentation';
 import { LumenIcon } from './LumenIcon';
 
 /**
  * 工作流素材复核行。
  *
- * 这里只负责勾选、参考帧、银河角色和纵向排序手势；质量分析、角色规则和资产持久化
+ * 这里只负责勾选、参考帧、银河角色、预览与显式排序；质量分析、角色规则和资产持久化
  * 均由页面/服务完成，防止展示组件悄悄改变工作流契约。
  */
 @Component
@@ -17,6 +18,9 @@ export struct LumenWorkflowAssetReviewRow {
   @Prop milkyWay: boolean = false;
   @Prop milkyWayRoleLabel: string = '';
   @Prop referenceAssetId: string = '';
+  @Prop selected: boolean = false;
+  @Prop busy: boolean = false;
+  onPreview: (assetId: string) => void = () => {};
   onToggleIncluded: (assetId: string) => void = () => {};
   onCycleMilkyWayRole: (assetId: string) => void = () => {};
   onChooseReference: (assetId: string) => void = () => {};
@@ -27,86 +31,73 @@ export struct LumenWorkflowAssetReviewRow {
   }
 
   build() {
-    Row({ space: 10 }) {
-      Button(this.asset.included ? '✓' : '')
-        .width(34)
-        .height(34)
-        .padding(0)
-        .fontSize(LUMEN_METRICS.fontSm)
-        .fontColor(this.asset.included ? this.tokens().accentText : this.tokens().textTertiary)
-        .backgroundColor(this.asset.included ? this.tokens().accent : this.tokens().control)
-        .borderRadius(LUMEN_METRICS.radiusSm)
-        .enabled(this.asset.state === 'available')
-        .onClick(() => this.onToggleIncluded(this.asset.assetId))
-
-      Stack() {
-        if (this.asset.state === 'available' && this.previewUri !== '') {
-          Image(this.previewUri)
-            .width('100%')
-            .height('100%')
-            .objectFit(ImageFit.Cover)
-        } else {
-          LumenIcon({ name: 'layers', iconSize: 20, color: this.tokens().icon })
-        }
-      }
-      .width(46)
-      .height(34)
-      .borderRadius(7)
-      .backgroundColor(this.tokens().layerThumb)
-      .clip(true)
-
-      Column({ space: 3 }) {
-        Text(this.asset.displayName)
+    Column({ space: 8 }) {
+      Row({ space: 9 }) {
+        Button(this.asset.included ? '✓' : '').width(30).height(30).padding(0)
           .fontSize(LUMEN_METRICS.fontSm)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.asset.included ? this.tokens().textPrimary : this.tokens().textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.qualityLabel)
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.tokens().textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-
-      if (this.asset.included) {
-        if (this.milkyWay) {
-          Button(this.milkyWayRoleLabel)
-            .height(32)
-            .padding({ left: 10, right: 10 })
-            .fontSize(LUMEN_METRICS.fontXs)
-            .fontColor(this.asset.assetId === this.referenceAssetId
-              ? this.tokens().textTertiary : this.tokens().textSecondary)
-            .backgroundColor(this.tokens().control)
-            .borderRadius(LUMEN_METRICS.radiusSm)
-            .onClick(() => this.onCycleMilkyWayRole(this.asset.assetId))
+          .fontColor(this.asset.included ? this.tokens().accentText : this.tokens().textTertiary)
+          .backgroundColor(this.asset.included ? this.tokens().accent : this.tokens().control)
+          .borderRadius(8).enabled(!this.busy && this.asset.state === 'available')
+          .accessibilityText(`${this.asset.included ? '排除' : '加入'} ${this.asset.displayName}`)
+          .onClick(() => this.onToggleIncluded(this.asset.assetId))
+        Row({ space: 9 }) {
+          Stack() {
+            if (this.asset.state === 'available' && this.previewUri !== '') {
+              Image(this.previewUri).width('100%').height('100%').objectFit(ImageFit.Cover)
+            } else {
+              LumenIcon({ name: 'layers', iconSize: 20, color: this.tokens().icon })
+            }
+          }.width(54).height(42).borderRadius(7).backgroundColor(this.tokens().layerThumb).clip(true)
+          Column({ space: 4 }) {
+            Text(this.asset.displayName).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+              .fontColor(this.asset.included ? this.tokens().textPrimary : this.tokens().textTertiary)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.asset.pixelWidth > 0 ? `${this.asset.pixelWidth} × ${this.asset.pixelHeight}` : '无法读取尺寸')
+              .fontSize(10).fontColor(this.tokens().textTertiary).maxLines(1)
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.layoutWeight(1).onClick(() => this.onPreview(this.asset.assetId))
+      }.width('100%')
+      if (this.asset.qualityAnalysis?.status === 'analyzed') {
+        Row({ space: 7 }) {
+          Progress({ value: workflowWorkbenchQualityPercent(this.asset.qualityAnalysis?.qualityScore),
+            total: 100, type: ProgressType.Linear }).layoutWeight(1).height(3)
+            .color(this.asset.included ? this.tokens().success : this.tokens().textDisabled)
+          Text(`${workflowWorkbenchQualityPercent(this.asset.qualityAnalysis?.qualityScore)} 分`)
+            .fontSize(10).fontColor(this.tokens().textTertiary)
         }
-        Button(this.referenceAssetId === this.asset.assetId ? '参考帧' : '设为参考')
-          .height(32)
-          .padding({ left: 10, right: 10 })
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.referenceAssetId === this.asset.assetId
-            ? this.tokens().accentText : this.tokens().textSecondary)
-          .backgroundColor(this.referenceAssetId === this.asset.assetId
-            ? this.tokens().accent : this.tokens().control)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .onClick(() => this.onChooseReference(this.asset.assetId))
+        .width('100%')
       }
-      LumenIcon({ name: 'menu', iconSize: 17, color: this.tokens().textTertiary })
+      Text(this.qualityLabel).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .onClick(() => this.onPreview(this.asset.assetId))
+      Row({ space: 5 }) {
+        if (this.asset.included) {
+          Button(this.referenceAssetId === this.asset.assetId ? '参考帧' : '设为参考')
+            .height(30).padding({ left: 8, right: 8 }).fontSize(10)
+            .fontColor(this.referenceAssetId === this.asset.assetId ? this.tokens().accent : this.tokens().textSecondary)
+            .backgroundColor(this.referenceAssetId === this.asset.assetId ? this.tokens().warningBg : this.tokens().control)
+            .borderRadius(7).enabled(!this.busy).onClick(() => this.onChooseReference(this.asset.assetId))
+          if (this.milkyWay) {
+            Button(this.milkyWayRoleLabel).height(30).padding({ left: 8, right: 8 }).fontSize(10)
+              .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control).borderRadius(7)
+              .enabled(!this.busy).onClick(() => this.onCycleMilkyWayRole(this.asset.assetId))
+          }
+        }
+        Blank()
+        Button('↑').width(30).height(30).padding(0).fontSize(14).fontColor(this.tokens().textSecondary)
+          .backgroundColor(this.tokens().control).borderRadius(7).accessibilityText('向前移动素材')
+          .enabled(!this.busy)
+          .onClick(() => this.onMove(this.asset.assetId, -1))
+        Button('↓').width(30).height(30).padding(0).fontSize(14).fontColor(this.tokens().textSecondary)
+          .backgroundColor(this.tokens().control).borderRadius(7).accessibilityText('向后移动素材')
+          .enabled(!this.busy)
+          .onClick(() => this.onMove(this.asset.assetId, 1))
+      }.width('100%')
     }
     .width('100%')
-    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .padding(10)
     .borderRadius(LUMEN_METRICS.radiusSm)
-    .backgroundColor(this.tokens().panelMuted)
-    .gesture(
-      PanGesture({ fingers: 1, direction: PanDirection.Vertical })
-        .onActionEnd((event: GestureEvent) => {
-          if (Math.abs(event.offsetY) > 24) {
-            this.onMove(this.asset.assetId, event.offsetY < 0 ? -1 : 1);
-          }
-        })
-    )
+    .backgroundColor(this.selected ? this.tokens().layerRowActive : this.tokens().panelMuted)
+    .border({ width: 1, color: this.selected ? this.tokens().accent : Color.Transparent })
   }
 }

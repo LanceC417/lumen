@@ -1,4 +1,21 @@
-const RAW_EXTENSIONS: string[] = ['dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'];
+import {
+  isRawCandidateExtension,
+  rawReleaseReady,
+  RAW_CANDIDATE_EXTENSIONS
+} from '../raw/RawFormatPolicy.ts';
+
+const RENDERED_IMAGE_EXTENSIONS: readonly string[] = ['jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff'];
+
+/** 与普通导入共用 RAW 证据门禁；调试工作流不能绕过 RAW 的机型验收。 */
+export function workflowInputExtensions(): string[] {
+  const extensions = RENDERED_IMAGE_EXTENSIONS.slice();
+  if (rawReleaseReady()) extensions.push(...RAW_CANDIDATE_EXTENSIONS);
+  return extensions;
+}
+
+export function workflowInputFileSuffixFilter(): string {
+  return `${rawReleaseReady() ? '图片与 RAW' : '图片'}|${workflowInputExtensions().join(',')}`;
+}
 
 export interface WorkflowFrameDimensions {
   assetId: string;
@@ -17,7 +34,7 @@ export interface WorkflowDimensionMismatch {
 }
 
 export function isWorkflowRawExtension(extension: string): boolean {
-  return RAW_EXTENSIONS.indexOf(extension.trim().toLowerCase()) >= 0;
+  return isRawCandidateExtension(extension);
 }
 
 /** 全景会主动投影到统一画布；其余多帧算法必须在进入执行器前拿到相同像素尺寸。 */

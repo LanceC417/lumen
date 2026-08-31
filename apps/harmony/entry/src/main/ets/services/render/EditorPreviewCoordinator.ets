@@ -45,6 +45,8 @@ export interface EditorPreviewCoordinatorBridge {
   getSession: () => EditorSession;
   getHostContext: () => common.Context | undefined;
   getDeviceType: () => EditorPreviewDeviceType;
+  /** 仅同一仍在拖动的真实像素手势允许展示已完成的较早草稿；松手后严格匹配提交签名。 */
+  isRasterGestureActive?: (layerId: string) => boolean;
   onCanvasStale: () => void;
   onCanvasStateChanged: (phase: EditorCanvasPreviewPhase, message: string) => void;
   onCanvasPublished: (uri: string) => void;
@@ -71,6 +73,8 @@ export class EditorPreviewCoordinator {
   private adjustmentLongestEdges: Map<string, number> = new Map<string, number>();
   private pendingInteractive: boolean = false;
   private pendingFinal: boolean = false;
+  private pendingInteractiveBridge: EditorPreviewCoordinatorBridge | undefined = undefined;
+  private pendingFinalBridge: EditorPreviewCoordinatorBridge | undefined = undefined;
   private canvasTimer: number = -1;
   private canvasVersion: number = 0;
   private canvasToken: CanvasCompositePreviewToken | undefined = undefined;
@@ -195,6 +199,8 @@ export class EditorPreviewCoordinator {
     if (selectedLayer === undefined || !EditorPreviewCoordinator.needsRasterPreview(selectedLayer)) {
       this.pendingInteractive = false;
       this.pendingFinal = false;
+      this.pendingInteractiveBridge = undefined;
+      this.pendingFinalBridge = undefined;
       if (selectedLayer !== undefined) {
         // “重置所有”必须立即撤下旧精确帧，并抢占仍在后台计算的旧参数任务。
         // 否则任务虽会在签名检查处丢弃，画布在此之前却一直停留在重置前的效果。
@@ -205,16 +211,21 @@ export class EditorPreviewCoordinator {
     }
     if (this.adjustmentTokens.get(selectedLayer.id) !== undefined) {
       this.pendingInteractive = false;
+      this.pendingInteractiveBridge = undefined;
       this.pendingFinal = true;
+      this.pendingFinalBridge = bridge;
       return;
     }
     this.pendingInteractive = false;
+    this.pendingInteractiveBridge = undefined;
     this.pendingFinal = true;
+    this.pendingFinalBridge = bridge;
     const profile = resolveAdjustmentRenderProfile(bridge.getDeviceType(), 'settled');
     const effectiveDelay = Math.max(profile.debounceMs, delay);
     this.adjustmentTimer = setTimeout(() => {
       this.adjustmentTimer = -1;
       this.pendingFinal = false;
+      this.pendingFinalBridge = undefined;
       hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'final timer fired');
       void this.renderAdjustment(bridge);
     }, effectiveDelay);
@@ -222,7 +233,11 @@ export class EditorPreviewCoordinator {
 
   requestInteractiveAdjustment(bridge: EditorPreviewCoordinatorBridge): void {
     const selectedLayer = EditorPreviewCoordinator.selectedLayer(bridge.getSession());
-    if (selectedLayer === undefined || !EditorPreviewCoordinator.needsRasterPreview(selectedLayer)) return;
+    // 草稿拖回零值也必须发布中性结果，否则画面会一直保留上一张非中性草稿。
+    if (selectedLayer === undefined || selectedLayer.assetUri.trim() === '') return;
+    this.pendingInteractiveBridge = bridge;
+    this.pendingFinal = false;
+    this.pendingFinalBridge = undefined;
     if (this.adjustmentTimer >= 0) {
       clearTimeout(this.adjustmentTimer);
       this.adjustmentTimer = -1;
@@ -247,8 +262,10 @@ export class EditorPreviewCoordinator {
     const profile = resolveAdjustmentRenderProfile(bridge.getDeviceType(), 'interactive');
     this.geometryTimer = setTimeout(() => {
       this.geometryTimer = -1;
+      const latestBridge = this.pendingInteractiveBridge === undefined ? bridge : this.pendingInteractiveBridge;
       this.pendingInteractive = false;
-      void this.renderAdjustment(bridge, profile.longestEdge);
+      this.pendingInteractiveBridge = undefined;
+      void this.renderAdjustment(latestBridge, profile.longestEdge);
     }, profile.debounceMs);
   }
 
@@ -264,6 +281,7 @@ export class EditorPreviewCoordinator {
     }
     this.cancelAdjustment(selectedLayer.id);
     this.pendingFinal = true;
+    this.pendingFinalBridge = bridge;
     const profile = resolveAdjustmentRenderProfile(bridge.getDeviceType(), 'interactive');
     void this.renderAdjustment(bridge, profile.longestEdge);
   }
@@ -279,6 +297,8 @@ export class EditorPreviewCoordinator {
     }
     this.pendingInteractive = false;
     this.pendingFinal = false;
+    this.pendingInteractiveBridge = undefined;
+    this.pendingFinalBridge = undefined;
     const token = this.adjustmentTokens.get(layerId);
     if (token !== undefined) {
       AdjustmentPreviewService.cancel(token);
@@ -295,6 +315,8 @@ export class EditorPreviewCoordinator {
     this.geometryTimer = -1;
     this.pendingInteractive = false;
     this.pendingFinal = false;
+    this.pendingInteractiveBridge = undefined;
+    this.pendingFinalBridge = undefined;
     this.adjustmentTokens.forEach((token: AdjustmentPreviewToken) => {
       AdjustmentPreviewService.cancel(token);
     });
@@ -356,19 +378,26 @@ export class EditorPreviewCoordinator {
   ): Promise<void> {
     const session = bridge.getSession();
     const layer = EditorPreviewCoordinator.selectedLayer(session);
-    if (layer === undefined || layer.assetUri.trim() === '' || !EditorPreviewCoordinator.needsRasterPreview(layer)) {
+    if (layer === undefined || layer.assetUri.trim() === '' ||
+      (interactiveLongestEdge <= 0 && !EditorPreviewCoordinator.needsRasterPreview(layer))) {
       return;
     }
     const layerId = layer.id;
     const hostContext = bridge.getHostContext();
     if (hostContext === undefined) return;
     if (this.adjustmentTokens.get(layerId) !== undefined) {
-      if (interactiveLongestEdge > 0) this.pendingInteractive = true;
-      else this.pendingFinal = true;
+      if (interactiveLongestEdge > 0) {
+        this.pendingInteractive = true;
+        this.pendingInteractiveBridge = bridge;
+      } else {
+        this.pendingFinal = true;
+        this.pendingFinalBridge = bridge;
+      }
       return;
     }
     const renderSignature = EditorPreviewCoordinator.adjustmentSignature(
       layer, session.document.documentVersion);
+    const renderProjectId = session.document.projectId;
     hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'render start exposure=%{public}s edge=%{public}d',
       String(layer.exposure), interactiveLongestEdge);
     this.adjustmentVersion += 1;
@@ -391,19 +420,31 @@ export class EditorPreviewCoordinator {
         await EditorPreviewCoordinator.releaseResult(result);
         return;
       }
-      const currentSession = bridge.getSession();
+      const latestBridge = this.pendingFinalBridge === undefined
+        ? (this.pendingInteractiveBridge === undefined ? bridge : this.pendingInteractiveBridge)
+        : this.pendingFinalBridge;
+      const currentSession = latestBridge.getSession();
       const currentLayer = EditorPreviewCoordinator.layerById(currentSession, layerId);
       const currentSignature = currentLayer === undefined ? '' : EditorPreviewCoordinator.adjustmentSignature(
         currentLayer, currentSession.document.documentVersion);
-      if (currentLayer !== undefined && currentSignature === renderSignature) {
+      const sameTarget = currentSession.document.projectId === renderProjectId &&
+        currentSession.selectedLayerId === layerId && currentLayer !== undefined &&
+        currentLayer.assetUri === layer.assetUri && currentLayer.displayAssetUri === layer.displayAssetUri;
+      // 手指持续移动会快于像素渲染。如果每张稍早的完整草稿都丢弃，画面会一直
+      // 冻结到松手。只在页面明确确认同一真实手势仍在进行时发布完成帧，队列保留
+      // 最新值继续计算；新手势取消令牌、松手 pendingFinal、项目/源变化均禁止此例外。
+      const canPublishMovingDraft = sameTarget && interactiveLongestEdge > 0 && !this.pendingFinal &&
+        latestBridge.isRasterGestureActive !== undefined && latestBridge.isRasterGestureActive(layerId);
+      if (sameTarget && (currentSignature === renderSignature || canPublishMovingDraft)) {
         hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'publish exact exposure=%{public}s uri=%{public}s',
-          String(currentLayer.exposure), result.uri);
-        bridge.onAdjustmentPublished(result, renderSignature);
+          String(layer.exposure), result.uri);
+        latestBridge.onAdjustmentPublished(result, renderSignature);
       } else if (!this.pendingFinal) {
         hilog.warn(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
           'discard stale exact renderedExposure=%{public}s currentExposure=%{public}s',
           String(layer.exposure), currentLayer === undefined ? 'none' : String(currentLayer.exposure));
         this.pendingInteractive = true;
+        this.pendingInteractiveBridge = latestBridge;
         await EditorPreviewCoordinator.releaseResult(result);
       } else {
         await EditorPreviewCoordinator.releaseResult(result);
@@ -422,13 +463,23 @@ export class EditorPreviewCoordinator {
       if (this.adjustmentTokens.get(layerId) === token) {
         this.adjustmentTokens.delete(layerId);
         this.adjustmentLongestEdges.delete(layerId);
-      }
-      if (bridge.getSession().selectedLayerId === layerId && this.pendingFinal) {
-        this.pendingFinal = false;
-        this.requestFinalAdjustment(bridge, 0);
-      } else if (bridge.getSession().selectedLayerId === layerId && this.pendingInteractive) {
-        this.pendingInteractive = false;
-        this.requestInteractiveAdjustment(bridge);
+        // 取消后的旧 Promise 仍会进入 finally，但它不再拥有队列。只有当前令牌
+        // 可以消费待办；待办使用最新请求方的会话桥，不能把旧草稿当成松手提交。
+        if (this.pendingFinal && this.pendingFinalBridge !== undefined) {
+          const finalBridge = this.pendingFinalBridge;
+          if (finalBridge.getSession().selectedLayerId === layerId) {
+            this.pendingFinal = false;
+            this.pendingFinalBridge = undefined;
+            this.requestFinalAdjustment(finalBridge, 0);
+          }
+        } else if (this.pendingInteractive && this.pendingInteractiveBridge !== undefined) {
+          const interactiveBridge = this.pendingInteractiveBridge;
+          if (interactiveBridge.getSession().selectedLayerId === layerId) {
+            this.pendingInteractive = false;
+            this.pendingInteractiveBridge = undefined;
+            this.requestInteractiveAdjustment(interactiveBridge);
+          }
+        }
       }
     }
   }

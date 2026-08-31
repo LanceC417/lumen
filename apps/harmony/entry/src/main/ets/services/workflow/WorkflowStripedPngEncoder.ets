@@ -166,7 +166,7 @@ export class WorkflowStripedPngEncoder {
     while (completed < target.length) {
       const remaining = target.length - completed;
       const buffer = new ArrayBuffer(remaining);
-      const read = fileIo.readSync(fd, buffer, { offset: 0, length: remaining });
+      const read = fileIo.readSync(fd, buffer, { length: remaining });
       if (read <= 0) {
         throw new Error('RGBA 原始文件提前结束');
       }

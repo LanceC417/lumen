@@ -1,14 +1,22 @@
 import { common } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
+import { fileIo, statfs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import {
   WorkflowExecutionEnvelope,
   WorkflowJob
 } from '../../models/LandscapeWorkflow';
 import { WorkflowJobService } from './WorkflowJobService';
+import {
+  estimateWorkflowDiskBudget,
+  evaluateWorkflowDiskBudget,
+  formatWorkflowDiskBytes,
+  WorkflowDiskBudget,
+  WorkflowDiskFrame
+} from './WorkflowDiskBudgetMath';
+import { hasCompleteWorkflowPngEnvelope } from './WorkflowPngIntegrityMath';
 
 const OUTPUT_DIRECTORY_NAME: string = 'lumen-workflow-outputs';
-const LOCAL_RASTER_CHECKPOINT_VERSION: string = 'local-raster-v4-similarity-striped-24mp';
+const LOCAL_RASTER_CHECKPOINT_VERSION: string = 'local-raster-v6-file-position';
 
 /**
  * 可持久化的本地工作流运行状态。
@@ -65,6 +73,85 @@ export class WorkflowStopSignal extends Error {
  * 单独维护暂停、恢复、取消和磁盘错误处理。
  */
 export class WorkflowExecutionRuntimeService {
+  private static diskReservations: Map<string, number> = new Map<string, number>();
+
+  /** 领取任务后、像素解码前预检；仅保留预算，不删除输入、不通过偷偷缩图规避不足。 */
+  static preflightDiskBudget(context: common.Context, envelope: WorkflowExecutionEnvelope,
+    state: EngineCheckpointState): void {
+    const frames: WorkflowDiskFrame[] = [];
+    for (const asset of envelope.assetSet.assets) {
+      frames.push({
+        assetId: asset.assetId, width: asset.pixelWidth, height: asset.pixelHeight,
+        milkyWayRole: asset.milkyWayRole
+      });
+    }
+    let budget: WorkflowDiskBudget;
+    try {
+      budget = estimateWorkflowDiskBudget({
+        workflowKind: envelope.task.workflowKind, frames, referenceAssetId: envelope.task.referenceAssetId,
+        hdrMergeMode: envelope.task.parameters.hdrMergeMode,
+        timelapseOutputFormat: envelope.task.parameters.timelapseOutputFormat,
+        timelapseFramesPerSecond: envelope.task.parameters.timelapseFramesPerSecond,
+        reusableTimelapseFrames: WorkflowExecutionRuntimeService.reusableTimelapseFrameCount(envelope, state)
+      });
+    } catch (_error) {
+      throw new WorkflowExecutionError(
+        'WORKFLOW_STORAGE_ESTIMATE_FAILED', '素材尺寸或输出参数不足以安全估算存储空间，请重新校验素材后重试', true
+      );
+    }
+    let freeBytes: number;
+    try {
+      freeBytes = statfs.getFreeSizeSync(context.filesDir);
+      if (!Number.isSafeInteger(freeBytes) || freeBytes < 0) throw new Error('Invalid free size');
+    } catch (_error) {
+      throw new WorkflowExecutionError(
+        'WORKFLOW_STORAGE_STATUS_UNAVAILABLE', '无法读取设备剩余存储空间，尚未开始解码；请检查存储状态后重试', true
+      );
+    }
+    let reservedBytes = 0;
+    WorkflowExecutionRuntimeService.diskReservations.forEach((bytes: number, jobId: string): void => {
+      if (jobId !== envelope.job.jobId) reservedBytes += bytes;
+    });
+    const decision = evaluateWorkflowDiskBudget(budget.requiredAdditionalBytes, freeBytes, reservedBytes);
+    if (!decision.sufficient) {
+      throw new WorkflowExecutionError(
+        'WORKFLOW_DISK_SPACE_LOW',
+        `${envelope.contract.displayName}预计额外需要 ${formatWorkflowDiskBytes(budget.requiredAdditionalBytes)}` +
+        `（含 ${formatWorkflowDiskBytes(budget.safetyBytes)} 安全余量）；` +
+        `当前可用 ${formatWorkflowDiskBytes(decision.availableBytes)}` +
+        `${reservedBytes > 0 ? '（已预留其他运行任务所需空间）' : ''}，` +
+        `还差 ${formatWorkflowDiskBytes(decision.shortageBytes)}。请减少参与帧数或释放空间后重试，原素材未改动。`,
+        true
+      );
+    }
+    WorkflowExecutionRuntimeService.diskReservations.set(envelope.job.jobId, budget.requiredAdditionalBytes);
+  }
+
+  static releaseDiskBudget(jobId: string): void {
+    WorkflowExecutionRuntimeService.diskReservations.delete(jobId);
+  }
+
+  private static reusableTimelapseFrameCount(envelope: WorkflowExecutionEnvelope,
+    state: EngineCheckpointState): number {
+    if (envelope.task.workflowKind !== 'timelapse' || state.width <= 0 || state.height <= 0) return 0;
+    let reusable = 0;
+    for (let index = 0; index < envelope.assetSet.assets.length; index += 1) {
+      const path = `${state.outputDirectory}/frame-${(index + 1).toString().padStart(6, '0')}.png`;
+      try {
+        if (!fileIo.accessSync(path)) continue;
+        const size = fileIo.statSync(path).size;
+        if (size >= 57 && hasCompleteWorkflowPngEnvelope(
+          WorkflowExecutionRuntimeService.readExactBytes(path, 0, 33),
+          WorkflowExecutionRuntimeService.readExactBytes(path, size - 12, 12),
+          size, state.width, state.height
+        )) reusable += 1;
+      } catch (_error) {
+        // 损坏或未完成帧不提供预算抵扣，后续会重新渲染。
+      }
+    }
+    return reusable;
+  }
+
   static restoreOrCreateState(context: common.Context,
     envelope: WorkflowExecutionEnvelope): EngineCheckpointState {
     const checkpointJson = envelope.job.checkpoint.engineStateJson;
@@ -74,7 +161,9 @@ export class WorkflowExecutionRuntimeService {
         const belongsToCurrentJob = restored.outputDirectory !== undefined &&
           restored.outputDirectory !== '' && restored.algorithm === envelope.task.workflowKind &&
           restored.detail === LOCAL_RASTER_CHECKPOINT_VERSION &&
-          restored.outputDirectory.indexOf(`${context.filesDir}/${OUTPUT_DIRECTORY_NAME}/`) === 0;
+          restored.outputDirectory.indexOf(
+            `${context.filesDir}/${OUTPUT_DIRECTORY_NAME}/${envelope.job.jobId}-attempt-`
+          ) === 0;
         if (belongsToCurrentJob) {
           WorkflowExecutionRuntimeService.ensureDirectory(restored.outputDirectory);
           return restored;
@@ -185,7 +274,8 @@ export class WorkflowExecutionRuntimeService {
       let completed = 0;
       while (completed < length) {
         const buffer = new ArrayBuffer(length - completed);
-        const read = fileIo.readSync(source.fd, buffer, { offset: 0, length: buffer.byteLength });
+        // lseek 已设置文件位置；省略 offset，避免平台将显式 0 当作文件起点覆盖 seek。
+        const read = fileIo.readSync(source.fd, buffer, { length: buffer.byteLength });
         if (read <= 0) {
           throw new WorkflowExecutionError('SCRATCH_READ_FAILED', '原始条带文件提前结束', true);
         }

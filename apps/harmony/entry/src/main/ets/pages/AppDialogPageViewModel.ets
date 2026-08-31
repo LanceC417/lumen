@@ -37,7 +37,7 @@ export class AppDialogPageViewModel {
     selection: SelectionPageState): boolean {
     return feedback.showFeedbackDialog || shell.showContextualFailureDialog || shell.showServiceStatusDialog ||
       shell.showNewCanvasDialog || raw.showRawDevelopmentDialog || shell.showLeaveProjectDialog ||
-      project.pendingDeleteProjectId !== '' || workflow.selectedWorkflowKind !== '' || workflow.showDeepSpaceInfo ||
+      project.pendingDeleteProjectId !== '' || workflow.selectedWorkflowKind !== '' || workflow.workflowWorkbenchJobId !== '' || workflow.showDeepSpaceInfo ||
       layerCreation.generalLayerDialogMode !== '' || exportState.showExportDialog ||
       exportState.showExportDeliveryDialog || chrome.showAdjustmentPresetDialog || mask.showLayerMaskDialog ||
       repair.showLocalRepairDialog || sourceFrame.showSourceFrameBrushDialog || batch.showBatchExportDialog ||
@@ -68,6 +68,7 @@ export class AppDialogPageViewModel {
     if (workflow.showTemporalCandidateDialog) return 'temporal-candidate';
     if (workflow.showDeepSpaceInfo) return 'deep-space-info';
     if (workflow.selectedWorkflowKind !== '') return 'workflow-start';
+    if (workflow.workflowWorkbenchJobId !== '') return 'workflow-run';
     if (shell.showLeaveProjectDialog) return 'leave-project';
     if (raw.showRawDevelopmentDialog) return 'raw-development';
     if (shell.showNewCanvasDialog) return 'new-canvas';

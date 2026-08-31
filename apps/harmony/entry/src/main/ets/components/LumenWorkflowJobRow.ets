@@ -21,6 +21,7 @@ export struct LumenWorkflowJobRow {
   onSaveSequence: () => void = () => {};
   onSaveImage: () => void = () => {};
   onOpenProject: () => void = () => {};
+  onOpenWorkbench: () => void = () => {};
   onResume: () => void = () => {};
   onPause: () => void = () => {};
   onCancel: () => void = () => {};
@@ -66,13 +67,16 @@ export struct LumenWorkflowJobRow {
           .fontColor(this.tokens().textTertiary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text('查看工作台 →').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accent)
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      .accessibilityText(`${this.title}，${this.statusLabel}，打开工作台`)
+      .onClick(() => this.onOpenWorkbench())
 
       if (this.job.status === 'succeeded') {
         if (this.hasTemporalCandidates) {
-          this.actionButton('检查候选', false, true, this.onInspectCandidates)
+          this.actionButton('检查候选', false, !this.deliveryBusy, this.onInspectCandidates)
         }
         if (this.hasVideo) {
           this.actionButton(this.deliveryBusy ? '保存中' : '保存视频', true, !this.deliveryBusy, this.onSaveVideo)
@@ -84,15 +88,6 @@ export struct LumenWorkflowJobRow {
         } else {
           this.actionButton('打开', true, true, this.onOpenProject)
         }
-        Button('•••')
-          .width(34)
-          .height(34)
-          .padding(0)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(this.tokens().textSecondary)
-          .backgroundColor(this.tokens().control)
-          .borderRadius(LUMEN_METRICS.radiusSm)
-          .bindMenu(this.menuItems, { placement: Placement.BottomRight })
       } else if (this.canResume) {
         this.actionButton('继续', false, true, this.onResume)
       }
@@ -107,6 +102,21 @@ export struct LumenWorkflowJobRow {
           .backgroundColor(this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm)
           .onClick(() => this.onCancel())
+      }
+      if (this.menuItems.length > 0 && !this.deliveryBusy && this.job.status !== 'running' &&
+        this.job.status !== 'queued' && this.job.status !== 'validating' &&
+        this.job.status !== 'pause-requested' && this.job.status !== 'cancel-requested') {
+        Button('•••')
+          .width(34)
+          .height(34)
+          .padding(0)
+          .fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.tokens().textSecondary)
+          .backgroundColor(this.tokens().control)
+          .borderRadius(LUMEN_METRICS.radiusSm)
+          .accessibilityText('任务操作与错误详情')
+          .enabled(!this.deliveryBusy)
+          .bindMenu(this.menuItems, { placement: Placement.BottomRight })
       }
     }
     .width('100%')

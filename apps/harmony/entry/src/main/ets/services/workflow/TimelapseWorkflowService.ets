@@ -31,7 +31,6 @@ import {
   analyzeTimelapseFrames,
   createTimelapseBrightnessTrend,
   describeTimelapseSafeCrop,
-  measureCentralLuminance,
   measureTimelapseSharpness,
   TimelapseAnalysisInput
 } from './TimelapseAnalysisMath';
@@ -50,6 +49,7 @@ import {
 } from './WorkflowRasterService';
 import { WorkflowJobService } from './WorkflowJobService';
 import { WORKFLOW_MAX_SOURCE_PIXELS } from './WorkflowStripeMath';
+import { timelapseExposureCorrection, timelapseVideoProgressWatermark } from './TimelapseRenderMath';
 
 const MAX_SINGLE_IMAGE_PIXELS: number = WORKFLOW_MAX_SOURCE_PIXELS;
 // 调色和天空蒙版按行协作，确保长序列渲染期间暂停、取消与触控仍能被及时处理。
@@ -107,9 +107,12 @@ export class TimelapseWorkflowService {
     const sharpness: number[] = [];
     for (let index = 0; index < prepared.thumbnails.length; index += 1) {
       const thumbnail = prepared.thumbnails[index];
-      luminances.push(Math.max(0.001, measureCentralLuminance(
-        thumbnail.pixels, thumbnail.width, thumbnail.height, luminanceRoiPercent
-      )));
+      if (thumbnail.linearRoiMean === undefined) {
+        throw new WorkflowExecutionError(
+          'TIMELAPSE_LINEAR_METERING_MISSING', '延时线性测光数据缺失，请重新读取素材', true
+        );
+      }
+      luminances.push(Math.max(0.0001, thumbnail.linearRoiMean));
       sharpness.push(measureTimelapseSharpness(thumbnail.pixels, thumbnail.width, thumbnail.height));
       await WorkflowExecutionRuntimeService.report(
         context, envelope, 'analyze', prepared.thumbnails.length + index + 1, prepared.thumbnails.length * 2,
@@ -192,11 +195,11 @@ export class TimelapseWorkflowService {
     for (let outputIndex = 0; outputIndex < renderSourceIndices.length; outputIndex += 1) {
       const sourceIndex = renderSourceIndices[outputIndex];
       const fraction = prepared.descriptors.length <= 1 ? 0 : sourceIndex / (prepared.descriptors.length - 1);
-      const deflicker = 1 + (selectedBrightnessTrend[outputIndex].correction - 1) * deflickerStrength;
       const grade = interpolateTimelapseKeyframe(keyframes, fraction);
       grades.push(grade);
-      const keyframeTrend = Math.pow(2, grade.exposureEv);
-      corrections.push(Math.max(0.25, Math.min(4, deflicker * keyframeTrend)));
+      corrections.push(timelapseExposureCorrection(
+        selectedBrightnessTrend[outputIndex].correction, deflickerStrength, grade.exposureEv
+      ));
     }
     await WorkflowExecutionRuntimeService.report(
       context, envelope, 'deflicker', corrections.length, corrections.length,
@@ -213,14 +216,7 @@ export class TimelapseWorkflowService {
       const framePath = `${state.outputDirectory}/frame-${WorkflowRasterService.padNumber(index + 1, 6)}.png`;
       const sourceIndex = renderSourceIndices[index];
       const descriptor = prepared.descriptors[sourceIndex];
-      let needsRender = true;
-      if (fileIo.accessSync(framePath)) {
-        try {
-          needsRender = fileIo.statSync(framePath).size <= 0;
-        } catch (_error) {
-          needsRender = true;
-        }
-      }
+      const needsRender = !WorkflowRasterService.canReuseCompletedPng(framePath, crop.width, crop.height);
       if (needsRender) {
         const frame = await WorkflowRasterService.decodeRaster(descriptor, descriptor.width, descriptor.height);
         const corrected = await TimelapseWorkflowService.renderDeflickeredFrame(
@@ -329,8 +325,11 @@ export class TimelapseWorkflowService {
 
     const cancelToken: TimelapseVideoCancelToken = { cancelled: false };
     let progressFailureMessage = '';
-    let lastReportedProgress = -1;
     const totalVideoUnits = records.length * 3 + 2;
+    const currentCheckpoint = WorkflowJobService.loadJob(context, envelope.job.jobId)?.checkpoint;
+    let lastReportedProgress = timelapseVideoProgressWatermark(
+      currentCheckpoint?.phase ?? '', currentCheckpoint?.completedUnits ?? 0, totalVideoUnits
+    );
     const reportStride = Math.max(1, Math.floor(totalVideoUnits / 25));
     const stopPollTimer = setInterval(() => {
       try {

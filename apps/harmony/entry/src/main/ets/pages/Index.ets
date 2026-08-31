@@ -14,12 +14,6 @@ import {
   LumenEditorAdjustmentPanel,
   LumenEditorAdjustmentValues
 } from '../components/LumenEditorAdjustmentPanel';
-import { LumenStandardRecipeNumberId } from '../components/LumenWorkflowRecipeControls';
-import {
-  LumenTimelapseGradeField,
-  LumenTimelapseRecipeNumberId
-} from '../components/LumenTimelapseRecipeControls';
-import { LumenPanoramaCoordinateField } from '../components/LumenPanoramaRecipeControls';
 import {
   LumenLayerMaskAction,
   LumenLayerMaskDialog,
@@ -39,7 +33,7 @@ import {
   LumenEditorExportDraft
 } from '../components/LumenEditorExportDialog';
 import { LumenEditorLayersPanel } from '../components/LumenEditorLayersPanel';
-import { LumenWorkflowStartDialog } from '../components/LumenWorkflowStartDialog';
+import { LumenWorkflowTakeoverPanel } from '../components/LumenWorkflowTakeoverPanel';
 import { LumenEditorTopBar } from '../components/LumenEditorTopBar';
 import { LumenEditorHistoryPanel } from '../components/LumenEditorHistoryPanel';
 import {
@@ -131,7 +125,10 @@ import { RawOutputFormat } from '../models/RawOutputContracts';
 import { rawReleaseReady } from '../services/raw/RawFormatPolicy';
 import { CanvasExportFormat } from '../services/render/CanvasExportService';
 import { OutputColorProfile } from '../services/render/ColorProfileMath';
-import { workflowDialogDescription, workflowSelectedResult } from '../services/workflow/WorkflowPresentationMath';
+import { WorkflowJobService } from '../services/workflow/WorkflowJobService';
+import { WorkflowStartPageSection } from './WorkflowStartPageSection';
+import { WorkflowRunPageSection } from './WorkflowRunPageSection';
+import { WorkflowWorkbenchPageBridge, WorkflowWorkbenchPageController } from './WorkflowWorkbenchPageController';
 import { WorkflowManualTakeoverResult } from '../services/workflow/WorkflowManualTakeoverService';
 import { LayerDisplayItem, LUMEN_APP_VERSION, MAX_EDITOR_HISTORY_STEPS } from './IndexPageContracts';
 import {
@@ -501,7 +498,7 @@ struct Index {
       getExternalInboxUris: (): string[] => this.externalEntryPageController.workflowUris(),
       clearExternalReceipt: (): void => this.externalEntryPageController.clearWorkflowReceipt(),
       gateWorkflow: (): boolean => this.presentGateDecision(
-        FeatureGateService.fullWorkflow(this.shellState.remoteAccessState)
+        FeatureGateService.landscapeWorkflow(this.shellState.remoteAccessState)
       ),
       importRaw: (): Promise<void> => this.importPageController.raw(this.importPageBridge()),
       updateSession: (session: EditorSession, recordHistory?: boolean): void =>
@@ -671,8 +668,8 @@ struct Index {
         this.projectPageController.refresh(this.projectPageBridge(), silent === true),
       repairRawCovers: (): Promise<void> =>
         this.projectPageController.repairMissingRawCovers(this.projectPageBridge()),
-      restoreProject: (projectId: string): boolean =>
-        this.projectPageController.restore(this.projectPageBridge(), projectId),
+      restoreProject: (projectId: string, preferredLayerId?: string): boolean =>
+        this.projectPageController.restore(this.projectPageBridge(), projectId, preferredLayerId),
       saveProject: (silent?: boolean): Promise<void> =>
         this.projectPageController.save(this.projectPageBridge(), silent === true),
       prepareRawDisplay: (sourceUri: string, fileName: string): Promise<void> =>
@@ -698,8 +695,10 @@ struct Index {
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
       getSession: (): EditorSession => this.editorSession,
       gateWorkflow: (): boolean => this.presentGateDecision(
-        FeatureGateService.fullWorkflow(this.shellState.remoteAccessState)
+        FeatureGateService.landscapeWorkflow(this.shellState.remoteAccessState)
       ),
+      openWorkbench: (job: WorkflowJob): void => WorkflowWorkbenchPageController.open(
+        this.getUIContext().getHostContext(), this.workflowState, job),
       saveCurrentProject: (): Promise<void> => this.projectPageController.save(this.projectPageBridge(), true),
       refreshProjects: (): void => this.projectPageController.refresh(this.projectPageBridge()),
       updateSession: (session: EditorSession, recordHistory?: boolean): void =>
@@ -727,8 +726,10 @@ struct Index {
     return {
       state: this.workflowState,
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
-      openProject: (projectId: string): void => { this.editorProjectLifecycleController.openProject(
-        this.editorProjectLifecycleBridge(), projectId); },
+      openWorkbench: (job: WorkflowJob): void => WorkflowWorkbenchPageController.open(
+        this.getUIContext().getHostContext(), this.workflowState, job),
+      openProject: (projectId: string, preferredLayerId?: string): boolean => this.editorProjectLifecycleController.openProject(
+        this.editorProjectLifecycleBridge(), projectId, preferredLayerId),
       openTemporal: (job: WorkflowJob): void =>
         this.workflowReviewResultController.openTemporal(this.workflowReviewResultBridge(), job),
       openTimelapse: (job: WorkflowJob): void =>
@@ -904,12 +905,33 @@ struct Index {
   }
 
   /** 候选轨迹与延时坏帧复核通过工作流任务控制器建立独立重算任务。 */
+  private workflowWorkbenchPageBridge(): WorkflowWorkbenchPageBridge {
+    return {
+      state: this.workflowState,
+      presentations: () => this.workflowHomePageController.presentations(this.workflowHomePageBridge()),
+      homeAction: (id: LumenHomeJobActionId, job: WorkflowJob): void =>
+        this.workflowHomePageController.handleAction(this.workflowHomePageBridge(), id, job),
+      hasTimelapseReview: (job: WorkflowJob): boolean => this.workflowReviewResultController.hasTimelapseManifest(job),
+      openTimelapseReview: (job: WorkflowJob): void =>
+        this.workflowReviewResultController.openTimelapse(this.workflowReviewResultBridge(), job),
+      editRecipe: (job: WorkflowJob): void => this.workflowStartPageController.editRecipe(this.workflowStartPageBridge(), job)
+    };
+  }
+
+  private openSelectedWorkflowWorkbench(): void {
+    const context = this.getUIContext().getHostContext();
+    const id = EditorPageQuery.layer(this.editorSession, this.editorSession.selectedLayerId)?.sourceWorkflowJobId;
+    if (context === undefined || id === undefined) return;
+    const job = WorkflowJobService.loadJob(context, id);
+    if (job !== undefined) WorkflowWorkbenchPageController.open(context, this.workflowState, job);
+  }
+
   private workflowReviewResultBridge(): WorkflowReviewResultBridge {
     return {
       state: this.workflowState,
       getContext: (): common.Context | undefined => this.getUIContext().getHostContext(),
       gateWorkflow: (): boolean => this.presentGateDecision(
-        FeatureGateService.fullWorkflow(this.shellState.remoteAccessState)
+        FeatureGateService.landscapeWorkflow(this.shellState.remoteAccessState)
       ),
       refreshJobs: (): void => this.workflowJobPageController.refresh(this.workflowJobPageBridge()),
       executeJob: (jobId: string): Promise<void> =>
@@ -1279,7 +1301,7 @@ struct Index {
       newCanvas: this.shellState.showNewCanvasDialog,
       deleteProject: this.projectState.pendingDeleteProjectId !== '',
       editorToolDialog: this.shellState.showCommandPalette || this.maskState.showLayerMaskDialog || this.selectionState.showSelectionBrushDialog || this.repairState.showLocalRepairDialog || this.sourceFrameState.showSourceFrameBrushDialog || this.chromeState.showAdjustmentPresetDialog || this.chromeState.showLutDialog || this.chromeState.showParameterSyncDialog,
-      businessDialog: this.workflowState.selectedWorkflowKind !== '' || this.layerCreationState.generalLayerDialogMode !== '',
+      businessDialog: this.workflowState.selectedWorkflowKind !== '' || this.workflowState.workflowWorkbenchJobId !== '' || this.workflowState.showTemporalCandidateDialog || this.workflowState.showTimelapseReviewDialog || this.layerCreationState.generalLayerDialogMode !== '',
       historyPanel: this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
     });
     if (action === 'cancel-raw') this.rawDevelopmentPageController.cancel(this.rawDevelopmentPageBridge());
@@ -1295,8 +1317,11 @@ struct Index {
     else if (action === 'close-editor-tool') AppDialogPageViewModel.dismissEditorTools(this.shellState, this.chromeState, this.maskState, this.repairState, this.sourceFrameState, this.selectionState);
     else if (action === 'close-history') this.chromeState.editorHistoryVisible = false;
     else if (action === 'close-business-dialog') {
-      this.workflowState.selectedWorkflowKind = '';
-      this.layerCreationState.generalLayerDialogMode = '';
+      if (this.workflowState.showTimelapseReviewDialog) this.workflowReviewResultController.resetTimelapse(this.workflowState);
+      else if (this.workflowState.showTemporalCandidateDialog) this.workflowReviewResultController.resetTemporal(this.workflowState);
+      else if (this.workflowState.selectedWorkflowKind !== '') this.workflowStartPageController.cancelDialog(this.workflowStartPageBridge());
+      else if (this.workflowState.workflowWorkbenchJobId !== '') WorkflowWorkbenchPageController.close(this.workflowState);
+      else this.layerCreationState.generalLayerDialogMode = '';
     } else if (action === 'open-home') {
       this.cancelCropDraft(false);
       this.editorProjectLifecycleController.openHome(this.editorProjectLifecycleBridge());
@@ -1347,7 +1372,15 @@ struct Index {
       else if (this.activeGlobalDialog() === 'raw-development') this.rawDevelopmentDialog()
       else if (this.activeGlobalDialog() === 'leave-project') this.leaveProjectDialog()
       else if (this.activeGlobalDialog() === 'general-layer') this.generalLayerDialog()
-      else if (this.activeGlobalDialog() === 'workflow-start') this.workflowStartDialog()
+      else if (this.activeGlobalDialog() === 'workflow-start') {
+        WorkflowStartPageSection({ state: this.workflowState, isDarkMode: this.isDarkMode,
+          viewportWidth: this.chromeState.viewportWidth, viewportHeight: this.chromeState.viewportHeight,
+          bridgeProvider: (): WorkflowStartPageBridge => this.workflowStartPageBridge() })
+      } else if (this.activeGlobalDialog() === 'workflow-run') {
+        WorkflowRunPageSection({ state: this.workflowState, isDarkMode: this.isDarkMode,
+          viewportWidth: this.chromeState.viewportWidth, viewportHeight: this.chromeState.viewportHeight,
+          bridgeProvider: (): WorkflowWorkbenchPageBridge => this.workflowWorkbenchPageBridge() })
+      }
       else if (this.activeGlobalDialog() === 'deep-space-info') this.deepSpaceInfoDialog()
       else if (this.activeGlobalDialog() === 'temporal-candidate') this.temporalCandidateDialog()
       else if (this.activeGlobalDialog() === 'timelapse-review') this.timelapseReviewDialog()
@@ -1439,7 +1472,8 @@ struct Index {
       this.chromeState,
       this.previewState,
       frame.fitScale, frame.centerOffsetX, frame.centerOffsetY,
-      this.workflowTakeoverPageController.hasRecipe(this.workflowTakeoverPageBridge())
+      this.workflowTakeoverPageController.hasRecipe(this.workflowTakeoverPageBridge()),
+      this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge()) !== undefined
     );
   }
 
@@ -1671,6 +1705,8 @@ struct Index {
       isDarkMode: this.isDarkMode,
       section: this.chromeState.editorAdjustSection,
       curveChannel: this.chromeState.editorCurveChannel,
+      toneModelVersion: EditorSessionService.getLayerAdjustments(this.editorSession,
+        this.editorSession.selectedLayerId).toneModelVersion ?? 1,
       hslChannel: this.chromeState.editorHslChannel,
       gradingZone: this.chromeState.editorColorGradingZone,
       locked: EditorPageQuery.layerLocked(this.editorSession, this.editorSession.selectedLayerId),
@@ -1715,7 +1751,9 @@ struct Index {
       layerScaleValue: EditorPageQuery.selectedNumber(this.editorSession, 'scalePercent'), layerRotationValue: EditorPageQuery.selectedNumber(this.editorSession, 'rotation'),
       values: this.editorAdjustmentPanelValues(),
       onSelectSection: (section: string) => { this.chromeState.editorAdjustSection = section; },
-      onSelectCurveChannel: (channel: string) => { this.chromeState.editorCurveChannel = channel; }, onSelectHslChannel: (channel: string) => { this.chromeState.editorHslChannel = channel; },
+      onSelectCurveChannel: (channel: string) => { this.chromeState.editorCurveChannel = channel; this.chromeState.editorAdjustmentUiNonce += 1; }, onSelectHslChannel: (channel: string) => { this.chromeState.editorHslChannel = channel; },
+      onConstrainValue: (id: LumenAdjustmentControlId, value: number) => this.editorAdjustmentPageController.constrainValue(this.editorAdjustmentPageBridge(), id, value),
+      onUpgradeToneModel: () => this.editorAdjustmentPageController.upgradeToneModel(this.editorAdjustmentPageBridge()),
       onSelectGradingZone: (zone: string) => { this.chromeState.editorColorGradingZone = zone; },
       onValueChange: (id: LumenAdjustmentControlId, value: number) => {
         if (this.chromeState.editorDockGroup === 'crop') this.ensureCropDraft();
@@ -1732,11 +1770,13 @@ struct Index {
         if (this.chromeState.editorDockGroup === 'crop' && this.cropDraftBase !== undefined) {
           this.requestSelectedAdjustmentPreview(0);
         } else {
-          this.editorAdjustmentPageController.commit(this.editorAdjustmentPageBridge(), id, rasterPreviewOnCommit);
+          this.editorAdjustmentPageController.commit(this.editorAdjustmentPageBridge(), id, rasterPreviewOnCommit,
+            this.previewState.interactiveAdjustmentActive);
         }
         this.editorDocumentPageController.settleInteractiveAdjustment(this.editorDocumentPageBridge());
       },
       onInteractivePreview: () => this.editorAdjustmentPageController.requestInteractive(this.editorAdjustmentPageBridge()),
+      onFinishLivePreview: () => this.editorDocumentPageController.settleInteractiveAdjustment(this.editorDocumentPageBridge()),
       onPreviewUnadjusted: (visible: boolean) => { this.previewState.previewUnadjustedColor = visible; },
       onToggleShadowClippingWarning: () => { this.chromeState.showShadowClippingWarning =
         !this.chromeState.showShadowClippingWarning; },
@@ -1781,6 +1821,24 @@ struct Index {
       .width('100%').height(58).padding({ left: 16, right: 10 }).border({ width: { bottom: 1 }, color: this.themeTokens().divider })
       Scroll() {
         Column() {
+          if (this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge()) !== undefined) {
+            LumenWorkflowTakeoverPanel({ isDarkMode: this.isDarkMode,
+              title: this.workflowTakeoverPageController.title(this.workflowTakeoverPageBridge()),
+              guidance: this.workflowTakeoverPageController.guidance(this.workflowTakeoverPageBridge()),
+              diagnosticsVisible: this.workflowTakeoverPageController.diagnosticsVisible(this.workflowTakeoverPageBridge()),
+              supportsSourceBrush: this.sourceFrameBrushController.supports(this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge())),
+              busy: this.workflowState.workflowInFlight || this.maskState.layerMaskBusy || this.repairState.localRepairBusy || this.sourceFrameState.sourceFrameBrushBusy,
+              maskLabel: this.workflowTakeoverPageController.maskActionLabel(this.workflowTakeoverPageBridge()),
+              onPrepare: (): void => { void this.workflowTakeoverPageController.prepare(this.workflowTakeoverPageBridge()); },
+              onToggleDiagnostics: (): void => this.workflowTakeoverPageController.toggleDiagnostics(this.workflowTakeoverPageBridge()),
+              onSourceBrush: (): void => { void this.sourceFrameBrushController.open(this.sourceFrameBrushBridge()); },
+              onEditMask: (): void => { void this.workflowTakeoverPageController.editMask(this.workflowTakeoverPageBridge()); },
+              onHeal: (): void => { void this.workflowTakeoverPageController.openRepair(this.workflowTakeoverPageBridge(), 'heal'); },
+              onClone: (): void => { void this.workflowTakeoverPageController.openRepair(this.workflowTakeoverPageBridge(), 'clone'); },
+              onReopenRecipe: (): void => this.workflowStartPageController.reopenSelectedRecipe(this.workflowStartPageBridge()),
+              onOpenWorkbench: (): void => this.openSelectedWorkflowWorkbench()
+            })
+          }
           if (this.chromeState.editorDockGroup === 'local') this.editorLocalToolsPanel()
           else if (this.chromeState.editorDockGroup === 'layers') this.editorLayersPanel()
           else {
@@ -2046,84 +2104,6 @@ struct Index {
     })
   }
 
-  @Builder
-  private workflowStartDialog() {
-    LumenWorkflowStartDialog({
-      isDarkMode: this.isDarkMode,
-      modalWidth: this.responsiveModalWidth(580),
-      title: this.workflowViewModel().getSelectedWorkflowCard()?.title ?? '风光专项',
-      description: workflowDialogDescription(
-        this.workflowState.workflowRecomputeSourceTaskId,
-        this.workflowState.workflowRecomputeSourceLayerId,
-        this.workflowState.workflowPendingAssetSetId
-      ),
-      inputText: this.workflowViewModel().getSelectedWorkflowCard()?.input ?? '',
-      resultText: workflowSelectedResult(
-        this.workflowViewModel().getSelectedWorkflowCard()?.kind ?? '',
-        this.workflowViewModel().getSelectedWorkflowCard()?.result ?? '',
-        this.workflowState.workflowTimelapseOutputFormat,
-        this.workflowState.workflowHdrMergeMode
-      ),
-      recipe: this.workflowViewModel().recipePresentation(),
-      showAssetReview: this.workflowState.workflowPendingAssetSetId !== '' || this.workflowState.workflowRevisionAssetSetId !== '',
-      reviewItems: this.workflowViewModel().reviewPresentations(),
-      referenceAssetId: this.workflowState.workflowReviewReferenceAssetId,
-      groupingSummary: this.workflowState.workflowReviewGroupingSummary,
-      canApplyRecommendedGroup: this.workflowViewModel().workflowReviewCanApplyRecommendedGroup(),
-      statusMessage: this.workflowState.workflowStatusMessage,
-      inFlight: this.workflowState.workflowInFlight,
-      primaryLabel: this.workflowState.workflowInFlight ? '正在准备' :
-        ((this.workflowState.workflowRecomputeSourceTaskId !== '' || this.workflowState.workflowRecomputeSourceLayerId !== '')
-          ? '按新配方重新计算' : (this.workflowState.workflowPendingAssetSetId === '' ? '选择素材' : '开始处理')),
-      primaryEnabled: this.workflowViewModel().dialogPrimaryEnabled(),
-      onCancel: (): void => this.workflowStartPageController.cancelDialog(this.workflowStartPageBridge()),
-      onConfirm: (): void => this.workflowStartPageController.confirmDialog(this.workflowStartPageBridge()),
-      onApplyRecommendedGroup: (): void => this.workflowViewModel().applyWorkflowRecommendedGroup(),
-      onToggleAsset: (assetId: string): void => this.workflowViewModel().toggleWorkflowReviewAsset(assetId),
-      onCycleMilkyWayRole: (assetId: string): void => this.workflowViewModel().cycleWorkflowMilkyWayRole(assetId),
-      onChooseReference: (assetId: string): void => this.workflowViewModel().chooseWorkflowReference(assetId),
-      onMoveAsset: (assetId: string, direction: number): void =>
-        this.workflowViewModel().moveWorkflowReviewAsset(assetId, direction),
-      onStandardNumberChange: (id: LumenStandardRecipeNumberId, value: number): void =>
-        this.workflowViewModel().applyStandardRecipeNumber(id, value),
-      onHdrModeChange: (mode: HdrMergeMode): void => { this.workflowState.workflowHdrMergeMode = mode; },
-      onStackIntentChange: (intent: StackIntent): void => this.workflowViewModel().selectWorkflowStackIntent(intent),
-      onTimelapseNumberChange: (id: LumenTimelapseRecipeNumberId, value: number): void =>
-        this.workflowViewModel().applyTimelapseRecipeNumber(id, value),
-      onTimelapseBadFramePolicyChange: (policy: TimelapseBadFramePolicy): void => {
-        this.workflowState.workflowTimelapseBadFramePolicy = policy;
-      },
-      onTimelapseKeyframeSelect: (index: number): void => {
-        this.workflowState.workflowTimelapseSelectedKeyframeIndex = index;
-      },
-      onTimelapseGradeChange: (field: LumenTimelapseGradeField, value: number): void =>
-        this.workflowViewModel().applyTimelapseGrade(field, value),
-      onTimelapseKeyframeAdd: (): void => this.workflowViewModel().addTimelapseKeyframe(),
-      onTimelapseKeyframeRemove: (): void =>
-        this.workflowViewModel().removeTimelapseKeyframe(this.workflowState.workflowTimelapseSelectedKeyframeIndex),
-      onTimelapseOutputFormatChange: (format: string): void => {
-        this.workflowState.workflowTimelapseOutputFormat = format;
-        if (format === 'mp4') this.workflowState.workflowOutputColorProfile = 'sRGB';
-      },
-      onPanoramaProjectionChange: (projection: PanoramaProjection): void => {
-        this.workflowState.workflowPanoramaProjection = projection;
-      },
-      onPanoramaCropChange: (enabled: boolean): void => { this.workflowState.workflowPanoramaCropToContent = enabled; },
-      onPanoramaHorizonChange: (value: number): void => { this.workflowState.workflowPanoramaHorizonDegrees = value; },
-      onPanoramaPairMove: (direction: number): void => this.workflowViewModel().movePanoramaPairCursor(direction),
-      onPanoramaControlPointAdd: (): void => this.workflowViewModel().addPanoramaControlPoint(),
-      onPanoramaControlPointSelect: (direction: number): void => this.workflowViewModel().selectPanoramaControlPoint(direction),
-      onPanoramaControlPointRemove: (): void => this.workflowViewModel().removeSelectedPanoramaControlPoint(),
-      onPanoramaCoordinateChange: (field: LumenPanoramaCoordinateField, value: number): void =>
-        this.workflowViewModel().updatePanoramaControlPoint(field, value),
-      onPanoramaPreviewTouch: (reference: boolean, event: TouchEvent): void =>
-        this.workflowViewModel().updatePanoramaControlPointFromTouch(reference, event),
-      onOutputColorProfileChange: (profile: OutputColorProfile): void => {
-        this.workflowState.workflowOutputColorProfile = this.workflowState.selectedWorkflowKind === 'timelapse' &&
-          this.workflowState.workflowTimelapseOutputFormat === 'mp4' ? 'sRGB' : profile;
-      }
-    })
-  }
 
   @Builder
   private deepSpaceInfoDialog() {

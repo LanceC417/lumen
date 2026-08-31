@@ -22,6 +22,7 @@ import {
 } from '../services/workflow/WorkflowPresentationMath';
 import { WorkflowResultDeliveryService } from '../services/workflow/WorkflowResultDeliveryService';
 import { MAX_EDITOR_HISTORY_STEPS } from './IndexPageContracts';
+import { WorkflowWorkbenchPageController } from './WorkflowWorkbenchPageController';
 import {
   AppShellState,
   ProjectPageState,
@@ -35,6 +36,7 @@ export interface WorkflowJobPageBridge {
   getContext: () => common.Context | undefined;
   getSession: () => EditorSession;
   gateWorkflow: () => boolean;
+  openWorkbench: (job: WorkflowJob) => void;
   saveCurrentProject: () => Promise<void>;
   refreshProjects: () => void;
   updateSession: (session: EditorSession, recordHistory?: boolean) => void;
@@ -251,6 +253,7 @@ export class WorkflowJobPageController {
     }
     bridge.state.workflowDeliveryBusyJobId = job.jobId;
     bridge.state.workflowStatusMessage = '正在核对并加入合成结果';
+    WorkflowWorkbenchPageController.feedback(bridge.state, job.jobId, bridge.state.workflowStatusMessage);
     try {
       await this.writeResultToProject(bridge, context, job);
       bridge.state.workflowStatusMessage = '合成结果已经安全加入项目';
@@ -259,6 +262,7 @@ export class WorkflowJobPageController {
       bridge.trackImageDeliveryFailure(job, error as Error);
     } finally {
       bridge.state.workflowDeliveryBusyJobId = '';
+      WorkflowWorkbenchPageController.feedback(bridge.state, job.jobId, bridge.state.workflowStatusMessage);
       this.refresh(bridge);
     }
   }
@@ -275,6 +279,7 @@ export class WorkflowJobPageController {
       ? undefined : WorkflowJobService.loadTask(context, startingJob.taskId);
     const trackingStartedAt = Date.now();
     if (startingJob !== undefined) {
+      bridge.openWorkbench(startingJob);
       const properties: Record<string, AnalyticsPropertyValue> = {};
       properties['workflowKind'] = startingJob.workflowKind;
       properties['stage'] = 'preflight';
@@ -355,6 +360,7 @@ export class WorkflowJobPageController {
         }
       }
     } finally {
+      WorkflowWorkbenchPageController.feedback(bridge.state, jobId, bridge.state.workflowStatusMessage);
       this.endPolling(bridge);
     }
   }
@@ -382,6 +388,7 @@ export class WorkflowJobPageController {
   }
 
   async rerun(bridge: WorkflowJobPageBridge, job: WorkflowJob): Promise<void> {
+    if (!bridge.gateWorkflow()) return;
     const context = bridge.getContext();
     if (context === undefined) return;
     if (bridge.state.workflowInFlight) {

@@ -6,7 +6,11 @@ import {
   WorkflowStageContract
 } from '../../models/LandscapeWorkflow';
 import { util } from '@kit.ArkTS';
-import { isWorkflowRawExtension, workflowAllowsMixedDimensions } from './WorkflowAssetPreflightMath';
+import {
+  isWorkflowRawExtension,
+  workflowAllowsMixedDimensions,
+  workflowInputExtensions
+} from './WorkflowAssetPreflightMath';
 import {
   defaultTimelapseKeyframes,
   normalizeTimelapseKeyframes
@@ -16,11 +20,6 @@ import {
   outputColorProfileFailure,
   supportsOutputColorProfile
 } from '../render/ColorProfileMath';
-
-const RASTER_AND_RAW_EXTENSIONS: string[] = [
-  'jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff',
-  'dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'
-];
 
 /**
  * V1 风光工作流合同目录。
@@ -464,7 +463,7 @@ export class WorkflowCatalogService {
       minimumAssetCount,
       maximumAssetCount,
       recommendedAssetCount,
-      acceptedExtensions: RASTER_AND_RAW_EXTENSIONS.slice(),
+      acceptedExtensions: workflowInputExtensions(),
       allowMixedDimensions,
       stages
     };

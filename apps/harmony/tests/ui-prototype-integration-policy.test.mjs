@@ -32,8 +32,11 @@ describe('UI 交互稿无痕接入策略', () => {
   test('未发布工作流可解释但不会伪装成可执行结果', () => {
     assert.match(home, /statusLabel: '筹备中'/);
     assert.match(home, /当前不执行处理，也不会生成假结果/);
-    assert.match(home, /hasReleasedWorkflow/);
-    assert.match(home, /statusLabel: '已开放'/);
+    assert.match(home, /hasAvailableWorkflow/);
+    assert.match(home, /statusLabel: workflow.statusLabel/);
+    assert.match(home, /开发验证/);
+    assert.match(home, /availabilityNotice/);
+    assert.doesNotMatch(home, /statusLabel: '已开放'/);
   });
 
   test('历史面板替换右侧检查器并保持分支确认', () => {

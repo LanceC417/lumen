@@ -39,6 +39,7 @@ import {
   WORKFLOW_MAX_SOURCE_PIXELS
 } from './WorkflowStripeMath';
 import { toneMapHdrChannel } from './HdrToneMapMath';
+import { hdrRelativeExposureScale } from './HdrExposureMath';
 import {
   applyLongExposureSmoothing,
   removeMovingObjectsStripe,
@@ -230,7 +231,9 @@ export class HdrWorkflowExecutor {
           const frame = frameIndex === referenceIndex
             ? reference
             : WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], startRow, rowCount);
-          const exposureScale = Math.max(0.08, prepared.thumbnails[frameIndex].mean / referenceMean);
+          const exposureScale = hdrRelativeExposureScale(
+            prepared.thumbnails[frameIndex].linearMean, referenceMean
+          );
           for (let pixel = 0; pixel < pixelCount; pixel += 1) {
             const offset = pixel * 4;
             const r = frame[offset] / 255;

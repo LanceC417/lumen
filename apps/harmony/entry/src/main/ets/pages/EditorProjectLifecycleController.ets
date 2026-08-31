@@ -29,7 +29,7 @@ export interface EditorProjectLifecycleBridge {
   syncDraft: (session: EditorSession) => void;
   refreshProjects: (silent?: boolean) => void;
   repairRawCovers: () => Promise<void>;
-  restoreProject: (projectId: string) => boolean;
+  restoreProject: (projectId: string, preferredLayerId?: string) => boolean;
   saveProject: (silent?: boolean) => Promise<void>;
   prepareRawDisplay: (sourceUri: string, fileName: string) => Promise<void>;
   trackProjectCreate: (source: string, width: number, height: number) => void;
@@ -55,8 +55,8 @@ export class EditorProjectLifecycleController {
     this.openProject(bridge, bridge.project.projectSummaries[0].projectId);
   }
 
-  openProject(bridge: EditorProjectLifecycleBridge, projectId: string): boolean {
-    if (!bridge.restoreProject(projectId)) {
+  openProject(bridge: EditorProjectLifecycleBridge, projectId: string, preferredLayerId?: string): boolean {
+    if (!bridge.restoreProject(projectId, preferredLayerId)) {
       bridge.project.importMessage = '项目无法打开，文件可能已移动或损坏';
       return false;
     }

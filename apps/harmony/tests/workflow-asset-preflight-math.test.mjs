@@ -4,7 +4,9 @@ import {
   hasReviewableWorkflowSubset,
   isWorkflowSelectionValid,
   isWorkflowRawExtension,
-  workflowAllowsMixedDimensions
+  workflowAllowsMixedDimensions,
+  workflowInputExtensions,
+  workflowInputFileSuffixFilter
 } from '../entry/src/main/ets/services/workflow/WorkflowAssetPreflightMath.ts';
 import {
   isManagedRawOutputDirectory
@@ -18,6 +20,12 @@ test('workflow asset preflight math 模块行为保持稳定', () => {
   }
   assert.equal(isWorkflowRawExtension('tif'), false);
   assert.equal(isWorkflowRawExtension('cr3.exe'), false);
+  assert.deepEqual(workflowInputExtensions(), ['jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff']);
+  assert.equal(workflowInputFileSuffixFilter(), '图片|jpg,jpeg,png,heif,heic,tif,tiff');
+  const copiedExtensions = workflowInputExtensions();
+  copiedExtensions.push('dng');
+  assert.equal(workflowInputExtensions().includes('dng'), false,
+    'callers cannot mutate the central accepted format list');
 
   assert.equal(workflowAllowsMixedDimensions('panorama'), true);
   assert.equal(workflowAllowsMixedDimensions('timelapse'), false);

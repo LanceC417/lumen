@@ -211,8 +211,8 @@ export class PanoramaWorkflowService {
       for (let orderIndex = 0; orderIndex < solution.renderOrder.length; orderIndex += 1) {
         const frameIndex = solution.renderOrder[orderIndex];
         await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
+        WorkflowRasterService.assertStripedDecodeBudget(fullWidths[frameIndex], targetHeight, '全景单帧');
         const frame = await WorkflowRasterService.decodePanoramaFrame(prepared.descriptors[frameIndex], targetHeight);
-        WorkflowRasterService.assertStripedDecodeBudget(frame.width, frame.height, '全景单帧');
         const path = WorkflowExecutionRuntimeService.scratchPath(state, `panorama-warp-source-${frameIndex}`, 'rgba');
         scratchPaths.push(path);
         PanoramaWorkflowService.writeRasterFrame(path, frame);

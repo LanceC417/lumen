@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-08-31",
+  "kind": "development-emulator-evidence-not-release-certification",
+  "baseline": "df9630f + current working tree",
+  "device": "127.0.0.1:5555 / MatePadPro12_2 emulator / OpenHarmony-6.1.1.125 API 24",
+  "artifactSha256": "8c96da6451f3de3d4ce026c4f8fa1e361d90821be5f01a0e1136bd114f1b0fdc",
+  "sourceSha256": {
+    "PhotographicToneMath": "3cb66342d3581b6e1c3be18c45bdd65ab25eceb78d5d4e020ed7392efd182c61",
+    "PhotographicCurveMath": "8641ea9761054347e8dcbbef7d0d47bc0eed73ced81c16948ccc8cfbfe1890d7",
+    "photographic_tone_math_h": "af0f9ac8961f71189cc3d40d08f775d2a297f9ddaf56a2dcb95566e9b21e10cb"
+  },
+  "verificationLimits": [
+    "No human UI gesture/flash acceptance: computer-use access timed out.",
+    "Synthetic sRGB fixtures, not photographic/ColorChecker/color-managed display acceptance.",
+    "Elapsed milliseconds include both 480px and 1440px render/decode/sampling; exclude independent TS oracle; single emulator run, not a benchmark distribution."
+  ],
+  "nativeSummary": {
+    "runId": "ef38c232-129d-4626-bbe5-088d21ada68d",
+    "scope": "native-photographic-v2/legacy-v1-math, contrast and v2-master-curve render parity; not UI gesture or compositor flash validation",
+    "colorProfile": "sRGB",
+    "status": "passed",
+    "error": "",
+    "sourceWidth": 1440,
+    "sourceHeight": 960,
+    "sourceUnchanged": true,
+    "results": [
+      {
+        "contrast": 50,
+        "interactiveWidth": 480,
+        "interactiveHeight": 320,
+        "settledWidth": 1440,
+        "settledHeight": 960,
+        "maximumRgbDelta": 0,
+        "maximumSourceDelta": 26,
+        "opaqueSampleCount": 12,
+        "neutralReturnsOriginal": false
+      },
+      {
+        "contrast": -40,
+        "interactiveWidth": 480,
+        "interactiveHeight": 320,
+        "settledWidth": 1440,
+        "settledHeight": 960,
+        "maximumRgbDelta": 0,
+        "maximumSourceDelta": 17,
+        "opaqueSampleCount": 12,
+        "neutralReturnsOriginal": false
+      },
+      {
+        "contrast": 0,
+        "interactiveWidth": 1440,
+        "interactiveHeight": 960,
+        "settledWidth": 1440,
+        "settledHeight": 960,
+        "maximumRgbDelta": 0,
+        "maximumSourceDelta": 0,
+        "opaqueSampleCount": 12,
+        "neutralReturnsOriginal": true
+      }
+    ],
+    "toneMath": [
+      {
+        "name": "v1-neutral",
+        "toneModelVersion": 1,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          20,
+          36,
+          64
+        ]
+      },
+      {
+        "name": "v1-contrast-10",
+        "toneModelVersion": 1,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          0,
+          0,
+          38
+        ]
+      },
+      {
+        "name": "v1-combined",
+        "toneModelVersion": 1,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": false,
+        "darkSkyRgb": [
+          0,
+          0,
+          31
+        ]
+      },
+      {
+        "name": "v2-neutral",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          20,
+          36,
+          64
+        ]
+      },
+      {
+        "name": "v2-contrast-10",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          18,
+          32,
+          58
+        ]
+      },
+      {
+        "name": "v2-contrast-70",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          5,
+          12,
+          27
+        ]
+      },
+      {
+        "name": "v2-contrast-minus70",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          36,
+          60,
+          101
+        ]
+      },
+      {
+        "name": "v2-exposure-plus1",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          31,
+          53,
+          90
+        ]
+      },
+      {
+        "name": "v2-exposure-minus2",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          6,
+          14,
+          30
+        ]
+      },
+      {
+        "name": "v2-brightness-60",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          26,
+          45,
+          78
+        ]
+      },
+      {
+        "name": "v2-shadows-80",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          36,
+          60,
+          102
+        ]
+      },
+      {
+        "name": "v2-highlights-minus80",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          19,
+          35,
+          62
+        ]
+      },
+      {
+        "name": "v2-whites-60",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          20,
+          36,
+          64
+        ]
+      },
+      {
+        "name": "v2-blacks-minus60",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          13,
+          25,
+          48
+        ]
+      },
+      {
+        "name": "v2-dehaze-50",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          14,
+          27,
+          50
+        ]
+      },
+      {
+        "name": "v2-relative-wb-vibrance",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": false,
+        "darkSkyRgb": [
+          10,
+          36,
+          66
+        ]
+      },
+      {
+        "name": "v2-combined-extremes",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": true,
+        "darkSkyRgb": [
+          55,
+          87,
+          144
+        ]
+      },
+      {
+        "name": "v2-wb-zero",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": false,
+        "darkSkyRgb": [
+          23,
+          35,
+          56
+        ]
+      },
+      {
+        "name": "v2-wb-epsilon-brightness",
+        "toneModelVersion": 2,
+        "sampleCount": 266,
+        "maximumRgbDelta": 0,
+        "alphaPreserved": true,
+        "neutralGrayMonotone": false,
+        "darkSkyRgb": [
+          23,
+          35,
+          56
+        ]
+      }
+    ],
+    "curveResults": [
+      {
+        "shadowOutput": 0.04,
+        "maximumRgbDelta": 0,
+        "maximumSourceDelta": 100,
+        "neutralGrayMonotone": true,
+        "blueChannelOrder": true,
+        "interactiveWidth": 480,
+        "settledWidth": 1440,
+        "elapsedMs": 106,
+        "maximumNativeTsDelta": 0
+      },
+      {
+        "shadowOutput": 0.48,
+        "maximumRgbDelta": 0,
+        "maximumSourceDelta": 80,
+        "neutralGrayMonotone": true,
+        "blueChannelOrder": true,
+        "interactiveWidth": 480,
+        "settledWidth": 1440,
+        "elapsedMs": 104,
+        "maximumNativeTsDelta": 0
+      }
+    ]
+  }
+}

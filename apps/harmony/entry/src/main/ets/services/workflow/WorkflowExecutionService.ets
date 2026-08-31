@@ -54,11 +54,13 @@ export class WorkflowExecutionService {
     const continuousTask = await WorkflowContinuousTaskService.acquire(context);
     state.continuousBackgroundAvailable = continuousTask.active;
     try {
+      WorkflowExecutionRuntimeService.preflightDiskBudget(context, envelope, state);
       const result = await WorkflowExecutionService.dispatch(context, envelope, state);
       return WorkflowJobService.completeJob(context, envelope.job.jobId, result.candidates);
     } catch (error) {
       return WorkflowExecutionService.finishFailure(context, envelope.job.jobId, state, error);
     } finally {
+      WorkflowExecutionRuntimeService.releaseDiskBudget(envelope.job.jobId);
       await WorkflowContinuousTaskService.release(context, continuousTask);
     }
   }
@@ -107,7 +109,12 @@ export class WorkflowExecutionService {
     if (current.status !== 'running') return current;
 
     const executionError = error as WorkflowExecutionError;
-    WorkflowExecutionRuntimeService.cleanupDirectory(state.outputDirectory);
+    // 预检尚未生成新像素产物；空间不足时保留此前已完成帧，让释放空间后仍可恢复。
+    if (executionError.code !== 'WORKFLOW_DISK_SPACE_LOW' &&
+      executionError.code !== 'WORKFLOW_STORAGE_STATUS_UNAVAILABLE' &&
+      executionError.code !== 'WORKFLOW_STORAGE_ESTIMATE_FAILED') {
+      WorkflowExecutionRuntimeService.cleanupDirectory(state.outputDirectory);
+    }
     return WorkflowJobService.failJob(
       context,
       jobId,

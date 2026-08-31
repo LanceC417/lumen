@@ -13,6 +13,8 @@ import {
 } from '../models/GeometryContracts';
 import { EditorAdjustmentController } from '../services/editor/EditorAdjustmentController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
+import { requiresEditorRasterDraft } from '../services/editor/EditorCanvasPresentationMath';
+import { normalizePhotographicMasterCurve, samplePhotographicCurve } from '../services/render/PhotographicCurveMath';
 import { cropFrameFromMargins, cropMarginsFromFrame, cropOutputSize } from '../models/CropFrameMath';
 import { EditorPageQuery } from './EditorPageQuery';
 import { EditorChromePageState } from './IndexPageState';
@@ -52,7 +54,7 @@ export class EditorAdjustmentPageController {
   private cachedValues: LumenEditorAdjustmentValues | undefined = undefined;
 
   requiresRasterDraft(id: LumenAdjustmentControlId): boolean {
-    return id === 'vignette' || id.indexOf('geometry-') === 0;
+    return requiresEditorRasterDraft(id);
   }
 
   previewInteractive(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
@@ -62,12 +64,30 @@ export class EditorAdjustmentPageController {
     const layerId = session.selectedLayerId;
     if (!this.canEdit(bridge, layerId)) return;
     let draft = session;
-    if (id === 'vignette') {
-      draft = EditorSessionService.setLayerVignette(session, layerId, value);
-    } else {
+    if (id.indexOf('geometry-') === 0) {
       const name = this.geometryName(id);
       if (name === '') return;
       draft = this.setGeometrySession(session, layerId, name, this.geometryStoredValue(id, value));
+    } else {
+      if ((id === 'texture' || id === 'clarity' || id === 'dehaze' || id === 'sharpening' ||
+        id === 'noise-reduction' || id === 'vignette') && !bridge.gateAdvancedAdjustment()) return;
+      if (id === 'exposure') draft = EditorSessionService.setLayerExposure(session, layerId, value);
+      else if (id === 'brightness') draft = EditorSessionService.setLayerBrightness(session, layerId, value);
+      else if (id === 'contrast') draft = EditorSessionService.setLayerContrast(session, layerId, value);
+      else if (id === 'highlights') draft = EditorSessionService.setLayerHighlights(session, layerId, value);
+      else if (id === 'shadows') draft = EditorSessionService.setLayerShadows(session, layerId, value);
+      else if (id === 'whites') draft = EditorSessionService.setLayerWhites(session, layerId, value);
+      else if (id === 'blacks') draft = EditorSessionService.setLayerBlacks(session, layerId, value);
+      else if (id === 'temperature') draft = EditorSessionService.setLayerTemperature(session, layerId, value);
+      else if (id === 'tint') draft = EditorSessionService.setLayerTint(session, layerId, value);
+      else if (id === 'saturation') draft = EditorSessionService.setLayerSaturation(session, layerId, value);
+      else if (id === 'vibrance') draft = EditorSessionService.setLayerVibrance(session, layerId, value);
+      else if (id === 'texture') draft = EditorSessionService.setLayerTexture(session, layerId, value);
+      else if (id === 'clarity') draft = EditorSessionService.setLayerClarity(session, layerId, value);
+      else if (id === 'dehaze') draft = EditorSessionService.setLayerDehaze(session, layerId, value);
+      else if (id === 'sharpening') draft = EditorSessionService.setLayerSharpening(session, layerId, value);
+      else if (id === 'noise-reduction') draft = EditorSessionService.setLayerNoiseReduction(session, layerId, value);
+      else if (id === 'vignette') draft = EditorSessionService.setLayerVignette(session, layerId, value);
     }
     bridge.requestInteractiveDraftPreview(draft, id, baseValue, value, begin);
   }
@@ -159,10 +179,41 @@ export class EditorAdjustmentPageController {
   curveOutput(bridge: EditorAdjustmentPageBridge, input: number): number {
     const session = bridge.getSession();
     const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
+    if (bridge.chrome.editorCurveChannel === 'master' && adjustments.toneModelVersion === 2) {
+      return samplePhotographicCurve(adjustments.toneCurve, input);
+    }
     return EditorAdjustmentController.curveOutput(
       EditorAdjustmentController.curvePoints(adjustments, bridge.chrome.editorCurveChannel),
       input
     );
+  }
+
+  /** Resolve against the current session, not a @Builder snapshot or local thumb cache. */
+  constrainValue(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId, value: number): number {
+    const input = id === 'curve-shadow' ? 0.25 : id === 'curve-midpoint' ? 0.5 :
+      id === 'curve-highlight' ? 0.75 : -1;
+    if (input < 0) return value;
+    const session = bridge.getSession();
+    const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
+    return EditorAdjustmentController.constrainCurveControl(
+      adjustments, bridge.chrome.editorCurveChannel, input, value
+    );
+  }
+
+  /** Explicit, one-history-node migration; reopening old work never changes its appearance. */
+  upgradeToneModel(bridge: EditorAdjustmentPageBridge): void {
+    const session = bridge.getSession();
+    const layerId = session.selectedLayerId;
+    if (!this.canEdit(bridge, layerId)) return;
+    const adjustments = EditorSessionService.getLayerAdjustments(session, layerId);
+    if (adjustments.toneModelVersion === 2) return;
+    adjustments.toneModelVersion = 2;
+    adjustments.toneCurve = normalizePhotographicMasterCurve(adjustments.toneCurve);
+    bridge.updateSession(EditorSessionService.setLayerAdjustments(session, layerId, adjustments), false);
+    bridge.pushHistory();
+    bridge.chrome.editorAdjustmentUiNonce += 1;
+    bridge.chrome.editorStatusMessage = '已升级保色引擎并重新解释光线参数；可撤销恢复旧版外观';
+    setTimeout(() => bridge.requestFinalPreview(0), 0);
   }
 
   apply(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId, value: number): void {
@@ -238,8 +289,9 @@ export class EditorAdjustmentPageController {
   }
 
   commit(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
-    rasterPreviewOnCommit: boolean): void {
+    rasterPreviewOnCommit: boolean, previewManagedByGesture: boolean = false): void {
     bridge.pushHistory();
+    if (previewManagedByGesture) return;
     if (id !== 'layer-opacity' && (rasterPreviewOnCommit || bridge.selectedNeedsRasterPreview())) {
       // @State 会话在当前输入回调结束后才对 bridge.getSession() 可见；同步请求可能再次渲染旧值。
       setTimeout(() => bridge.requestFinalPreview(), 0);
