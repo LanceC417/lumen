@@ -1,6 +1,7 @@
 import { CubeLutDocument, LayerLutSettings } from '../../models/CubeLut';
 import { CubeLutRepositoryService } from '../editor/CubeLutRepositoryService';
 import { CubeLutMathData, sampleCubeLutInto } from './CubeLutMath';
+import { fileIo } from '@kit.CoreFileKit';
 
 const ROWS_PER_YIELD: number = 8;
 
@@ -13,6 +14,9 @@ export type CubeLutRenderCheckpoint = () => void;
  * 其余强度统一使用三线性插值，并在预览和导出的同一调整管线末尾执行。
  */
 export class CubeLutRenderService {
+  private static readonly MAXIMUM_CACHE_ENTRIES: number = 4;
+  private static renderCache: Map<string, CubeLutMathData> = new Map<string, CubeLutMathData>();
+
   static isEnabled(settings?: LayerLutSettings): boolean {
     return settings !== undefined && Number.isFinite(settings.strength) && settings.strength > 0;
   }
@@ -35,8 +39,7 @@ export class CubeLutRenderService {
       throw new Error('图层 LUT 参数无效');
     }
     CubeLutRenderService.runCheckpoint(checkpoint);
-    const document = CubeLutRepositoryService.loadForRender(settings);
-    const data = CubeLutRenderService.toMathData(document);
+    const data = CubeLutRenderService.loadMathData(settings);
     const strength = CubeLutRenderService.clamp(settings.strength, 0, 1);
     const sampled: number[] = [0, 0, 0];
 
@@ -75,6 +78,29 @@ export class CubeLutRenderService {
       data: document.data,
       colorSpaceHint: document.inputColorSpace
     };
+  }
+
+  private static loadMathData(settings: LayerLutSettings): CubeLutMathData {
+    const key = `${settings.lutUri}|${settings.lutId}|${settings.fingerprint}|${settings.size}`;
+    const cached = CubeLutRenderService.renderCache.get(key);
+    if (cached !== undefined && fileIo.accessSync(settings.lutUri)) {
+      // Map 的插入顺序同时作为轻量 LRU；命中后移到末尾。
+      CubeLutRenderService.renderCache.delete(key);
+      CubeLutRenderService.renderCache.set(key, cached);
+      return cached;
+    }
+    CubeLutRenderService.renderCache.delete(key);
+    const data = CubeLutRenderService.toMathData(CubeLutRepositoryService.loadForRender(settings));
+    CubeLutRenderService.renderCache.set(key, data);
+    while (CubeLutRenderService.renderCache.size > CubeLutRenderService.MAXIMUM_CACHE_ENTRIES) {
+      let oldest: string = '';
+      CubeLutRenderService.renderCache.forEach((_value: CubeLutMathData, cacheKey: string): void => {
+        if (oldest === '') oldest = cacheKey;
+      });
+      if (oldest === '') break;
+      CubeLutRenderService.renderCache.delete(oldest);
+    }
+    return data;
   }
 
   private static runCheckpoint(checkpoint?: CubeLutRenderCheckpoint): void {

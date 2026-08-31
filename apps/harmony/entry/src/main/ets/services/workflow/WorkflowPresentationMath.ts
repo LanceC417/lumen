@@ -163,14 +163,14 @@ export function workflowSelectedResult(
     return timelapseOutputFormat === 'mp4' ? 'H.264 MP4 延时视频' : '无损去闪 PNG 序列';
   }
   if (kind === 'hdr') {
-    return hdrMergeMode === 'natural-fusion' ? '自然曝光融合 PNG' : '显示预览 PNG + 32F PFM 合成缓存';
+    return hdrMergeMode === 'natural-fusion' ? '加权曝光融合 PNG' : '显示预览 PNG + 32F PFM 合成缓存';
   }
   return defaultResult;
 }
 
 export function workflowRecipeSummary(input: WorkflowRecipeSummaryInput): string {
   if (input.kind === 'hdr') {
-    return `${input.hdrMergeMode === 'natural-fusion' ? '自然曝光融合' : '32F 浮点合成'} · 去鬼影 ${
+    return `${input.hdrMergeMode === 'natural-fusion' ? '加权曝光融合' : '32F 浮点合成'} · 去鬼影 ${
       Math.round(input.hdrDeghostStrength)}`;
   }
   if (input.kind === 'focus-stack') return `边缘过渡 ${Math.round(input.focusSmoothing)}`;

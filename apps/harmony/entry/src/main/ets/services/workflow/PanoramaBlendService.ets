@@ -8,6 +8,7 @@ import {
 import { WorkflowRasterService } from './WorkflowRasterService';
 import {
   planWorkflowStripe,
+  WORKFLOW_MEMORY_BUDGET_BYTES,
   WORKFLOW_MAX_STRIPE_PIXELS
 } from './WorkflowStripeMath';
 import {
@@ -16,7 +17,7 @@ import {
   PanoramaTransformBounds
 } from './PanoramaAlignmentMath';
 import { mapProjectivePoint } from './ProjectiveAlignmentMath';
-import { blendRgbaMultiBand } from './MultiBandBlendMath';
+import { blendRgbaMultiBand, estimateMultiBandBlendPeakBytes } from './MultiBandBlendMath';
 import { PanoramaWarpStore } from './PanoramaWorkflowContracts';
 
 // 大图融合按固定行数主动让出事件循环，避免长时间独占 ArkTS 执行线程。
@@ -166,7 +167,11 @@ export class PanoramaBlendService {
           const source = WorkflowExecutionRuntimeService.readRawRows(
             store.store, sourceRows[0], sourceRows[1] - sourceRows[0]
           );
-          WorkflowRasterService.assertWorkingBytes(source.byteLength + pixelCount * 13, '全景 warp 条带');
+          const blendPeakBytes = estimateMultiBandBlendPeakBytes(bounds.width, rowCount, 5);
+          const blendBudgetBytes = WORKFLOW_MEMORY_BUDGET_BYTES - source.byteLength - seamEvidence.byteLength;
+          WorkflowRasterService.assertWorkingBytes(
+            source.byteLength + seamEvidence.byteLength + blendPeakBytes, '全景 warp 与多频带融合条带'
+          );
           const incoming = new Uint8Array(pixelCount * 4);
           const blendMask = new Uint8Array(pixelCount);
           const sample = new Float32Array(4);
@@ -223,7 +228,7 @@ export class PanoramaBlendService {
             const previous = composite;
             const blended = blendRgbaMultiBand(
               previous, incoming, blendMask, bounds.width, rowCount,
-              { levels: 5, maximumPixels: WORKFLOW_MAX_STRIPE_PIXELS }
+              { levels: 5, maximumPixels: WORKFLOW_MAX_STRIPE_PIXELS, maximumBytes: blendBudgetBytes }
             );
             for (let pixel = 0; pixel < pixelCount; pixel += 1) {
               const offset = pixel * 4;

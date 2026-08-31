@@ -19,7 +19,8 @@ import {
   isAdjustmentCurveIdentity,
   isAdjustmentRgbCurvesNeutral,
   isThreeWayColorGradingNeutral,
-  sampleAdjustmentCurveLut
+  sampleAdjustmentCurveLut,
+  sampleAdjustmentCurveLutExtended
 } from './AdjustmentColorMath';
 import {
   AdjustmentSpatialKernel,
@@ -33,6 +34,12 @@ import {
 } from './AdjustmentTileMath';
 import { NativeAdjustmentRenderService } from './NativeAdjustmentRenderService';
 import { LuminanceHistogram } from './HistogramMath';
+import {
+  gradientDither,
+  gradientSmoothingWeight,
+  highlightBloomWeight,
+  normalizeLandscapeEffectStrength
+} from './LandscapeEffectMath';
 
 const ROWS_PER_YIELD: number = 8;
 const EPSILON: number = 0.0001;
@@ -122,7 +129,9 @@ export class AdjustmentPipelineService {
   }
 
   static isNeutral(layer: EditorLayer): boolean {
-    return AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer) && !CubeLutRenderService.isEnabled(layer.lut);
+    return AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer) &&
+      !CubeLutRenderService.isEnabled(layer.lut) &&
+      !AdjustmentPipelineService.hasLandscapeEffects(layer);
   }
 
   /**
@@ -131,7 +140,8 @@ export class AdjustmentPipelineService {
    */
   static requiresRasterPreview(layer: EditorLayer): boolean {
     return !AdjustmentPipelineService.isBaseAdjustmentsNeutral(layer) ||
-      CubeLutRenderService.isEnabled(layer.lut);
+      CubeLutRenderService.isEnabled(layer.lut) ||
+      AdjustmentPipelineService.hasLandscapeEffects(layer);
   }
 
   private static isBaseAdjustmentsNeutral(layer: EditorLayer): boolean {
@@ -232,12 +242,172 @@ export class AdjustmentPipelineService {
     if (CubeLutRenderService.isEnabled(layer.lut)) {
       await CubeLutRenderService.applyToPixels(pixels, width, height, layer.lut, checkpoint);
     }
+    await AdjustmentPipelineService.applyLandscapeEffects(
+      pixels, width, height, layer, checkpoint, yieldBetweenRows
+    );
   }
 
   static hasAfterGlobalAdjustments(layer: EditorLayer): boolean {
     return AdjustmentPipelineService.hasSpatialAdjustments(
       AdjustmentPipelineService.fromLayer(layer)
-    ) || CubeLutRenderService.isEnabled(layer.lut);
+    ) || CubeLutRenderService.isEnabled(layer.lut) ||
+      AdjustmentPipelineService.hasLandscapeEffects(layer);
+  }
+
+  private static hasLandscapeEffects(layer: EditorLayer): boolean {
+    return normalizeLandscapeEffectStrength(layer.glow === undefined ? 0 : layer.glow) > 0.01 ||
+      normalizeLandscapeEffectStrength(
+        layer.highlightBloom === undefined ? 0 : layer.highlightBloom
+      ) > 0.01 ||
+      normalizeLandscapeEffectStrength(
+        layer.gradientSmoothing === undefined ? 0 : layer.gradientSmoothing
+      ) > 0.01;
+  }
+
+  /**
+   * 风光光效是调整管线的正式末级节点。精确预览和导出都只能调用这里，避免 ArkUI
+   * 代理与成片各自维护一套柔光、高光扩散和渐变平滑算法。
+   */
+  private static async applyLandscapeEffects(
+    pixels: Uint8Array,
+    width: number,
+    height: number,
+    layer: EditorLayer,
+    checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true
+  ): Promise<void> {
+    const smoothing = normalizeLandscapeEffectStrength(
+      layer.gradientSmoothing === undefined ? 0 : layer.gradientSmoothing
+    );
+    if (smoothing > 0.01) {
+      await AdjustmentPipelineService.applyGradientSmoothing(
+        pixels, width, height, smoothing, checkpoint, yieldBetweenRows
+      );
+    }
+    const glow = normalizeLandscapeEffectStrength(layer.glow === undefined ? 0 : layer.glow);
+    if (glow > 0.01) {
+      await AdjustmentPipelineService.applySoftGlow(
+        pixels, width, height, glow, checkpoint, yieldBetweenRows
+      );
+    }
+    const bloom = normalizeLandscapeEffectStrength(
+      layer.highlightBloom === undefined ? 0 : layer.highlightBloom
+    );
+    if (bloom > 0.01) {
+      await AdjustmentPipelineService.applyHighlightBloom(
+        pixels, width, height, bloom, checkpoint, yieldBetweenRows
+      );
+    }
+  }
+
+  private static async applyGradientSmoothing(
+    pixels: Uint8Array, width: number, height: number, strength: number,
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+  ): Promise<void> {
+    if (width < 3 || height < 3) return;
+    const source = new Uint8Array(pixels);
+    const rowStride = width * 4;
+    for (let y = 1; y < height - 1; y += 1) {
+      for (let x = 1; x < width - 1; x += 1) {
+        const offset = y * rowStride + x * 4;
+        const offsets: number[] = [offset, offset - 4, offset + 4, offset - rowStride, offset + rowStride];
+        let minimumLum = 255;
+        let maximumLum = 0;
+        const sums: number[] = [0, 0, 0];
+        for (let sample = 0; sample < offsets.length; sample += 1) {
+          const sampleOffset = offsets[sample];
+          const red = source[sampleOffset];
+          const green = source[sampleOffset + 1];
+          const blue = source[sampleOffset + 2];
+          const lum = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+          minimumLum = Math.min(minimumLum, lum);
+          maximumLum = Math.max(maximumLum, lum);
+          sums[0] += red;
+          sums[1] += green;
+          sums[2] += blue;
+        }
+        const mix = gradientSmoothingWeight(maximumLum - minimumLum, strength);
+        if (mix <= 0) continue;
+        const dither = gradientDither(x, y, strength);
+        for (let channel = 0; channel < 3; channel += 1) {
+          const average = sums[channel] / offsets.length;
+          pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
+            source[offset + channel] + (average - source[offset + channel]) * mix + dither
+          );
+        }
+      }
+      await AdjustmentPipelineService.cooperate(y, checkpoint, yieldBetweenRows);
+    }
+  }
+
+  private static async applyHighlightBloom(
+    pixels: Uint8Array, width: number, height: number, strength: number,
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+  ): Promise<void> {
+    if (width < 3 || height < 3) return;
+    const source = new Uint8Array(pixels);
+    const radius = Math.max(1, Math.min(10, Math.round(1 + strength / 12)));
+    const rowStride = width * 4;
+    for (let y = radius; y < height - radius; y += 1) {
+      for (let x = radius; x < width - radius; x += 1) {
+        const offset = y * rowStride + x * 4;
+        const offsets: number[] = [offset, offset - radius * 4, offset + radius * 4,
+          offset - radius * rowStride, offset + radius * rowStride];
+        const bloomChannels: number[] = [0, 0, 0];
+        for (let sample = 0; sample < offsets.length; sample += 1) {
+          const sampleOffset = offsets[sample];
+          const weight = highlightBloomWeight(
+            source[sampleOffset], source[sampleOffset + 1], source[sampleOffset + 2], strength
+          );
+          bloomChannels[0] += source[sampleOffset] * weight;
+          bloomChannels[1] += source[sampleOffset + 1] * weight;
+          bloomChannels[2] += source[sampleOffset + 2] * weight;
+        }
+        for (let channel = 0; channel < 3; channel += 1) {
+          const base = source[offset + channel];
+          const blurredHighlight = Math.min(255, bloomChannels[channel] / offsets.length);
+          pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
+            255 - ((255 - base) * (255 - blurredHighlight)) / 255
+          );
+        }
+      }
+      await AdjustmentPipelineService.cooperate(y, checkpoint, yieldBetweenRows);
+    }
+  }
+
+  private static async applySoftGlow(
+    pixels: Uint8Array, width: number, height: number, strength: number,
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+  ): Promise<void> {
+    const source = new Uint8Array(pixels);
+    const radius = Math.max(1, Math.min(8, Math.round(strength / 14)));
+    const mix = Math.min(0.42, strength / 240);
+    const rowStride = width * 4;
+    for (let y = radius; y < height - radius; y += 1) {
+      for (let x = radius; x < width - radius; x += 1) {
+        const offset = y * rowStride + x * 4;
+        const left = offset - radius * 4;
+        const right = offset + radius * 4;
+        const top = offset - radius * rowStride;
+        const bottom = offset + radius * rowStride;
+        for (let channel = 0; channel < 3; channel += 1) {
+          const blurred = (source[left + channel] + source[right + channel] +
+            source[top + channel] + source[bottom + channel]) / 4;
+          const screened = 255 - ((255 - source[offset + channel]) * (255 - blurred)) / 255;
+          pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
+            source[offset + channel] + (screened - source[offset + channel]) * mix
+          );
+        }
+      }
+      await AdjustmentPipelineService.cooperate(y, checkpoint, yieldBetweenRows);
+    }
+  }
+
+  private static async cooperate(row: number, checkpoint?: AdjustmentPipelineCheckpoint,
+    yieldBetweenRows: boolean = true): Promise<void> {
+    if ((row + 1) % ROWS_PER_YIELD !== 0) return;
+    AdjustmentPipelineService.runCheckpoint(checkpoint);
+    if (yieldBetweenRows) await AdjustmentPipelineService.yieldToUi();
   }
 
   /** 只含第一阶段参数，用于精确预览的 dirty-from-stage 缓存键。 */
@@ -482,9 +652,9 @@ export class AdjustmentPipelineService {
 
         applyAdjustmentGlobalTone(red, green, blue, globalToneKernel, globalToneResult);
         // 曝光、白平衡和全局明暗在场景线性光中完成；进入 HSL/曲线前回到感知编码空间。
-        red = sampleAdjustmentCurveLut(linearToSrgb, globalToneResult[0]);
-        green = sampleAdjustmentCurveLut(linearToSrgb, globalToneResult[1]);
-        blue = sampleAdjustmentCurveLut(linearToSrgb, globalToneResult[2]);
+        red = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[0]);
+        green = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[1]);
+        blue = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[2]);
 
         if (hasHsl) {
           AdjustmentPipelineService.applyHsl(red, green, blue, adjustments.hsl, hslResult, hslMix);
@@ -502,9 +672,9 @@ export class AdjustmentPipelineService {
           blue = gradingResult[2];
         }
 
-        red = sampleAdjustmentCurveLut(redCurve, sampleAdjustmentCurveLut(curve, red));
-        green = sampleAdjustmentCurveLut(greenCurve, sampleAdjustmentCurveLut(curve, green));
-        blue = sampleAdjustmentCurveLut(blueCurve, sampleAdjustmentCurveLut(curve, blue));
+        red = sampleAdjustmentCurveLutExtended(redCurve, sampleAdjustmentCurveLutExtended(curve, red));
+        green = sampleAdjustmentCurveLutExtended(greenCurve, sampleAdjustmentCurveLutExtended(curve, green));
+        blue = sampleAdjustmentCurveLutExtended(blueCurve, sampleAdjustmentCurveLutExtended(curve, blue));
 
         if (Math.abs(adjustments.vignette) >= EPSILON) {
           const normalizedX = width <= 1 ? 0 : (x / (width - 1) - 0.5) * 2;

@@ -9,6 +9,7 @@ export interface RawCapabilityFactoryInput {
   supportsTiff: boolean;
   maximumPixelMapBytes: number;
   maximumTileBytes: number;
+  releaseReady: boolean;
 }
 
 /** 统一生成对外 RAW 能力声明，避免探测服务和 UI 各自维护不同口径。 */
@@ -27,7 +28,7 @@ export function createRawDevelopmentCapability(input: RawCapabilityFactoryInput)
     sensorPipelineVerified: true,
     sceneLinearVerified: true,
     sourceSignalPrecisionVerified: true,
-    fullRawMvpReady: true,
+    fullRawMvpReady: input.releaseReady,
     maximumPixelMapBytes: input.maximumPixelMapBytes,
     maximumTileBytes: input.maximumTileBytes,
     notes: [

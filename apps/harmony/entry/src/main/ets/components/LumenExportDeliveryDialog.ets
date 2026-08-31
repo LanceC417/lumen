@@ -14,12 +14,17 @@ export struct LumenExportDeliveryDialog {
   @Prop modalWidth: number = 470;
   @Prop projectName: string = '';
   @Prop format: CanvasExportFormat = 'JPEG';
+  @Prop resultWidth: number = 0;
+  @Prop resultHeight: number = 0;
+  @Prop effectiveBits: number = 8;
   @Prop initialMessage: string = '';
   @State private busy: boolean = false;
   @State private failed: boolean = false;
   @State private actionMessage: string = '';
   onClose: () => void = () => {};
   onOpenFile: () => Promise<string> = async (): Promise<string> => '';
+  onShare: () => Promise<string> = async (): Promise<string> => '';
+  onSaveToGallery: () => Promise<string> = async (): Promise<string> => '';
   onReportFailure: (title: string, description: string) => void =
     (_title: string, _description: string): void => {};
 
@@ -74,6 +79,10 @@ export struct LumenExportDeliveryDialog {
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
             .maxLines(2)
+          if (this.resultWidth > 0 && this.resultHeight > 0) {
+            Text(`${this.resultWidth} × ${this.resultHeight} · 有效精度 ${this.effectiveBits} 位/通道`)
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+          }
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -99,6 +108,17 @@ export struct LumenExportDeliveryDialog {
           .fontColor('#FFFFFF').borderRadius(LUMEN_METRICS.radiusMd)
           .backgroundColor(this.tokens().accent).enabled(!this.busy)
           .onClick(() => { void this.runDelivery('正在交给系统图片查看器…', this.onOpenFile); })
+
+        Row({ space: 10 }) {
+          Button('分享到其他应用').height(48).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
+            .borderRadius(LUMEN_METRICS.radiusMd).enabled(!this.busy)
+            .onClick(() => { void this.runDelivery('正在打开系统分享面板…', this.onShare); })
+          Button('保存到图库').height(48).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
+            .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
+            .borderRadius(LUMEN_METRICS.radiusMd).enabled(!this.busy)
+            .onClick(() => { void this.runDelivery('正在保存到系统图库…', this.onSaveToGallery); })
+        }.width('100%')
 
         Button('完成')
           .width('100%')

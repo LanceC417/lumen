@@ -5,6 +5,8 @@ export interface NativeRawDecodeOptions {
   exposureEv: number;
   /** LibRaw 高光模式，Lumen 默认使用 5 进行颜色重建。 */
   highlightMode: number;
+  /** 单次 Native 任务 ID，用于把 ArkTS 取消令牌贯穿到 LibRaw 回调。 */
+  requestId: number;
 }
 
 export interface NativeRawDecodeResult {
@@ -31,6 +33,7 @@ export interface NativeRawDecodeResult {
 export interface LumenNativeRaw {
   decodeToLinearTiff(sourcePath: string, outputPath: string,
     options: NativeRawDecodeOptions): Promise<NativeRawDecodeResult>;
+  cancelDecode(requestId: number): void;
 }
 
 declare const lumenNativeRaw: LumenNativeRaw;

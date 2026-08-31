@@ -131,6 +131,14 @@ export class EditorDocumentPageController {
     this.publishHistoryRestore(bridge, this.history.restoreAt(index));
   }
 
+  confirmHistoryBranch(bridge: EditorDocumentPageBridge): void {
+    const removed = this.history.truncateFuture();
+    if (removed > 0) {
+      bridge.chrome.editorStatusMessage = `已从当前节点继续，移除 ${removed} 个未来步骤`;
+      this.updateHistoryState(bridge);
+    }
+  }
+
   replaceHistory(snapshots: EditorSession[], cursor: number, session: EditorSession): void {
     this.history.replaceAll(snapshots, cursor, session);
   }
@@ -252,6 +260,7 @@ export class EditorDocumentPageController {
   /** 松手后保留“旧精确帧 + GPU 增量”，直到新精确帧真正发布，避免中间闪回代理图。 */
   settleInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
     if (!bridge.preview.interactiveAdjustmentActive) return;
+    const needsFastRasterFrame = this.interactiveDraftSession !== undefined;
     const selected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
     if (selected !== undefined && !EditorPreviewCoordinator.needsRasterPreview(selected) &&
       this.interactiveDraftSession === undefined) {
@@ -268,7 +277,13 @@ export class EditorDocumentPageController {
         bridge.preview.interactiveAdjustmentSettling) {
         // 当前输入事件结束后 @State 会话才稳定可见；此时再释放光学草稿并启动最终帧。
         this.interactiveDraftSession = undefined;
-        this.requestAdjustmentPreview(bridge, 0);
+        if (needsFastRasterFrame) {
+          // 镜头、色边和暗角补偿没有可信的 GPU 近似。松手时先用已提交会话生成一张
+          // 低分辨率真实帧，再静默精确化；避免快速拖动直接等待最终帧而像“没有生效”。
+          this.previewCoordinator.requestFastThenFinalAdjustment(this.previewBridge(bridge));
+        } else {
+          this.requestAdjustmentPreview(bridge, 0);
+        }
       }
     }, 0);
     if (this.interactiveSettleTimer >= 0) clearTimeout(this.interactiveSettleTimer);

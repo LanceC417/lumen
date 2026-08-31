@@ -9,14 +9,13 @@ import {
 } from '../../models/ClipboardImageImportContracts';
 import { ImportedAsset } from '../../models/ImportedAsset';
 import { ImportService } from './ImportService';
+import { isRawCandidateExtension, rawReleaseReady } from '../raw/RawFormatPolicy';
 
 const READ_PASTEBOARD_PERMISSION: Permissions = 'ohos.permission.READ_PASTEBOARD';
 const ASSET_DIRECTORY_NAME: string = 'lumen-assets';
 const URI_MIME_TYPES: string[] = [pasteboard.MIMETYPE_TEXT_URI];
-const RAW_EXTENSIONS: string[] = ['dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'];
-const IMAGE_EXTENSIONS: string[] = [
-  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic', 'webp', 'gif', 'bmp',
-  'dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'
+const RENDERED_IMAGE_EXTENSIONS: readonly string[] = [
+  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic', 'webp', 'gif', 'bmp'
 ];
 
 interface ClipboardEncodedImageProbe {
@@ -414,7 +413,7 @@ export class ClipboardImageImportService {
       uri: path,
       fileName,
       extension,
-      isRawCandidate: RAW_EXTENSIONS.indexOf(extension.toLowerCase()) >= 0,
+      isRawCandidate: isRawCandidateExtension(extension),
       sizeText: ClipboardImageImportService.formatSize(stat.size),
       sizeBytes: stat.size,
       modifiedTimeText: ClipboardImageImportService.formatModifiedTime(stat.mtime),
@@ -449,7 +448,17 @@ export class ClipboardImageImportService {
 
   private static resolveExtension(extension: string, mimeType: string): string {
     const normalized = extension.toLowerCase();
-    if (ClipboardImageImportService.isSafeExtension(normalized) && IMAGE_EXTENSIONS.indexOf(normalized) >= 0) {
+    if (isRawCandidateExtension(normalized)) {
+      if (!rawReleaseReady()) {
+        throw new ClipboardImageImportError(
+          'INVALID_IMAGE',
+          'RAW 相机与目标设备验证尚未完成，当前不能通过剪贴板导入；请使用已开放的照片格式'
+        );
+      }
+      return normalized;
+    }
+    if (ClipboardImageImportService.isSafeExtension(normalized) &&
+      RENDERED_IMAGE_EXTENSIONS.indexOf(normalized) >= 0) {
       return normalized === 'jpeg' ? 'jpg' : normalized;
     }
     const mapped = ClipboardImageImportService.extensionForMime(mimeType);

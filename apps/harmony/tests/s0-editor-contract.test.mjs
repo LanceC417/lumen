@@ -111,6 +111,14 @@ describe('S0 editor interaction contract', () => {
       'calibration coefficients must be disclosed behind a user-facing advanced group');
     assert.doesNotMatch(panelSource, /桶形 \/ 枕形 k1|高阶畸变 k2|切向畸变 p1/,
       'raw Brown-Conrady symbols must not be exposed as primary product labels');
+    assert.match(panelSource,
+      /红—青色边偏移[\s\S]{0,180}-5, 5, '‰'[\s\S]{0,260}蓝—黄色边偏移[\s\S]{0,180}-5, 5, '‰'/,
+      'chromatic aberration controls must expose a narrow, neutral-at-zero per-mille range');
+    assert.match(panelSource, /镜头暗角补偿[\s\S]{0,260}0, 100, '%'/,
+      'lens vignetting correction must be distinguished from the creative vignette effect');
+    assert.match(adjustmentControllerSource,
+      /geometryRedScale: \(geometry\.redScale - 1\) \* 1000[\s\S]{0,200}geometryVignetteAmount: geometry\.vignetteAmount \* 100/,
+      'stored optical ratios must be converted to understandable inspector units');
   });
 
   test('裁切提供四边自由调整、常用比例与应用取消事务', () => {

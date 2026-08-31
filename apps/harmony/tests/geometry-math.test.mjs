@@ -45,7 +45,7 @@ test('geometry math 模块行为保持稳定', () => {
   assert.ok(negativeCoordinate.greenX < 4);
 
   const optical = normalizeGeometryMathParameters({
-    chromaticAberration: { redScale: 1.02, blueScale: 0.98 },
+    chromaticAberration: { redScale: 1.004, blueScale: 0.996 },
     vignette: { amount: 0.5, falloff: 2 }
   });
   const opticalEdge = mapOutputPixelToSource(4, 2, 5, 5, 5, 5, optical);
@@ -77,9 +77,9 @@ test('geometry math 模块行为保持稳定', () => {
   assert.equal(clamped.k3, 1);
   assert.equal(clamped.p1, -0.5);
   assert.equal(clamped.p2, 0.5);
-  assert.equal(clamped.redScale, 0.9);
-  assert.equal(clamped.blueScale, 1.1);
-  assert.equal(clamped.vignetteAmount, 3);
+  assert.equal(clamped.redScale, 0.995);
+  assert.equal(clamped.blueScale, 1.005);
+  assert.equal(clamped.vignetteAmount, 1);
   assert.equal(clamped.vignetteFalloff, 0.25);
   assert.equal(clamped.rotationDegrees, 180);
   assert.equal(clamped.horizonDegrees, -45);

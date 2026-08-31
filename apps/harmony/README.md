@@ -1,110 +1,92 @@
 # Lumen Harmony App
 
-该目录是 Lumen 鸿蒙原生客户端。默认入口只展示接入真实本地会话、像素处理或系统交付能力的功能，不加载演示项目、假任务、假进度或预置处理结果。当前可运行链路覆盖正式项目编辑器、六类风光多帧工作流、单张 RAW 路径、项目/任务恢复和真实文件交付。
+> 当前应用版本：`0.2.0`（versionCode 6）
+> 当前产品阶段：S1—S2 基础专业能力
+> 产品与质量入口：[`docs/README.md`](../../docs/README.md)
 
-## 目标
+该目录是 Lumen 的 HarmonyOS 原生客户端。公共产品主路径聚焦单张照片的导入、四模式编辑、历史、项目保存和导出；仓库中的多帧工作流、商业化和 AI 代码属于保留资产，不代表当前公共发行范围。
 
-- 当前 `entry` 同时声明 `tablet` 与 `2in1`，共享领域模型和 Native 图像引擎，运行时根据窗口尺寸和输入方式选择 Pad/PC 交互 Profile。只有目标设备或 AppGallery 实际验证证明必须拆包时，才拆分轻量入口模块。
-- 一套核心原生代码，通过 ArkUI 断点、窗口尺寸、输入方式和面板密度做适配。
-- 产品 V1 要求 PC / Pad 同期发布；后续应按商店交付、签名和设备能力决定继续共用入口还是拆分产品包，并复用领域状态和 Native 图像引擎。
-- API 版本约束在 23 及以上。
-- 优先使用 HarmonyOS 原生 ArkTS / ArkUI / Kit 能力。
-- 默认中文界面。
-- 自动跟随系统深色/浅色模式。
-- 保留 RAW、图层、反馈、AI Agent / MCP 接口扩展点。
+## 平台边界
 
-## 开发方式
+- `entry` 同时声明 `tablet` 与 `2in1`，共享领域状态和 Native 图像引擎。
+- 当前发行验证以 HarmonyOS Pad 横屏为主；2in1 尚未形成发行级验收承诺。
+- 兼容底线为 HarmonyOS `6.1.0` / API `23+`；当前本机 target SDK 可使用 API 24。
+- `modelVersion: 6.1.0` 是 Hvigor 工程模型版本，不等于系统 API。
+- API 23 兼容必须以 API 23 真机安装、启动和逐项回归为证据，不能只凭 API 24 编译成功。
 
-使用 DevEco Studio 打开 `apps/harmony`，不要直接打开仓库根目录 `Lumen`。仓库根目录是 pnpm monorepo，DevEco 只会把 `apps/harmony` 识别为 HarmonyOS 工程。
+## 打开与构建
 
-产品兼容底线是 HarmonyOS `6.1.0` / API `23+`。当前 `build-profile.json5` 已声明 `compatibleSdkVersion: 6.1.0(23)`，并使用本机 `6.1.1(24)` 工具链作为 target SDK 构建。`oh-package.json5`、`hvigor/hvigor-config.json5` 和模块 `oh-package.json5` 中的 `modelVersion: 6.1.0` 是 Hvigor 工程模型版本，不等同于系统 API。API 23 兼容声明仍必须以 API 23 真机安装、启动和逐项操作回归为最终证据，不能只依据元数据或 API 24 编译结果。
+用 DevEco Studio 打开 `apps/harmony`，不要打开仓库根目录。如果提示“无法打开项目”，依次检查：
 
-注意：`@ohos/hvigor-ohos-plugin` 不要写入 `oh-package.json5` 的 `dependencies` 或 `devDependencies`。当前 ohpm 仓库不会把它作为普通 ohpm 包安装，写入后会导致 `ohpm install --all` 报 404。
+1. 当前目录是否为 `apps/harmony`；
+2. `hvigorfile.ts` 和 `hvigor/hvigor-config.json5` 是否存在；
+3. `entry/hvigorfile.ts` 与 `entry/oh-package.json5` 是否存在；
+4. 三处 `modelVersion` 是否一致。
 
-如果导入时报“无法打开项目，选择一个 OpenHarmony 或 HarmonyOS 项目”，优先检查：
+不要把 `@ohos/hvigor-ohos-plugin` 写入普通 `dependencies` 或 `devDependencies`；当前 ohpm 仓库不会按普通包提供它。
 
-1. 选择路径是否为 `apps/harmony`。
-2. 根目录是否存在 `hvigorfile.ts`。
-3. 根目录是否存在 `hvigor/hvigor-config.json5`。
-4. `entry` 模块是否存在 `entry/hvigorfile.ts` 和 `entry/oh-package.json5`。
-5. 三处 `modelVersion` 是否统一为 `6.1.0`；不要用它判断应用兼容 API。
-
-## 真机运行签名
-
-真机安装 HAP 必须配置签名。可提交的仓库版本不得保存签名材料；开发者本机的 `build-profile.json5` 可以由 DevEco 临时写入调试签名，因此命令行究竟生成 signed 还是 unsigned HAP 取决于该本机配置。DevEco Studio 如果提示 `no signature file` 或 `failed to install bundle`，不是代码运行错误，而是当前构建产物没有被真机认可的签名文件。
-
-签名配置要求：
-
-1. 打开 `Project Structure` -> `Signing Configs`。
-2. 勾选自动生成签名文件，或选择已有调试证书和 Provisioning Profile；`signing-config.example.json5` 只用于核对表单字段，不会被 Hvigor 读取。
-3. 点击“应用”或“确定”后，检查 `build-profile.json5`：除了 `app.signingConfigs` 存在 `name: "default"`，`app.products` 中的 `default` 产品还必须包含 `"signingConfig": "default"`。只有材料没有产品绑定时，Hvigor 仍会生成并部署 `entry-default-unsigned.hap`，真机会报 `9568320 / no signature file`，而允许未签名调试包的模拟器可能正常运行。
-4. 包名必须和 `AppScope/app.json5` 中的 `bundleName` 保持一致，当前为 `com.lumen.app`。
-5. 如果运行配置或旧安装包仍引用旧包名，需要先卸载旧应用，再重新运行。
-6. `local.properties`、证书、Profile、密钥库、本机绝对路径和密码都属于本机配置，不提交到仓库。提交前必须检查 `build-profile.json5`，移除 DevEco 写入的 `signingConfigs` 与产品 `signingConfig` 引用。
-7. 如果签名材料或密码曾进入 Git 历史，仅从当前文件删除并不等于安全；应立即在开发者后台吊销并重新生成证书、Profile 和密钥库口令。
-
-修复绑定后重新构建时，日志必须出现 `SignHap`，运行日志上传的路径应为 `entry-default-signed.hap`。若 DevEco 仍引用旧的 unsigned 产物，先执行 Clean Project / Rebuild Project，再重新运行。
-
-当前调试包版本为 `0.1.3 (4)`，同一 HAP 覆盖 tablet 与 2in1，并使用 1024 × 1024 图标。调色/细节采用稳定底帧上的后台最新帧渲染，普通图片在进入画布前统一生成方向归一化代理。覆盖安装后若桌面仍显示旧角标，应先卸载 `com.lumen.app` 再安装新 signed HAP，排除旧清单和启动器图标缓存；仍异常时再以真实 Pad/2in1 证据决定是否拆分轻量入口。
-
-提交前可在仓库根目录运行 `pnpm security:check`；检查只报告可疑文件名，不回显凭据内容。
-
-当前客户端已经接通以下可执行链路：
-
-1. 系统文件、图库和剪贴板单图导入，空白画布，以及多帧素材集复制入沙箱与完整性校验。
-2. ImageKit 负责普通图片信息、缩略分析和 EXIF 读取；LibRaw 0.22.2 Native 引擎负责 RAW 解包、黑白电平、AHD 去马赛克、相机白平衡/矩阵、高光重建和线性 16-bit TIFF 工作图，保留可恢复 RAW 配方与原片引用。
-3. 项目库、自动保存、读回校验、24 步撤销/重做和工作流任务/checkpoint 恢复。
-4. 触控优先画布：一指选择/移动、双指缩放、长按聚焦；图层行纵向拖动排序、右滑入组、组内左滑移出、顶层左滑删除。
-5. 图片、透明像素、文字、形状、可导入 TTF/OTF 字体、嵌套图层组、剪贴到下方和非破坏调整图层；组/调整层/剪贴层使用与最终导出相同的完整合成预览。
-6. 曝光、主/R/G/B 曲线、HSL、三向色彩分级、细节、Orton 柔光、高光扩散、天空/雾气渐变平滑、镜头畸变/色差/暗角/透视/地平线、画布取色、栅格蒙版和局部修复；蒙版服务可离线从真实本地图像生成顶部连通天空、天空互补地景和多通道局部峰值星点，并持久化为可替换/并集/交集/相减、反转、密度调整、复制粘贴和画笔修边的 `GRAY_ALPHA_8` PNG。
-7. JPEG、透明 PNG、16-bit TIFF 与批量导出，系统选择保存位置，支持原尺寸/等比或指定尺寸、输出锐化和基础元数据保留/移除。JPEG/PNG 会把 sRGB、Display P3、Adobe RGB 选择映射为真实 ImageKit 像素转换并在落盘后复检；自研 TIFF 只允许 sRGB，并写入可识别的内嵌 ICC，不会用文案冒充宽色域。风光 PNG 同样执行 profile；条带大图选择宽色域时超过 1200 万像素会明确停止，避免整图转换耗尽 Pad 内存。工作流原尺寸 PNG 不经画布重编码：保存选择器将直接复制原产物，并复核字节数、PNG 签名、IHDR 和 IEND，因此条带写出的 100MP 以上成片可直接交付。
-8. HDR、景深合成、平均/中值/最大/最小堆栈、特征匹配全景、银河堆栈与缩星、延时去闪/稳定 PNG 序列及 H.264/MP4 编码；成片回写原项目并保存可重跑配方。去人和银河轨迹候选来自真实时序检测，延时可读回产物中的逐帧曝光偏差、相对清晰度、对齐置信度、坏帧原因和真实亮度曲线。用户逐项保留或删除后会生成新任务重算，而不是修改旧结果标签。
-9. 多帧复核会从真实 EXIF 拍摄时间、曝光、焦段、光圈和 ISO 中恢复拍摄顺序，结合像素结构给出分组与参考帧建议，但不静默排除文件。HDR、景深、通用堆栈与银河在 TaskPool 内以多尺度相似模型初解，再估计完整单应和局部稠密残差；实际条带采样、公共裁切与来源帧修补刷共用同一变换清单。全景另有网格特征、双向匹配、Lowe 筛选、RANSAC、全局 8DoF 单应位姿图、曝光/白平衡补偿、内容接缝、五层拉普拉斯条带融合、手工控制点和地平线校正。
-10. 产品反馈接口支持用户主动截取当前 Lumen 界面、选择 JPEG/PNG、附加最小诊断摘要和提交前逐项删除；服务不可达时正文与附件一起写入本地待发送队列，不显示伪造的服务端成功结果。服务端附件独立落盘，运维后台可鉴权下载和永久删除。
-11. 远程配置与订阅权益：从真实 `/config`、`/entitlements/current` 拉取完整契约，持久化安装级设备身份和最近一次有效服务端结果；离线仅使用未过期的短期权益，功能入口与执行前检查统一经过 `FeatureGateService`，未收到任何服务端配置时不会凭本地假状态锁定或解锁功能。
-12. 华为账号与 IAP 仅向后端上传授权码、ID Token 和 AppGallery 签名购买数据；后端交换账号身份、验证 IAP JWS、商品、账号绑定和订单防重放后才签发设备绑定的短期 Pro 权益；未配置 AGC 凭据时失败关闭。
-13. AI Engine / Agent / 类 MCP 仅作为 V1 代码契约保留，默认没有注册提供方，因此不显示无法执行的产品入口。后续提供方必须声明本机/云端位置；云端素材传输要求用户明确确认，结果只能作为新图层、新蒙版或新调整交付，破坏性工具必须单独确认。
-
-### Pad 性能与输入响应
-
-- 冷启动只读取轻量项目索引，不自动恢复完整历史，也不在首帧发起像素预览；项目和编辑历史在用户明确打开项目时加载。
-- 底图保持常驻，精确 PNG 作为独立覆盖层原子替换；代理加载或切换时不再清空唯一图像造成白屏。曝光、对比度、白平衡和饱和度由 ArkUI 直接预览，自然饱和度先给出即时近似、松手后由精确像素管线替换。
-- HSL、曲线、清晰度、降噪、LUT 等复杂调整在 Pad 上使用最长边 540px 的交互代理，并经 420ms 防抖后进入可取消的 TaskPool 工作线程。几何校正在拖动时节流生成 320px 帧、松手后生成 540px 帧；几何重采样与此前累积调整都在同一工作线程执行，不占用 UI 主循环。
-- 普通单图层在撤销、重做和项目恢复时不会生成无用的全画布合成；只有组、调整图层、剪贴与复杂风光光效需要完整合成。Pad 合成代理限制为 540px，并以 520ms 合并连续请求。
-- 系统返回在编辑器内先返回项目首页；带 EXIF Orientation 的竖图会生成方向复位显示代理。RAW 导入直接进入编辑器并在后台准备 900px 中性 PNG 预览，不再自动弹出阻塞显影框；全分辨率显影仍由用户明确点击“RAW 显影”启动。
-- 底部 Dock 的命中层明确高于全画布手势层。上述降级只影响交互代理，最终导出始终读取原始像素并按用户选择的完整尺寸运行。
-- `APP_INPUT_BLOCK`、工具点击延迟或系统“应用无响应”都属于缺陷，不能解释成正常后台加载。真机回归必须覆盖冷启动立即点工具、连续拖动复杂滑块、撤销/重做和组图层合成。
-
-### 发布安全与启动一致性
-
-- 外部系统分享最多接收 500 张。复制前后都按真实文件大小校验，单文件上限为 4 GiB，所有尚未处理的分享收件箱合计上限为 8 GiB；连续多个 Want 共享同一预算，不能按批次绕过。每个文件复制前还会读取应用数据卷的实时总量和可用量，至少保留 1 GiB 且不少于卷总量 10% 的系统空间。受限文件不会写入，界面会提示清理空间、减少每批数量、转换文件或改用主动“文件 / RAW 导入”。
-- 发布运行日志只记录固定失败分类，以及文件数量、布尔状态等无用户身份的安全值；不公开项目 ID、设备 ID、URI、沙箱路径、文件名、异常正文、服务端响应正文或用户反馈内容。需要排障时使用受控产品事件的白名单分类，不从设备日志回捞用户素材信息。
-- 启动窗口浅色背景使用与应用根容器一致的 `#E9EDF2`，深色资源使用 `#0E1011`；主窗口创建和系统主题切换时再次同步窗口底色。启动图使用现有透明资源，避免启动图退出到 ArkUI 首帧之间露出系统默认白底。
-
-### RAW 与高级配准事实边界
-
-- 相机 RAW 主链路固定使用 LibRaw 0.22.2 Native 动态库，执行解包、黑白电平、相机白平衡/矩阵、AHD 去马赛克和高光重建，输出线性 16-bit TIFF。
-- half-size 交互预览和全分辨率显影来自同一 Native 传感器基础像素；ImageKit 仅读取显影后工作图与普通图片，不承担 RAW 信任根。
-- 多帧导入先把托管 RAW 显影为可复现工作图，保留原片、配方和算法版本；失败时在素材审阅前停止，不把 RAW 当成普通图片跳过。
-- HDR、景深、堆栈和银河使用完整单应与局部稠密残差；全景使用全局 8DoF 单应位姿图、内容接缝和五层拉普拉斯条带融合。语义蒙版仍是可解释的本地启发式，复杂树枝、雾中山脊、倒影和星地边界需要样片验收与手工修边。
-- 代码闭环不等于发布画质通过。Sony/Canon/Nikon/Fujifilm/Panasonic/Olympus/DNG 白名单、ColorChecker、高光/坏点/摩尔纹、复杂视差、100MP 全景和目标设备性能仍是不可用 Mock 代替的发布门禁。详细标准见 `../../docs/009-原生RAW补丁实施指南.md` 与 `../../docs/014-V1实现与验收追踪.md`。
-
-本地验证：
+仓库根目录自动验证：
 
 ```bash
-cd ../..
-pnpm test:harmony
+pnpm check
+pnpm release:check
+```
 
+本机 Harmony 构建：
+
+```bash
 cd apps/harmony
 DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk \
   /Applications/DevEco-Studio.app/Contents/tools/node/bin/node \
   /Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor/bin/hvigor.js \
-  assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug --no-daemon
+  assembleHap --mode module -p module=entry@default -p product=default \
+  -p buildMode=debug --no-daemon
 ```
 
-反馈、远程配置和权益服务地址统一来自资源 `backend_base_url`。仓库默认留空，应用会使用本地反馈队列并把权益页标记为“本机模式”，不会把设备上的 `localhost` 误当作服务端；联调时填写本机局域网地址，发布时填写已部署的 HTTPS 地址。权益 HMAC 密钥只保留在服务端，客户端不内置密钥，也不会把本地字段伪装成已购买状态。
+构建与自动测试通过不等于目标设备上的触控、色彩、RAW、大图内存或视觉验收通过。
 
-开发规范见：
+## 真机签名
 
-- `../../docs/008-鸿蒙开发规范.md`
-- `../../docs/004-V1-MVP开发计划.md`
+真机安装 HAP 必须配置签名。仓库不得保存证书、Profile、密钥库、密码或本机绝对路径。
+
+1. 在 DevEco `Project Structure → Signing Configs` 生成或选择调试签名。
+2. 确认 `build-profile.json5` 既包含名为 `default` 的签名材料，也在 `app.products.default` 绑定 `signingConfig: "default"`。
+3. 包名必须与 `AppScope/app.json5` 一致，当前为 `com.lumen.app`。
+4. 构建日志应出现 `SignHap`，部署目标应为 `entry-default-signed.hap`。
+5. 提交前移除 DevEco 写入的签名材料与产品绑定，并运行 `pnpm security:check`。
+
+若秘密曾进入 Git 历史，仅删除当前文件不够；必须在平台侧吊销并轮换。
+
+## 当前公共主路径
+
+- 系统文件、图库和剪贴板单图导入；普通公共导入当前以 JPEG/PNG 真实验签策略为准。
+- 项目库、自动保存、读回校验、恢复与原子保存。
+- 触控画布和四个一级模式：调整、局部、图层、裁切。
+- 曲线、HSL、色彩分级、LUT、细节、光学、蒙版、修复、文字、形状、组和常用合成。
+- JPEG、PNG、16-bit 容器 TIFF、尺寸、元数据、锐化与系统保存选择器；普通画布当前有效工作精度仍为 8-bit，RAW Native 线性工作图是另一条专项路径。
+- 反馈的本地待发送队列；服务未配置时不伪造服务端成功。
+
+### 重要事实边界
+
+- 历史在单次会话内最多 50 步；`ProjectHistoryRepositoryService` 当前落盘最多 24 步。因此重开项目最多恢复 24 步，这仍是待修复的合同偏差。
+- 首页、剪贴板和系统分享共用 RAW release gate；证据表为空时首页保持内测禁用，通用导入在复制前失败关闭。`RawCapabilityFactory` 描述引擎能力，不替代机型发布证据。
+- HDR、景深、堆栈、全景、银河和延时代码资产仍在，但 `HomePageController` 当前不向公共首页返回工作流入口。
+- 后端配置、权益、华为账号/IAP 和 AI 适配器不是当前产品承诺；未配置提供方时不得显示无法执行的入口。
+
+## RAW 与图像质量
+
+- Native 主链固定使用 LibRaw 0.22.2，完成 RAW 解包、黑白电平、相机白平衡/矩阵、AHD 去马赛克和高光重建，并生成线性 16-bit 工作图。
+- 扩展名只表示候选 RAW，不表示相机受支持。公开 release 必须有数据驱动的 make/model 白名单、授权样片、ColorChecker、导出一致性和目标设备资源证据。
+- F16 与 RGBA8888 已使用显式 transfer contract，共享 tone kernel；F16 保留大于 1.0 的线性余量，8 位只在编码边界钳制。ImageKit 的设备实际色彩语义仍须 ColorChecker 验证，不能把代码合同写成画质验收完成。
+- 大图上限必须基于全管线并发缓冲和真机峰值，不得只依据单个 RGBA 缓冲估算。
+
+详细契约见：
+
+- [原生 RAW 引擎指南](../../docs/engineering/原生RAW引擎指南.md)
+- [V1 基础专业能力 PRD](../../docs/product/V1基础专业能力PRD.md)
+- [质量风险与处置路线](../../docs/quality/审核与质量改进路线.md)
+- [运行时质量契约](../../docs/engineering/运行时质量契约.md)
+
+## 服务配置
+
+反馈、远程配置和权益服务地址来自资源 `backend_base_url`。仓库默认留空：应用使用本地反馈队列，商业能力不进入当前公共范围。联调时填写可访问的局域网或 HTTPS 地址；服务端密钥不得内置客户端。

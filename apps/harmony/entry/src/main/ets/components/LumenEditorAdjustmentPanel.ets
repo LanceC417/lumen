@@ -91,7 +91,8 @@ const EMPTY_VALUES: LumenEditorAdjustmentValues = {
   texture: 0, clarity: 0, dehaze: 0, sharpening: 0, noiseReduction: 0, vignette: 0,
   glow: 0, highlightBloom: 0, gradientSmoothing: 0, layerOpacity: 100,
   geometryK1: 0, geometryK2: 0, geometryK3: 0, geometryP1: 0, geometryP2: 0,
-  geometryRedScale: 1, geometryBlueScale: 1, geometryVignetteAmount: 0, geometryVignetteFalloff: 2,
+  // 色边滑轨显示的是相对绿色通道的千分比偏移，中性值为 0；存储层仍使用 1.0 比例。
+  geometryRedScale: 0, geometryBlueScale: 0, geometryVignetteAmount: 0, geometryVignetteFalloff: 2,
   geometryHorizon: 0, geometryVerticalPerspective: 0, geometryHorizontalPerspective: 0,
   geometryScale: 100, geometryCrop: 0,
   geometryCropLeft: 0, geometryCropTop: 0, geometryCropRight: 0, geometryCropBottom: 0,
@@ -165,8 +166,8 @@ export struct LumenEditorAdjustmentPanel {
   @Prop geometryK3Value: number = 0;
   @Prop geometryP1Value: number = 0;
   @Prop geometryP2Value: number = 0;
-  @Prop geometryRedScaleValue: number = 1;
-  @Prop geometryBlueScaleValue: number = 1;
+  @Prop geometryRedScaleValue: number = 0;
+  @Prop geometryBlueScaleValue: number = 0;
   @Prop geometryVignetteAmountValue: number = 0;
   @Prop geometryVignetteFalloffValue: number = 2;
   @Prop geometryHorizonValue: number = 0;
@@ -461,11 +462,12 @@ export struct LumenEditorAdjustmentPanel {
     if (bins.length === 0) return '';
     const width = this.getUIContext().vp2px(280);
     const height = this.getUIContext().vp2px(94);
+    const topInset = this.getUIContext().vp2px(3);
+    const usableHeight = height - this.getUIContext().vp2px(8);
     let path = `M 0 ${height}`;
     for (let index = 0; index < bins.length; index += 1) {
       const x = bins.length === 1 ? width / 2 : index * width / (bins.length - 1);
-      const y = height - this.getUIContext().vp2px(3) - bins[index] *
-        (height - this.getUIContext().vp2px(8));
+      const y = height - topInset - bins[index] * usableHeight;
       path += ` L ${x.toFixed(2)} ${y.toFixed(2)}`;
     }
     return `${path} L ${width} ${height} Z`;
@@ -751,15 +753,19 @@ export struct LumenEditorAdjustmentPanel {
         .fontColor(this.tokens().textPrimary)
       Text('取景范围请使用底部“裁切”；这里校正镜头畸变、边缘色散与透视。')
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-      Text('镜头畸变会让本应笔直的线条向外鼓或向内收。')
+      Text('镜头畸变：左右微调，观察靠近画面边缘的直线是否恢复笔直。')
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
       this.precisionSlider('镜头畸变', 'geometry-k1', this.geometryK1Value, -1, 1, '', 0.01, 2)
-      this.precisionSlider('红 / 青边校正', 'geometry-red-scale', this.geometryRedScaleValue,
-        0.95, 1.05, '', 0.001, 3, 1)
-      this.precisionSlider('蓝 / 黄边校正', 'geometry-blue-scale', this.geometryBlueScaleValue,
-        0.95, 1.05, '', 0.001, 3, 1)
-      this.precisionSlider('边缘亮度补偿', 'geometry-vignette-amount',
-        this.geometryVignetteAmountValue, 0, 3, '', 0.05, 2)
+      Text('色边校正：放大高反差边缘后微调，只对齐色彩通道，不改变整体色温。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      this.precisionSlider('红—青色边偏移', 'geometry-red-scale', this.geometryRedScaleValue,
+        -5, 5, '‰', 0.1, 1, 0)
+      this.precisionSlider('蓝—黄色边偏移', 'geometry-blue-scale', this.geometryBlueScaleValue,
+        -5, 5, '‰', 0.1, 1, 0)
+      Text('镜头暗角补偿：只提亮镜头造成的暗边；风格化暗角请到“细节”。')
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      this.precisionSlider('镜头暗角补偿', 'geometry-vignette-amount',
+        this.geometryVignetteAmountValue, 0, 100, '%', 1, 0)
       Button(this.advancedOpticsExpanded ? '收起高级镜头模型' : '高级镜头模型')
         .width('100%').height(44).fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().panelMuted)

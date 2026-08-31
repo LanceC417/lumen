@@ -140,7 +140,7 @@ export struct LumenEditorExportDialog {
           .fontColor(this.draft.format === 'PNG' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.draft.format === 'PNG' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('PNG'))
-        Button('16-bit TIFF').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+        Button('TIFF · 16 位容器').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.draft.format === 'TIFF' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.draft.format === 'TIFF' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('TIFF'))
@@ -210,7 +210,7 @@ export struct LumenEditorExportDialog {
             const next = this.copyDraft(this.draft); next.outputSharpening = value; this.draft = next;
           })
       }.width('100%')
-      this.info('位深', this.draft.format === 'TIFF' ? '16 位/通道' : '8 位/通道')
+      this.info('位深', this.draft.format === 'TIFF' ? '16 位容器 · 当前有效精度 8 位' : '8 位/通道')
       Text('输出色彩空间').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       this.info('Profile', 'sRGB（导出后复检）')
       this.info('文件名', `${this.outputBaseName()}.${this.draft.format === 'PNG' ? 'png' :

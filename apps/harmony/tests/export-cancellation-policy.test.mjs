@@ -11,11 +11,12 @@ const rendererSource = fs.readFileSync(
   'utf8'
 );
 describe('single export cancellation policy', () => {
-test('单张导出取消可穿透渲染检查点并删除未完成目标', () => {
+test('单张导出取消可穿透渲染检查点且不会覆盖或删除既有目标', () => {
   assert.match(controllerSource, /renderCanvas\([\s\S]*checkedProgress, isCancelled/);
-  assert.match(controllerSource, /await EditorCanvasExportController\.removeIncompleteDestination\(destinationUri\)/);
-  assert.match(controllerSource, /fileIo\.unlinkSync\(destinationUri\)/);
-  assert.match(controllerSource, /fileManagerService\.deleteToTrash\(destinationUri\)/);
+  assert.match(controllerSource, /所选位置已有同名文件；Lumen 不会覆盖原文件/);
+  assert.doesNotMatch(controllerSource, /fileIo\.unlinkSync\(destinationUri\)/);
+  assert.doesNotMatch(controllerSource, /deleteToTrash\(destinationUri\)/);
+  assert.doesNotMatch(controllerSource, /destinationUri[\s\S]{0,180}OpenMode\.TRUNC/);
   assert.match(rendererSource, /assertNotCancelled\(isCancelled\)/);
   assert.match(rendererSource, /setTimeout\(resolve, 1\)/);
   assert.ok(

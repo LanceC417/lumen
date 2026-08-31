@@ -68,7 +68,7 @@ export struct LumenStandardWorkflowRecipeControls {
         Text('合成模式').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary).width('100%')
         Row({ space: 8 }) {
-          this.choice('自然曝光融合', this.hdrMergeMode === 'natural-fusion',
+          this.choice('加权曝光融合', this.hdrMergeMode === 'natural-fusion',
             () => this.onHdrModeChange('natural-fusion'))
           this.choice('32F HDR', this.hdrMergeMode === 'radiance-32f',
             () => this.onHdrModeChange('radiance-32f'))

@@ -44,6 +44,13 @@ interface CropSourceSize {
  * 页面只提交稳定控件 ID；锁定检查、权益判断、不可变会话写入和预览调度统一在这里完成。
  */
 export class EditorAdjustmentPageController {
+  private cachedSession: EditorSession | undefined = undefined;
+  private cachedCurveChannel: string = '';
+  private cachedHslChannel: string = '';
+  private cachedGradingZone: string = '';
+  private cachedLutKey: string = '';
+  private cachedValues: LumenEditorAdjustmentValues | undefined = undefined;
+
   requiresRasterDraft(id: LumenAdjustmentControlId): boolean {
     return id === 'vignette' || id.indexOf('geometry-') === 0;
   }
@@ -67,13 +74,18 @@ export class EditorAdjustmentPageController {
 
   values(bridge: EditorAdjustmentPageBridge, lut?: LayerLutSettings): LumenEditorAdjustmentValues {
     const session = bridge.getSession();
+    const lutKey = lut === undefined ? '' : `${lut.lutId}|${lut.fingerprint}|${lut.strength}`;
+    if (this.cachedSession === session && this.cachedCurveChannel === bridge.chrome.editorCurveChannel &&
+      this.cachedHslChannel === bridge.chrome.editorHslChannel &&
+      this.cachedGradingZone === bridge.chrome.editorColorGradingZone && this.cachedLutKey === lutKey &&
+      this.cachedValues !== undefined) return this.cachedValues;
     const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
     const hsl = EditorAdjustmentController.hslChannel(adjustments, bridge.chrome.editorHslChannel);
     const grading = EditorAdjustmentController.gradingZone(
       adjustments, bridge.chrome.editorColorGradingZone
     );
     const geometry = EditorPageQuery.selectedGeometry(session);
-    return {
+    const values: LumenEditorAdjustmentValues = {
       exposure: EditorPageQuery.selectedNumber(session, 'exposure'),
       brightness: EditorPageQuery.selectedNumber(session, 'brightness'),
       contrast: EditorPageQuery.selectedNumber(session, 'contrast'),
@@ -114,9 +126,11 @@ export class EditorAdjustmentPageController {
       geometryK3: geometry.k3,
       geometryP1: geometry.p1,
       geometryP2: geometry.p2,
-      geometryRedScale: geometry.redScale,
-      geometryBlueScale: geometry.blueScale,
-      geometryVignetteAmount: geometry.vignetteAmount,
+      // 产品层使用直观单位：色边以相对绿色通道的千分比显示，镜头暗角补偿以百分比显示。
+      // 渲染与项目文件仍保留稳定的比例/增益契约。
+      geometryRedScale: (geometry.redScale - 1) * 1000,
+      geometryBlueScale: (geometry.blueScale - 1) * 1000,
+      geometryVignetteAmount: geometry.vignetteAmount * 100,
       geometryVignetteFalloff: geometry.vignetteFalloff,
       geometryHorizon: geometry.horizonDegrees,
       geometryVerticalPerspective: geometry.verticalPerspective * 100,
@@ -133,6 +147,13 @@ export class EditorAdjustmentPageController {
       layerScale: EditorPageQuery.selectedNumber(session, 'scalePercent'),
       layerRotation: EditorPageQuery.selectedNumber(session, 'rotation')
     };
+    this.cachedSession = session;
+    this.cachedCurveChannel = bridge.chrome.editorCurveChannel;
+    this.cachedHslChannel = bridge.chrome.editorHslChannel;
+    this.cachedGradingZone = bridge.chrome.editorColorGradingZone;
+    this.cachedLutKey = lutKey;
+    this.cachedValues = values;
+    return values;
   }
 
   curveOutput(bridge: EditorAdjustmentPageBridge, input: number): number {
@@ -184,9 +205,12 @@ export class EditorAdjustmentPageController {
     else if (id === 'geometry-k3') this.setGeometry(bridge, 'k3', value, '边角畸变微调');
     else if (id === 'geometry-p1') this.setGeometry(bridge, 'p1', value, '垂直偏心校正');
     else if (id === 'geometry-p2') this.setGeometry(bridge, 'p2', value, '水平偏心校正');
-    else if (id === 'geometry-red-scale') this.setGeometry(bridge, 'redScale', value, '红 / 青边校正');
-    else if (id === 'geometry-blue-scale') this.setGeometry(bridge, 'blueScale', value, '蓝 / 黄边校正');
-    else if (id === 'geometry-vignette-amount') this.setGeometry(bridge, 'vignetteAmount', value, '边缘亮度补偿');
+    else if (id === 'geometry-red-scale')
+      this.setGeometry(bridge, 'redScale', this.geometryStoredValue(id, value), '红—青色边偏移');
+    else if (id === 'geometry-blue-scale')
+      this.setGeometry(bridge, 'blueScale', this.geometryStoredValue(id, value), '蓝—黄色边偏移');
+    else if (id === 'geometry-vignette-amount')
+      this.setGeometry(bridge, 'vignetteAmount', this.geometryStoredValue(id, value), '镜头暗角补偿');
     else if (id === 'geometry-vignette-falloff') this.setGeometry(bridge, 'vignetteFalloff', value, '亮度补偿过渡');
     else if (id === 'geometry-horizon') this.setGeometry(bridge, 'horizonDegrees', value, '地平线');
     else if (id === 'geometry-vertical-perspective')
@@ -593,6 +617,8 @@ export class EditorAdjustmentPageController {
   }
 
   private geometryStoredValue(id: LumenAdjustmentControlId, value: number): number {
+    if (id === 'geometry-red-scale' || id === 'geometry-blue-scale') return 1 + value / 1000;
+    if (id === 'geometry-vignette-amount') return value / 100;
     if (id === 'geometry-vertical-perspective' || id === 'geometry-horizontal-perspective' ||
       id === 'geometry-scale') return value / 100;
     return value;

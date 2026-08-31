@@ -1,4 +1,5 @@
 export type ParsedRawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
+export type ParsedRawWorkingTransfer = 'SCENE_LINEAR' | 'SRGB_ENCODED';
 export type ParsedRawDecoderBackend = 'LIBRAW_SENSOR_LINEAR' | 'IMAGEKIT_RENDERED_RGB';
 export type ParsedRawProcessingDomain = 'SCENE_LINEAR_CAMERA_PROFILED_RGB' |
   'RENDERED_RGB_UNKNOWN_TRANSFER';
@@ -69,7 +70,9 @@ export function describeImageKitRawPipeline(workingPrecision: ParsedRawWorkingPr
 
 /** 固定版本 LibRaw 解包、线性 16-bit TIFF 与最终容器共同形成可审计的精度证据。 */
 export function describeNativeRawPipeline(workingPrecision: ParsedRawWorkingPrecision,
-  sourceBitsPerSample: number, outputContainerBitsPerChannel?: number): RawPipelineEvidenceDescriptor {
+  sourceBitsPerSample: number, outputContainerBitsPerChannel?: number,
+  workingTransfer: ParsedRawWorkingTransfer = workingPrecision === 'RGBA_F16'
+    ? 'SCENE_LINEAR' : 'SRGB_ENCODED'): RawPipelineEvidenceDescriptor {
   if (workingPrecision !== 'RGBA_F16' && workingPrecision !== 'RGBA_8888') {
     throw new RangeError(`Unsupported RAW working precision: ${workingPrecision}`);
   }
@@ -89,6 +92,9 @@ export function describeNativeRawPipeline(workingPrecision: ParsedRawWorkingPrec
   if (workingPrecision === 'RGBA_8888') {
     warnings.push('当前设备把 Native 16-bit 基础 TIFF 降为 RGBA_8888 工作缓冲，最终有效精度上限为 8 位。');
   }
+  if (workingTransfer !== 'SCENE_LINEAR') {
+    warnings.push('Native 基础 TIFF 为线性，但当前工作缓冲不是已验证的 scene-linear；不能把基础文件证据冒充成工作缓冲证据。');
+  }
   if (outputContainerBitsPerChannel !== undefined && outputContainerBitsPerChannel < sourceBitsPerSample) {
     warnings.push(`最终容器为 ${outputContainerBitsPerChannel} 位/通道，低于 RAW 源 ${sourceBitsPerSample} 位。`);
   }
@@ -98,7 +104,7 @@ export function describeNativeRawPipeline(workingPrecision: ParsedRawWorkingPrec
     workingStorageBitsPerChannel: storageBits,
     sourceSignalPrecisionStatus: 'VERIFIED',
     sensorPipelineVerified: true,
-    sceneLinearVerified: true,
+    sceneLinearVerified: workingTransfer === 'SCENE_LINEAR',
     outputContainerBitsPerChannel,
     outputContainerBitDepthVerified: outputContainerBitsPerChannel !== undefined,
     outputEffectiveBitsPerChannel: outputBits,

@@ -1,8 +1,8 @@
 /** 全局弹层使用互斥路由，避免多个 show 布尔值同时渲染并争夺触控焦点。 */
 export type LumenGlobalDialogId =
-  'none' | 'new-canvas' | 'raw-development' | 'leave-project' | 'delete-project' |
+  'none' | 'new-canvas' | 'raw-development' | 'leave-project' |
   'workflow-start' | 'deep-space-info' | 'temporal-candidate' | 'timelapse-review' |
-  'general-layer' | 'export-delivery' | 'adjustment-preset' | 'lut-library' |
+  'general-layer' | 'adjustment-preset' | 'lut-library' |
   'parameter-sync' | 'selection-brush' | 'layer-mask' | 'local-repair' |
   'source-frame-brush' | 'batch-export' | 'service-status' | 'onboarding' |
   'contextual-failure' | 'feedback';
@@ -14,18 +14,14 @@ export struct LumenProjectDialogHost {
   @BuilderParam newCanvasContent: () => void;
   @BuilderParam rawDevelopmentContent: () => void;
   @BuilderParam leaveProjectContent: () => void;
-  @BuilderParam deleteProjectContent: () => void;
   @BuilderParam generalLayerContent: () => void;
-  @BuilderParam exportDeliveryContent: () => void;
 
   build() {
     Stack() {
       if (this.activeDialog === 'new-canvas') this.newCanvasContent()
       else if (this.activeDialog === 'raw-development') this.rawDevelopmentContent()
       else if (this.activeDialog === 'leave-project') this.leaveProjectContent()
-      else if (this.activeDialog === 'delete-project') this.deleteProjectContent()
       else if (this.activeDialog === 'general-layer') this.generalLayerContent()
-      else if (this.activeDialog === 'export-delivery') this.exportDeliveryContent()
     }
     .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
   }

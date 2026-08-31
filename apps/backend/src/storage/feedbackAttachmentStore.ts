@@ -183,7 +183,98 @@ function decodeAndValidateUpload(upload: FeedbackAttachmentUpload): Buffer {
       throw new FeedbackAttachmentValidationError("诊断附件必须是 UTF-8 纯文本");
     }
   }
+  if (upload.mediaType === "image/png" || upload.mediaType === "image/jpeg") {
+    return sanitizeFeedbackImage(bytes, upload.mediaType);
+  }
   return bytes;
+}
+
+/**
+ * 反馈图片只保留成像数据与渲染所需块。JPEG 的 EXIF/IPTC/注释和 PNG 的文本、EXIF、
+ * 时间块都可能携带 GPS、设备或编辑历史，因此在写盘前统一剥离。
+ */
+export function sanitizeFeedbackImage(
+  bytes: Buffer,
+  mediaType: "image/jpeg" | "image/png"
+): Buffer {
+  return mediaType === "image/jpeg" ? stripJpegMetadata(bytes) : stripPngMetadata(bytes);
+}
+
+function stripJpegMetadata(bytes: Buffer): Buffer {
+  if (!hasJpegSignature(bytes)) {
+    throw new FeedbackAttachmentValidationError("JPEG 附件内容与声明格式不一致");
+  }
+  const chunks: Buffer[] = [bytes.subarray(0, 2)];
+  let offset = 2;
+  while (offset < bytes.length - 2) {
+    const markerStart = offset;
+    if (bytes[offset] !== 0xff) {
+      throw new FeedbackAttachmentValidationError("JPEG 附件结构无效");
+    }
+    while (offset < bytes.length && bytes[offset] === 0xff) offset += 1;
+    if (offset >= bytes.length) break;
+    const marker = bytes[offset] as number;
+    offset += 1;
+    if (marker === 0xd9) {
+      chunks.push(bytes.subarray(markerStart, offset));
+      return Buffer.concat(chunks);
+    }
+    if (marker === 0xda) {
+      if (offset + 2 > bytes.length) {
+        throw new FeedbackAttachmentValidationError("JPEG 扫描段无效");
+      }
+      const scanLength = bytes.readUInt16BE(offset);
+      if (scanLength < 2 || offset + scanLength > bytes.length) {
+        throw new FeedbackAttachmentValidationError("JPEG 扫描段无效");
+      }
+      chunks.push(bytes.subarray(markerStart));
+      return Buffer.concat(chunks);
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      chunks.push(bytes.subarray(markerStart, offset));
+      continue;
+    }
+    if (offset + 2 > bytes.length) {
+      throw new FeedbackAttachmentValidationError("JPEG 数据段无效");
+    }
+    const segmentLength = bytes.readUInt16BE(offset);
+    const segmentEnd = offset + segmentLength;
+    if (segmentLength < 2 || segmentEnd > bytes.length) {
+      throw new FeedbackAttachmentValidationError("JPEG 数据段无效");
+    }
+    const carriesPrivateMetadata = marker === 0xe1 || marker === 0xed || marker === 0xfe;
+    if (!carriesPrivateMetadata) chunks.push(bytes.subarray(markerStart, segmentEnd));
+    offset = segmentEnd;
+  }
+  throw new FeedbackAttachmentValidationError("JPEG 文件缺少有效结束段");
+}
+
+function stripPngMetadata(bytes: Buffer): Buffer {
+  if (!hasPngSignature(bytes)) {
+    throw new FeedbackAttachmentValidationError("PNG 附件内容与声明格式不一致");
+  }
+  const removableTypes = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+  const chunks: Buffer[] = [bytes.subarray(0, 8)];
+  let offset = 8;
+  let foundEnd = false;
+  while (offset + 12 <= bytes.length) {
+    const dataLength = bytes.readUInt32BE(offset);
+    const chunkEnd = offset + 12 + dataLength;
+    if (chunkEnd > bytes.length) {
+      throw new FeedbackAttachmentValidationError("PNG 数据块长度无效");
+    }
+    const type = bytes.toString("ascii", offset + 4, offset + 8);
+    if (!removableTypes.has(type)) chunks.push(bytes.subarray(offset, chunkEnd));
+    offset = chunkEnd;
+    if (type === "IEND") {
+      foundEnd = true;
+      break;
+    }
+  }
+  if (!foundEnd || offset !== bytes.length) {
+    throw new FeedbackAttachmentValidationError("PNG 文件缺少有效 IEND 数据块");
+  }
+  return Buffer.concat(chunks);
 }
 
 function validateKindAndSize(upload: FeedbackAttachmentUpload): void {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
-import { blendRgbaMultiBand } from '../entry/src/main/ets/services/workflow/MultiBandBlendMath.ts';
+import {
+  blendRgbaMultiBand,
+  estimateMultiBandBlendPeakBytes
+} from '../entry/src/main/ets/services/workflow/MultiBandBlendMath.ts';
 
 describe('multi-band blend math', () => {
 test('拉普拉斯金字塔在接缝两侧保留低频过渡和高频结构', () => {
@@ -33,5 +36,9 @@ test('拉普拉斯金字塔在接缝两侧保留低频过渡和高频结构', ()
   assert.equal(channel(30, 12, 3), 255);
   assert.throws(() => blendRgbaMultiBand(left, right, mask, width, height,
     { levels: 5, maximumPixels: 100 }), /memory budget/);
+  const estimatedBytes = estimateMultiBandBlendPeakBytes(width, height, 5);
+  assert.ok(estimatedBytes > left.byteLength + right.byteLength + mask.byteLength);
+  assert.throws(() => blendRgbaMultiBand(left, right, mask, width, height,
+    { levels: 5, maximumPixels: 20_000, maximumBytes: estimatedBytes - 1 }), /byte memory budget/);
 });
 });

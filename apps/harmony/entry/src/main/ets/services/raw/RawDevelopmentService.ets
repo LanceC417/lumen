@@ -18,7 +18,8 @@ import {
   RawExifField,
   RawProbeRequest,
   RawProbeResult,
-  RawWorkingPrecision
+  RawWorkingPrecision,
+  RawWorkingTransfer
 } from './RawDevelopmentContracts';
 import { RawOutputFormat } from '../../models/RawOutputContracts';
 import {
@@ -30,7 +31,18 @@ import { describeNativeRawPipeline } from './RawPipelineEvidenceMath';
 import { NativeRawEngineService } from './NativeRawEngineService';
 import { createRawDevelopmentCapability } from './RawCapabilityFactory';
 import { NativeRawDecodeResult } from 'liblumen_raw.so';
+import {
+  isRawCandidateExtension,
+  RAW_DNG_MIME_TYPES,
+  rawReleaseReady
+} from './RawFormatPolicy';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
+import {
+  createRawToneParameters,
+  processRawF16Tile,
+  processRawRgba8888Tile,
+  RawToneParameters
+} from './RawToneMath';
 import { isManagedRawOutputDirectory } from './RawManagedOutputMath';
 import {
   analyzeRawPreviewClipping,
@@ -38,8 +50,6 @@ import {
   RawPreviewSize
 } from './RawPreviewMath';
 
-const RAW_EXTENSIONS: string[] = ['dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'];
-const DNG_MIME_TYPES: string[] = ['image/dng', 'image/x-adobe-dng', 'image/x-dng'];
 const PNG_MIME_TYPES: string[] = ['image/png'];
 const TIFF_MIME_TYPES: string[] = ['image/tiff', 'image/tif', 'image/x-tiff'];
 const MAXIMUM_PIXEL_MAP_BYTES = 480 * 1024 * 1024;
@@ -78,18 +88,9 @@ interface SourceInspection {
 interface DecodedPixelMap {
   pixelMap: image.PixelMap;
   precision: RawWorkingPrecision;
+  transfer: RawWorkingTransfer;
   width: number;
   height: number;
-}
-
-interface ToneParameters {
-  exposureGain: number;
-  redGain: number;
-  greenGain: number;
-  blueGain: number;
-  highlightProtection: number;
-  decodeLut: Float32Array;
-  encodeLut: Uint8Array;
 }
 
 interface MetadataWriteResult {
@@ -143,7 +144,7 @@ export class RawDevelopmentService {
   static capability(): RawDevelopmentCapability {
     const sourceFormats = RawDevelopmentService.readSourceFormats();
     const outputFormats = RawDevelopmentService.readOutputFormats();
-    const supportsDng = RawDevelopmentService.findSupportedMime(sourceFormats, DNG_MIME_TYPES) !== undefined;
+    const supportsDng = RawDevelopmentService.findSupportedMime(sourceFormats, RAW_DNG_MIME_TYPES) !== undefined;
     const supportsPng = RawDevelopmentService.findSupportedMime(outputFormats, PNG_MIME_TYPES) !== undefined;
     const supportsTiff = RawDevelopmentService.findSupportedMime(outputFormats, TIFF_MIME_TYPES) !== undefined;
     return createRawDevelopmentCapability({
@@ -154,7 +155,8 @@ export class RawDevelopmentService {
       supportsPng,
       supportsTiff,
       maximumPixelMapBytes: MAXIMUM_PIXEL_MAP_BYTES,
-      maximumTileBytes: MAXIMUM_TILE_BYTES
+      maximumTileBytes: MAXIMUM_TILE_BYTES,
+      releaseReady: rawReleaseReady()
     });
   }
 
@@ -219,7 +221,7 @@ export class RawDevelopmentService {
         inspection.result.fileName
       );
       const nativeResult: NativeRawDecodeResult = await NativeRawEngineService.decodeToLinearTiff(
-        request.uri, nativeBasePath, false
+        request.uri, nativeBasePath, false, request.cancelToken
       );
       const openedNativeSource = RawDevelopmentService.openSource(nativeBasePath);
       nativeSourceHandle = openedNativeSource;
@@ -241,6 +243,7 @@ export class RawDevelopmentService {
       await RawDevelopmentService.processPixelMap(
         decoded.pixelMap,
         decoded.precision,
+        decoded.transfer,
         adjustments,
         request.cancelToken,
         onProgress
@@ -292,6 +295,7 @@ export class RawDevelopmentService {
         await RawDevelopmentService.processPixelMap(
           decoded.pixelMap,
           decoded.precision,
+          decoded.transfer,
           adjustments,
           request.cancelToken,
           onProgress
@@ -317,7 +321,7 @@ export class RawDevelopmentService {
       const encodedDescriptor = await RawDevelopmentService.inspectEncodedFile(outputPath);
       const outputContainerBits = encodedDescriptor.bitsPerChannel;
       const pipelineEvidence = describeNativeRawPipeline(
-        decoded.precision, nativeResult.sourceBits, outputContainerBits
+        decoded.precision, nativeResult.sourceBits, outputContainerBits, decoded.transfer
       );
       const workingBits = pipelineEvidence.workingStorageBitsPerChannel;
       warnings.push(...pipelineEvidence.warnings);
@@ -346,6 +350,7 @@ export class RawDevelopmentService {
         width: outputInfo.size.width,
         height: outputInfo.size.height,
         workingPrecision: decoded.precision,
+        workingTransfer: decoded.transfer,
         workingBitsPerChannel: workingBits,
         workingStorageBitsPerChannel: workingBits,
         decoderBackend: pipelineEvidence.decoderBackend,
@@ -417,7 +422,7 @@ export class RawDevelopmentService {
         request.context.cacheDir, `${request.outputKey}-preview`
       );
       const nativeResult: NativeRawDecodeResult = await NativeRawEngineService.decodeToLinearTiff(
-        request.uri, nativeBasePath, true
+        request.uri, nativeBasePath, true, request.cancelToken
       );
       const openedNativeSource = RawDevelopmentService.openSource(nativeBasePath);
       nativeSourceHandle = openedNativeSource;
@@ -546,7 +551,7 @@ export class RawDevelopmentService {
       });
       RawDevelopmentService.assertNotCancelled(request.cancelToken);
       await RawDevelopmentService.processPixelMap(
-        pixelMap, 'RGBA_8888', adjustments, request.cancelToken, onProgress, 64
+        pixelMap, 'RGBA_8888', 'SRGB_ENCODED', adjustments, request.cancelToken, onProgress, 64
       );
       RawDevelopmentService.assertNotCancelled(request.cancelToken);
       RawDevelopmentService.emitProgress(onProgress, {
@@ -746,6 +751,7 @@ export class RawDevelopmentService {
           return {
             pixelMap: f16PixelMap,
             precision: 'RGBA_F16',
+            transfer: 'SCENE_LINEAR',
             width: info.size.width,
             height: info.size.height
           };
@@ -785,6 +791,7 @@ export class RawDevelopmentService {
       return {
         pixelMap,
         precision: 'RGBA_8888',
+        transfer: 'SRGB_ENCODED',
         width: info.size.width,
         height: info.size.height
       };
@@ -822,6 +829,7 @@ export class RawDevelopmentService {
       return {
         pixelMap,
         precision: 'RGBA_8888',
+        transfer: 'SRGB_ENCODED',
         width: info.size.width,
         height: info.size.height
       };
@@ -861,6 +869,7 @@ export class RawDevelopmentService {
   private static async processPixelMap(
     pixelMap: image.PixelMap,
     precision: RawWorkingPrecision,
+    transfer: RawWorkingTransfer,
     adjustments: RawDevelopmentAdjustments,
     cancelToken: RawDevelopmentCancelToken | undefined,
     onProgress: RawDevelopmentProgressHandler | undefined,
@@ -875,7 +884,7 @@ export class RawDevelopmentService {
     }
     const tileCount = Math.ceil(info.size.height / rowsPerTile);
     const buffer = new ArrayBuffer(rowBytes * Math.min(rowsPerTile, info.size.height));
-    const tone = RawDevelopmentService.createToneParameters(adjustments);
+    const tone: RawToneParameters = createRawToneParameters(adjustments);
 
     for (let tileIndex = 0; tileIndex < tileCount; tileIndex += 1) {
       RawDevelopmentService.assertNotCancelled(cancelToken);
@@ -892,10 +901,15 @@ export class RawDevelopmentService {
         }
       };
       await pixelMap.readPixels(area);
-      if (precision === 'RGBA_F16') {
-        RawDevelopmentService.processF16Tile(buffer, info.size.width * tileHeight, tone);
+      if (precision === 'RGBA_F16' && transfer === 'SCENE_LINEAR') {
+        processRawF16Tile(buffer, info.size.width * tileHeight, tone);
+      } else if (precision === 'RGBA_8888' && transfer === 'SRGB_ENCODED') {
+        processRawRgba8888Tile(buffer, info.size.width * tileHeight, tone);
       } else {
-        RawDevelopmentService.processRgba8888Tile(buffer, info.size.width * tileHeight, tone);
+        throw new RawDevelopmentError(
+          'DECODE_FAILED',
+          `RAW 工作缓冲契约不一致：${precision} / ${transfer}`
+        );
       }
       await pixelMap.writePixels(area);
       RawDevelopmentService.emitProgress(onProgress, {
@@ -906,94 +920,6 @@ export class RawDevelopmentService {
       });
       await RawDevelopmentService.yieldToUi();
     }
-  }
-
-  private static processRgba8888Tile(buffer: ArrayBuffer, pixelCount: number, tone: ToneParameters): void {
-    const pixels = new Uint8Array(buffer);
-    const output = new Float32Array(3);
-    for (let index = 0; index < pixelCount; index += 1) {
-      const offset = index * 4;
-      const red = tone.decodeLut[pixels[offset]];
-      const green = tone.decodeLut[pixels[offset + 1]];
-      const blue = tone.decodeLut[pixels[offset + 2]];
-      RawDevelopmentService.applyTone(red, green, blue, tone, output);
-      pixels[offset] = tone.encodeLut[Math.round(output[0] * 4096)];
-      pixels[offset + 1] = tone.encodeLut[Math.round(output[1] * 4096)];
-      pixels[offset + 2] = tone.encodeLut[Math.round(output[2] * 4096)];
-    }
-  }
-
-  private static processF16Tile(buffer: ArrayBuffer, pixelCount: number, tone: ToneParameters): void {
-    const pixels = new Uint16Array(buffer);
-    const output = new Float32Array(3);
-    for (let index = 0; index < pixelCount; index += 1) {
-      const offset = index * 4;
-      const red = RawDevelopmentService.halfToFloat(pixels[offset]);
-      const green = RawDevelopmentService.halfToFloat(pixels[offset + 1]);
-      const blue = RawDevelopmentService.halfToFloat(pixels[offset + 2]);
-      RawDevelopmentService.applyTone(red, green, blue, tone, output);
-      pixels[offset] = RawDevelopmentService.floatToHalf(output[0]);
-      pixels[offset + 1] = RawDevelopmentService.floatToHalf(output[1]);
-      pixels[offset + 2] = RawDevelopmentService.floatToHalf(output[2]);
-    }
-  }
-
-  private static applyTone(
-    red: number,
-    green: number,
-    blue: number,
-    tone: ToneParameters,
-    output: Float32Array
-  ): void {
-    let adjustedRed = Math.max(0, red) * tone.redGain;
-    let adjustedGreen = Math.max(0, green) * tone.greenGain;
-    let adjustedBlue = Math.max(0, blue) * tone.blueGain;
-    const sourcePeak = Math.max(adjustedRed, Math.max(adjustedGreen, adjustedBlue));
-    let exposureGain = tone.exposureGain;
-    if (exposureGain > 1 && tone.highlightProtection > 0) {
-      const highlightPosition = RawDevelopmentService.smoothStep(0.45, 1, sourcePeak);
-      exposureGain = 1 + (exposureGain - 1) * (1 - tone.highlightProtection * highlightPosition);
-    }
-    adjustedRed *= exposureGain;
-    adjustedGreen *= exposureGain;
-    adjustedBlue *= exposureGain;
-    const exposedPeak = Math.max(adjustedRed, Math.max(adjustedGreen, adjustedBlue));
-    if (tone.highlightProtection > 0 && exposedPeak > 0.72) {
-      const excess = exposedPeak - 0.72;
-      const compressedPeak = Math.min(1, 0.72 + excess / (1 + tone.highlightProtection * 2.8 * excess));
-      const scale = compressedPeak / exposedPeak;
-      adjustedRed *= scale;
-      adjustedGreen *= scale;
-      adjustedBlue *= scale;
-    }
-    output[0] = RawDevelopmentService.clamp01(adjustedRed);
-    output[1] = RawDevelopmentService.clamp01(adjustedGreen);
-    output[2] = RawDevelopmentService.clamp01(adjustedBlue);
-  }
-
-  private static createToneParameters(adjustments: RawDevelopmentAdjustments): ToneParameters {
-    const temperatureOffset = Math.log(adjustments.temperatureKelvin / 6500);
-    const tintOffset = adjustments.tint / 150;
-    const decodeLut = new Float32Array(256);
-    const encodeLut = new Uint8Array(4097);
-    for (let index = 0; index < decodeLut.length; index += 1) {
-      const encoded = index / 255;
-      decodeLut[index] = encoded <= 0.04045 ? encoded / 12.92 : Math.pow((encoded + 0.055) / 1.055, 2.4);
-    }
-    for (let index = 0; index < encodeLut.length; index += 1) {
-      const linear = index / 4096;
-      const encoded = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
-      encodeLut[index] = Math.round(RawDevelopmentService.clamp01(encoded) * 255);
-    }
-    return {
-      exposureGain: Math.pow(2, adjustments.exposureEv),
-      redGain: Math.exp(temperatureOffset * 0.45 + tintOffset * 0.08),
-      greenGain: Math.exp(-tintOffset * 0.18),
-      blueGain: Math.exp(-temperatureOffset * 0.55 + tintOffset * 0.08),
-      highlightProtection: adjustments.highlightProtection,
-      decodeLut,
-      encodeLut
-    };
   }
 
   private static async encodePixelMap(
@@ -1311,8 +1237,8 @@ export class RawDevelopmentService {
   }
 
   private static assertRawCandidate(extension: string, dngVersion: string, mimeType: string): void {
-    if (RAW_EXTENSIONS.indexOf(extension) < 0 && dngVersion === '' &&
-      RawDevelopmentService.findSupportedMime([mimeType], DNG_MIME_TYPES) === undefined) {
+    if (!isRawCandidateExtension(extension) && dngVersion === '' &&
+      RawDevelopmentService.findSupportedMime([mimeType], RAW_DNG_MIME_TYPES) === undefined) {
       throw new RawDevelopmentError('NOT_RAW', '所选文件不是可识别的 RAW 照片');
     }
   }
@@ -1363,7 +1289,7 @@ export class RawDevelopmentService {
     }
   }
 
-  private static findSupportedMime(formats: string[], candidates: string[]): string | undefined {
+  private static findSupportedMime(formats: string[], candidates: readonly string[]): string | undefined {
     for (let formatIndex = 0; formatIndex < formats.length; formatIndex += 1) {
       const format = formats[formatIndex].trim().toLowerCase();
       for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
@@ -1639,52 +1565,11 @@ export class RawDevelopmentService {
     });
   }
 
-  private static smoothStep(edge0: number, edge1: number, value: number): number {
-    const position = RawDevelopmentService.clamp((value - edge0) / (edge1 - edge0), 0, 1);
-    return position * position * (3 - 2 * position);
-  }
-
-  private static clamp01(value: number): number {
-    return RawDevelopmentService.clamp(value, 0, 1);
-  }
-
   private static clamp(value: number, minimum: number, maximum: number): number {
     if (!Number.isFinite(value)) {
       return minimum;
     }
     return Math.max(minimum, Math.min(maximum, value));
-  }
-
-  private static halfToFloat(value: number): number {
-    const sign = (value & 0x8000) === 0 ? 1 : -1;
-    const exponent = (value >> 10) & 0x1f;
-    const fraction = value & 0x03ff;
-    if (exponent === 0) {
-      return sign * Math.pow(2, -14) * (fraction / 1024);
-    }
-    if (exponent === 31) {
-      return fraction === 0 ? sign * 65504 : 0;
-    }
-    return sign * Math.pow(2, exponent - 15) * (1 + fraction / 1024);
-  }
-
-  private static floatToHalf(value: number): number {
-    const signBit = value < 0 ? 0x8000 : 0;
-    const absolute = Math.min(65504, Math.abs(Number.isFinite(value) ? value : 0));
-    if (absolute === 0) {
-      return signBit;
-    }
-    if (absolute < Math.pow(2, -14)) {
-      return signBit | Math.min(0x03ff, Math.round(absolute / Math.pow(2, -24)));
-    }
-    let exponent = Math.floor(Math.log(absolute) / Math.LN2);
-    let fraction = Math.round((absolute / Math.pow(2, exponent) - 1) * 1024);
-    if (fraction >= 1024) {
-      exponent += 1;
-      fraction = 0;
-    }
-    const biasedExponent = Math.min(30, exponent + 15);
-    return signBit | (biasedExponent << 10) | (fraction & 0x03ff);
   }
 
   private static formatBytes(bytes: number): string {

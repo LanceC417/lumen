@@ -14,9 +14,9 @@ const home = readFileSync(new URL(
 
 describe('S0 single-photo import contract', () => {
   test('首页把系统图库作为主来源并保留文件次入口', () => {
-    assert.match(home, /label: this\.importEnabled \? '从图库导入'/);
+    assert.match(home, /title: '打开照片'/);
     assert.match(home, /action: \(\): void => this\.onAction\('gallery'\)/);
-    assert.match(home, /label: '从文件导入'/);
+    assert.match(home, /label: '从文件打开'/);
     assert.match(home, /action: \(\): void => this\.onAction\('import'\)/);
     assert.match(service, /PhotoViewPicker\(\)\.select/);
   });

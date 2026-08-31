@@ -1,6 +1,5 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { fileManagerService } from '@kit.FileManagerServiceKit';
 import {
   CanvasExportFormat,
   CanvasExportProgress,
@@ -86,7 +85,8 @@ export class EditorCanvasExportController {
     plan: EditorCanvasExportPlan, onProgress: (progress: CanvasExportProgress) => void,
     isCancelled: () => boolean = (): boolean => false):
     Promise<EditorCanvasExportOutcome | undefined> {
-    const extension = plan.settings.format === 'PNG' ? 'png' : 'jpg';
+    const extension = plan.settings.format === 'PNG' ? 'png' :
+      (plan.settings.format === 'TIFF' ? 'tif' : 'jpg');
     const temporaryPath = `${context.cacheDir}/lumen-export-${Date.now()}-${
       Math.floor(Math.random() * 100000)}.${extension}`;
     let destinationUri: string | undefined = undefined;
@@ -108,6 +108,9 @@ export class EditorCanvasExportController {
       );
       if (destinationUri === undefined) return undefined;
       if (isCancelled()) throw new Error('已取消导出');
+      if (fileIo.accessSync(destinationUri) && fileIo.statSync(destinationUri).size > 0) {
+        throw new Error('所选位置已有同名文件；Lumen 不会覆盖原文件，请在系统窗口中更换名称');
+      }
       await EditorCanvasExportController.copyVerifiedOutput(temporaryPath, destinationUri, result.bytesWritten);
       result.path = destinationUri;
       return {
@@ -118,26 +121,11 @@ export class EditorCanvasExportController {
           formatEditorFileSize(result.bytesWritten)}`
       };
     } catch (error) {
-      if (destinationUri !== undefined) {
-        await EditorCanvasExportController.removeIncompleteDestination(destinationUri);
-      }
       throw error as Error;
     } finally {
       try {
         if (fileIo.accessSync(temporaryPath)) fileIo.unlinkSync(temporaryPath);
       } catch (_error) {
-      }
-    }
-  }
-
-  private static async removeIncompleteDestination(destinationUri: string): Promise<void> {
-    try {
-      await fileManagerService.deleteToTrash(destinationUri);
-      return;
-    } catch (_trashError) {
-      try {
-        fileIo.unlinkSync(destinationUri);
-      } catch (_unlinkError) {
       }
     }
   }
@@ -149,8 +137,11 @@ export class EditorCanvasExportController {
     try {
       source = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
       destination = fileIo.openSync(
-        destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+        destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE
       );
+      if (fileIo.statSync(destination.fd).size > 0) {
+        throw new Error('保存目标在写入前已存在内容，已中止以避免覆盖');
+      }
       await fileIo.copyFile(source.fd, destination.fd, 0);
       fileIo.fsyncSync(destination.fd);
       const copiedBytes = fileIo.statSync(destination.fd).size;

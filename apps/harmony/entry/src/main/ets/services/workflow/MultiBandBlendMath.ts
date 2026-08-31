@@ -8,6 +8,27 @@ interface FloatRaster {
 export interface MultiBandBlendOptions {
   levels: number;
   maximumPixels: number;
+  maximumBytes?: number;
+}
+
+/** 输入字节面、三组高斯金字塔、双拉普拉斯金字塔及融合层同时存活时的保守峰值。 */
+export function estimateMultiBandBlendPeakBytes(width: number, height: number, levels: number): number {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new RangeError('Multi-band dimensions are invalid');
+  }
+  const requestedLevels = clamp(Math.round(levels), 2, 8);
+  let levelWidth = width;
+  let levelHeight = height;
+  let pyramidPixels = 0;
+  let level = 0;
+  while (level < requestedLevels) {
+    pyramidPixels += levelWidth * levelHeight;
+    level += 1;
+    if (level >= requestedLevels || Math.min(levelWidth, levelHeight) < 8) break;
+    levelWidth = Math.max(1, Math.ceil(levelWidth / 2));
+    levelHeight = Math.max(1, Math.ceil(levelHeight / 2));
+  }
+  return width * height * 9 + pyramidPixels * 84;
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {
@@ -150,6 +171,10 @@ export function blendRgbaMultiBand(left: Uint8Array, right: Uint8Array, mask: Ui
   const maximumPixels = options === undefined ? 2_000_000 : options.maximumPixels;
   if (width * height > maximumPixels) throw new RangeError('Multi-band tile exceeds its memory budget');
   const requestedLevels = clamp(options === undefined ? 5 : Math.round(options.levels), 2, 8);
+  const estimatedBytes = estimateMultiBandBlendPeakBytes(width, height, requestedLevels);
+  if (options?.maximumBytes !== undefined && estimatedBytes > options.maximumBytes) {
+    throw new RangeError('Multi-band tile exceeds its byte memory budget');
+  }
   const leftGaussian = gaussianPyramid(toFloatRgba(left, width, height), requestedLevels);
   const rightGaussian = gaussianPyramid(toFloatRgba(right, width, height), leftGaussian.length);
   const maskGaussian = gaussianPyramid(toFloatMask(mask, width, height), leftGaussian.length);

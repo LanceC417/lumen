@@ -29,7 +29,25 @@ export const DEFAULT_PUBLIC_REQUEST_LIMITS: readonly PublicRequestLimitRule[] = 
   { method: "POST", path: "/billing/harmony/verify", maximumRequests: 30, windowMs: 5 * 60_000 },
   { method: "POST", path: "/entitlements/refresh", maximumRequests: 60, windowMs: 5 * 60_000 },
   { method: "GET", path: "/entitlements/current", maximumRequests: 120, windowMs: 5 * 60_000 },
-  { method: "GET", path: "/config", maximumRequests: 120, windowMs: 60_000 }
+  { method: "GET", path: "/config", maximumRequests: 120, windowMs: 60_000 },
+  { method: "GET", path: "/feedback", maximumRequests: 120, windowMs: 60_000 },
+  { method: "GET", path: "/admin/feedback", maximumRequests: 120, windowMs: 60_000 },
+  { method: "GET", path: "/admin/feedback/*", maximumRequests: 120, windowMs: 60_000 },
+  { method: "PATCH", path: "/admin/feedback/*", maximumRequests: 60, windowMs: 60_000 },
+  { method: "DELETE", path: "/admin/feedback/*", maximumRequests: 60, windowMs: 60_000 },
+  { method: "GET", path: "/admin/dashboard", maximumRequests: 60, windowMs: 60_000 },
+  { method: "GET", path: "/admin/events", maximumRequests: 120, windowMs: 60_000 },
+  { method: "GET", path: "/admin/events/failures", maximumRequests: 120, windowMs: 60_000 },
+  { method: "POST", path: "/admin/entitlements/inspect", maximumRequests: 60, windowMs: 60_000 },
+  { method: "POST", path: "/admin/entitlements/grant", maximumRequests: 30, windowMs: 60_000 },
+  { method: "POST", path: "/admin/config", maximumRequests: 30, windowMs: 60_000 },
+  { method: "GET", path: "/admin/audit", maximumRequests: 120, windowMs: 60_000 },
+  // 精确规则保持优先；兜底确保未来新增的管理接口不会因漏登记而静默不限流。
+  { method: "GET", path: "/admin/*", maximumRequests: 120, windowMs: 60_000 },
+  { method: "POST", path: "/admin/*", maximumRequests: 60, windowMs: 60_000 },
+  { method: "PUT", path: "/admin/*", maximumRequests: 60, windowMs: 60_000 },
+  { method: "PATCH", path: "/admin/*", maximumRequests: 60, windowMs: 60_000 },
+  { method: "DELETE", path: "/admin/*", maximumRequests: 60, windowMs: 60_000 }
 ];
 
 /**
@@ -50,14 +68,15 @@ export class PublicRequestGuard {
   }
 
   consume(method: string, path: string, clientAddress: string): PublicRequestLimitDecision | undefined {
-    const rule = this.rules.find((candidate) => candidate.method === method && candidate.path === path);
+    const rule = this.rules.find((candidate) => candidate.method === method && matchesPath(candidate.path, path));
     if (rule === undefined) return undefined;
 
     const now = this.clock();
     this.requestCount += 1;
     if (this.requestCount % SWEEP_INTERVAL === 0) this.sweepExpired(now);
 
-    const key = `${method}:${path}:${clientAddress}`;
+    // 动态资源 ID 归一到同一规则，避免攻击者仅更换 ID 绕过计数。
+    const key = `${method}:${rule.path}:${clientAddress}`;
     const existing = this.counters.get(key);
     if (existing === undefined || now - existing.windowStartedAtMs >= rule.windowMs) {
       this.ensureCapacity();
@@ -127,6 +146,7 @@ function validateRules(rules: readonly PublicRequestLimitRule[]): void {
   for (const rule of rules) {
     if (rule.method.trim() === ""
       || !rule.path.startsWith("/")
+      || (rule.path.includes("*") && !rule.path.endsWith("/*"))
       || !Number.isSafeInteger(rule.maximumRequests)
       || rule.maximumRequests < 1
       || !Number.isSafeInteger(rule.windowMs)
@@ -134,4 +154,10 @@ function validateRules(rules: readonly PublicRequestLimitRule[]): void {
       throw new Error("公共接口限流规则无效");
     }
   }
+}
+
+function matchesPath(rulePath: string, requestPath: string): boolean {
+  if (!rulePath.endsWith("/*")) return rulePath === requestPath;
+  const prefix = rulePath.slice(0, -1);
+  return requestPath.startsWith(prefix) && requestPath.length > prefix.length;
 }

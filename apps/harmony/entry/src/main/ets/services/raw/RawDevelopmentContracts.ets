@@ -2,6 +2,8 @@ import { common } from '@kit.AbilityKit';
 import { RawOutputFormat } from '../../models/RawOutputContracts';
 
 export type RawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
+/** ImageKit 解码后像素缓冲的传递函数；不能仅凭存储位宽推断。 */
+export type RawWorkingTransfer = 'SCENE_LINEAR' | 'SRGB_ENCODED';
 
 /** 区分 Native 传感器显影链路和仅用于元数据/兼容探测的系统 RGB 解码链路。 */
 export type RawDecoderBackend = 'LIBRAW_SENSOR_LINEAR' | 'IMAGEKIT_RENDERED_RGB';
@@ -45,6 +47,8 @@ export type RawFullResolutionStatus = 'VERIFIED' | 'NOT_VERIFIED';
 
 export type RawDevelopmentErrorCode =
   'INVALID_SOURCE' |
+  'CORRUPT_RAW' |
+  'PRECISION_UNKNOWN' |
   'NOT_RAW' |
   'UNSUPPORTED_RAW' |
   'EMBEDDED_PREVIEW_ONLY' |
@@ -161,6 +165,8 @@ export interface RawDevelopmentResult {
   width: number;
   height: number;
   workingPrecision: RawWorkingPrecision;
+  /** 显影阶段实际消费的像素传递函数，用于审计 F16 与 8 位回退路径的一致性。 */
+  workingTransfer: RawWorkingTransfer;
   /** PixelMap 存储元素宽度，不代表 RAW 来源的有效位数。 */
   workingBitsPerChannel: number;
   /** 与 workingBitsPerChannel 同义的无歧义字段，新调用方优先使用。 */

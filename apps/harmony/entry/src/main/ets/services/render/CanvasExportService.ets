@@ -37,12 +37,6 @@ import {
   mixAdjustedChannel,
   resolveAdjustmentCoverage
 } from '../editor/LayerStructureMath';
-import {
-  gradientDither,
-  gradientSmoothingWeight,
-  highlightBloomWeight,
-  normalizeLandscapeEffectStrength
-} from './LandscapeEffectMath';
 
 export {
   CanvasExportError,
@@ -214,7 +208,6 @@ export class CanvasExportService {
 
     const imageLayers = visibleLayers.filter((layer: EditorLayer) => layer.assetUri !== '');
     CanvasExportService.assertDestinationIsNotSource(session.document.layers, destinationUri);
-    const maskCache = await CanvasExportService.preloadEnabledMasks(visibleLayers);
     CanvasExportService.assertNotCancelled(isCancelled);
     const baseDimensions = await CanvasExportService.resolveDocumentDimensions(session, imageLayers);
     const normalized = CanvasExportService.normalizeSettings(settings, baseDimensions);
@@ -242,6 +235,11 @@ export class CanvasExportService {
         '请在导出设置中降低尺寸后重试。'
       );
     }
+
+    // 先完成尺寸门禁再解码蒙版，避免一个本应被拒绝的超大合成先占用额外缓存。
+    // 完整峰值预算仍需目标设备 profile；这里至少保证静态上限在任何大资源加载之前生效。
+    const maskCache = await CanvasExportService.preloadEnabledMasks(visibleLayers);
+    CanvasExportService.assertNotCancelled(isCancelled);
 
     let outputPixels: Uint8Array;
     try {
@@ -1289,149 +1287,6 @@ export class CanvasExportService {
       (): void => CanvasExportService.assertNotCancelled(isCancelled)
     );
     CanvasExportService.assertNotCancelled(isCancelled);
-    const smoothing = normalizeLandscapeEffectStrength(
-      layer.gradientSmoothing === undefined ? 0 : layer.gradientSmoothing
-    );
-    if (smoothing > 0.01) {
-      await CanvasExportService.applyGradientSmoothing(pixels, width, height, smoothing);
-      CanvasExportService.assertNotCancelled(isCancelled);
-    }
-    const glow = normalizeLandscapeEffectStrength(layer.glow === undefined ? 0 : layer.glow);
-    if (glow > 0.01) {
-      await CanvasExportService.applySoftGlow(pixels, width, height, glow);
-      CanvasExportService.assertNotCancelled(isCancelled);
-    }
-    const bloom = normalizeLandscapeEffectStrength(
-      layer.highlightBloom === undefined ? 0 : layer.highlightBloom
-    );
-    if (bloom > 0.01) {
-      await CanvasExportService.applyHighlightBloom(pixels, width, height, bloom);
-      CanvasExportService.assertNotCancelled(isCancelled);
-    }
-  }
-
-  private static async applyGradientSmoothing(
-    pixels: Uint8Array,
-    width: number,
-    height: number,
-    strength: number
-  ): Promise<void> {
-    if (width < 3 || height < 3) {
-      return;
-    }
-    const source = new Uint8Array(pixels);
-    const rowStride = width * 4;
-    for (let y = 1; y < height - 1; y += 1) {
-      for (let x = 1; x < width - 1; x += 1) {
-        const offset = y * rowStride + x * 4;
-        const offsets: number[] = [offset, offset - 4, offset + 4, offset - rowStride, offset + rowStride];
-        let minimumLum = 255;
-        let maximumLum = 0;
-        const sums: number[] = [0, 0, 0];
-        for (let sample = 0; sample < offsets.length; sample += 1) {
-          const sampleOffset = offsets[sample];
-          const red = source[sampleOffset];
-          const green = source[sampleOffset + 1];
-          const blue = source[sampleOffset + 2];
-          const lum = red * 0.2126 + green * 0.7152 + blue * 0.0722;
-          minimumLum = Math.min(minimumLum, lum);
-          maximumLum = Math.max(maximumLum, lum);
-          sums[0] += red;
-          sums[1] += green;
-          sums[2] += blue;
-        }
-        const mix = gradientSmoothingWeight(maximumLum - minimumLum, strength);
-        if (mix <= 0) {
-          continue;
-        }
-        const dither = gradientDither(x, y, strength);
-        for (let channel = 0; channel < 3; channel += 1) {
-          const average = sums[channel] / offsets.length;
-          pixels[offset + channel] = CanvasExportService.clampChannel(
-            source[offset + channel] + (average - source[offset + channel]) * mix + dither
-          );
-        }
-      }
-      if ((y + 1) % ROWS_PER_YIELD === 0) {
-        await CanvasExportService.yieldToUi();
-      }
-    }
-  }
-
-  private static async applyHighlightBloom(
-    pixels: Uint8Array,
-    width: number,
-    height: number,
-    strength: number
-  ): Promise<void> {
-    if (width < 3 || height < 3) {
-      return;
-    }
-    const source = new Uint8Array(pixels);
-    const radius = Math.max(1, Math.min(10, Math.round(1 + strength / 12)));
-    const rowStride = width * 4;
-    for (let y = radius; y < height - radius; y += 1) {
-      for (let x = radius; x < width - radius; x += 1) {
-        const offset = y * rowStride + x * 4;
-        const offsets: number[] = [
-          offset,
-          offset - radius * 4,
-          offset + radius * 4,
-          offset - radius * rowStride,
-          offset + radius * rowStride
-        ];
-        const bloomChannels: number[] = [0, 0, 0];
-        for (let sample = 0; sample < offsets.length; sample += 1) {
-          const sampleOffset = offsets[sample];
-          const weight = highlightBloomWeight(
-            source[sampleOffset], source[sampleOffset + 1], source[sampleOffset + 2], strength
-          );
-          bloomChannels[0] += source[sampleOffset] * weight;
-          bloomChannels[1] += source[sampleOffset + 1] * weight;
-          bloomChannels[2] += source[sampleOffset + 2] * weight;
-        }
-        for (let channel = 0; channel < 3; channel += 1) {
-          const base = source[offset + channel];
-          const blurredHighlight = Math.min(255, bloomChannels[channel] / offsets.length);
-          const screened = 255 - ((255 - base) * (255 - blurredHighlight)) / 255;
-          pixels[offset + channel] = CanvasExportService.clampChannel(screened);
-        }
-      }
-      if ((y + 1) % ROWS_PER_YIELD === 0) {
-        await CanvasExportService.yieldToUi();
-      }
-    }
-  }
-
-  private static async applySoftGlow(
-    pixels: Uint8Array,
-    width: number,
-    height: number,
-    strength: number
-  ): Promise<void> {
-    const source = new Uint8Array(pixels);
-    const radius = Math.max(1, Math.min(8, Math.round(strength / 14)));
-    const mix = Math.min(0.42, strength / 240);
-    const rowStride = width * 4;
-    for (let y = radius; y < height - radius; y += 1) {
-      for (let x = radius; x < width - radius; x += 1) {
-        const offset = y * rowStride + x * 4;
-        const left = offset - radius * 4;
-        const right = offset + radius * 4;
-        const top = offset - radius * rowStride;
-        const bottom = offset + radius * rowStride;
-        for (let channel = 0; channel < 3; channel += 1) {
-          const blurred = (source[offset + channel] + source[left + channel] + source[right + channel] +
-            source[top + channel] + source[bottom + channel]) / 5;
-          const base = source[offset + channel];
-          const screened = 255 - ((255 - base) * (255 - blurred)) / 255;
-          pixels[offset + channel] = CanvasExportService.clampChannel(base + (screened - base) * mix);
-        }
-      }
-      if ((y + 1) % ROWS_PER_YIELD === 0) {
-        await CanvasExportService.yieldToUi();
-      }
-    }
   }
 
   private static async initializeCanvas(

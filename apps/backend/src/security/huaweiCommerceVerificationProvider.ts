@@ -246,9 +246,11 @@ function validateOptionalNonce(value: unknown, expectedNonce: string): void {
 
 function rejectInactiveSubscription(claims: JsonObject): void {
   const value = claims.subscriptionStatus ?? claims.status;
-  if (typeof value !== 'string') return;
+  if (typeof value !== 'string') {
+    throw new Error('AppGallery 订阅状态缺失，拒绝发放权益');
+  }
   const normalized = value.trim().toLowerCase();
-  if (['expired', 'canceled', 'cancelled', 'revoked', 'refunded'].includes(normalized)) {
+  if (!['active', 'trial', 'grace_period', 'grace-period'].includes(normalized)) {
     throw new Error('AppGallery 订阅已经失效');
   }
 }

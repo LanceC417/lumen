@@ -189,7 +189,7 @@ export class WorkflowCatalogService {
         if (parameters.hdrMergeMode !== undefined && parameters.hdrMergeMode !== 'natural-fusion' &&
           parameters.hdrMergeMode !== 'radiance-32f') {
           diagnostics.push(WorkflowCatalogService.error(
-            'HDR_MODE_INVALID', subjectId, 'HDR 合成模式无效', '重新选择自然曝光融合或 32F 浮点合成模式。'
+            'HDR_MODE_INVALID', subjectId, 'HDR 合成模式无效', '重新选择加权曝光融合或 32F 浮点合成模式。'
           ));
         }
         WorkflowCatalogService.requireRange(

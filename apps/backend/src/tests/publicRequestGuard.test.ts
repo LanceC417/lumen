@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { BackendEnv } from "../config/env";
 import {
+  DEFAULT_PUBLIC_REQUEST_LIMITS,
   PublicRequestGuard,
   type PublicRequestLimitRule
 } from "../security/publicRequestGuard";
@@ -36,6 +37,27 @@ test("public request guard limits each route and client independently", () => {
 
   now += 10_000;
   assert.equal(guard.consume("POST", "/feedback", "10.0.0.1")?.allowed, true);
+});
+
+test("default admin fallback rate-limits newly added routes", () => {
+  const guard = new PublicRequestGuard(DEFAULT_PUBLIC_REQUEST_LIMITS, () => 1_000_000);
+  const decision = guard.consume("POST", "/admin/future-operation", "10.0.0.1");
+  assert.equal(decision?.allowed, true);
+  assert.equal(decision?.remaining, 59);
+});
+
+test("wildcard admin rules share one counter across resource identifiers", () => {
+  const guard = new PublicRequestGuard([{
+    method: "GET",
+    path: "/admin/feedback/*",
+    maximumRequests: 2,
+    windowMs: 10_000
+  }], () => 1_000_000);
+
+  assert.equal(guard.consume("GET", "/admin/feedback/fb_1", "10.0.0.1")?.allowed, true);
+  assert.equal(guard.consume("GET", "/admin/feedback/fb_2/attachments/att_2", "10.0.0.1")?.allowed, true);
+  assert.equal(guard.consume("GET", "/admin/feedback/fb_3", "10.0.0.1")?.allowed, false);
+  assert.equal(guard.consume("GET", "/admin/feedback", "10.0.0.1"), undefined);
 });
 
 test("server applies rate limits and default API security headers", async () => {

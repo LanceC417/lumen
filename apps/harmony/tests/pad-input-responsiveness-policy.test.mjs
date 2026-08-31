@@ -69,7 +69,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'slider commits must not create a cancel-and-restart TaskPool backlog');
   assert.match(previewRequest, /resolveAdjustmentRenderProfile\(bridge\.getDeviceType\(\), 'settled'\)/,
     'settled preview timing must come from the shared render policy');
-  assert.match(renderPolicy, /device === 'pad' \? 2048 : 3200/,
+  assert.match(renderPolicy, /device === 'pad' \? 1440 : 2560/,
     'Pad final frames must match the visible canvas while keeping TaskPool latency bounded');
 
   const previewRenderer = methodBody(
@@ -89,7 +89,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'dragging must use a bounded but visibly sharp interactive frame');
   assert.match(geometryPreviewRequest, /}, profile\.debounceMs\);/,
     'geometry work must be coalesced instead of starting for every slider sample');
-  assert.match(renderPolicy, /device === 'pad' \? 960 : 1280/,
+  assert.match(renderPolicy, /device === 'pad' \? 480 : 720/,
     'the real optical draft must stay within the Pad interactive latency budget');
   assert.match(geometryPreviewRequest, /pendingInteractive = true/,
     'geometry input arriving during an active preview must retain only the latest frame');
@@ -101,6 +101,9 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'lens distortion must never be represented by an affine scale/translation proxy');
   assert.match(adjustmentController, /id\.indexOf\('geometry-'\) === 0/,
     'optical controls must publish real bounded raster drafts while dragging');
+  assert.match(documentController,
+    /needsFastRasterFrame[\s\S]{0,900}requestFastThenFinalAdjustment/,
+    'releasing an optical slider must publish one fast committed frame before settled refinement');
   assert.match(previewCoordinator, /requestFastThenFinalAdjustment/,
     'group reset must publish a fast truthful frame before the settled frame when other edits remain');
   const cancelAdjustment = methodBody(previewCoordinator, 'cancelAdjustment', 'private async renderCanvas');

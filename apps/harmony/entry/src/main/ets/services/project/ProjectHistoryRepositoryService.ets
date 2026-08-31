@@ -12,7 +12,8 @@ import { EditorSessionService } from '../editor/EditorSessionService';
 
 const PROJECT_DIRECTORY_NAME: string = 'lumen-projects';
 const HISTORY_FILE_SUFFIX: string = '.history.json';
-const MAX_HISTORY_SNAPSHOTS: number = 24;
+// 与编辑器会话合同保持一致；落盘不得静默丢掉第 25—50 步。
+const MAX_HISTORY_SNAPSHOTS: number = 50;
 
 // 撤销历史与项目快照分开落盘，项目主体损坏时不会连带覆盖历史恢复依据。
 export class ProjectHistoryRepositoryService {

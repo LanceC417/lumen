@@ -19,15 +19,16 @@ export function resolveAdjustmentRenderProfile(device: AdjustmentRenderDevice,
   if (intent === 'interactive') {
     return {
       // 光学草稿使用真实 Brown-Conrady 重采样，不再用缩放/位移伪装畸变。
-      // Pad 上把最长边控制在 960px，高质量插值仍足够判断线条，同时把触点到草稿的
-      // 像素数降为 2048px 精确帧的约四分之一。
-      longestEdge: device === 'pad' ? 960 : 1280,
-      debounceMs: device === 'pad' ? 40 : 32,
+      // 480px 草稿只服务拖动反馈，像素量约为旧 960px 策略的四分之一；松手后会立即
+      // 用同一算法生成 1440px 精确帧，因此不会牺牲最终预览与导出质量。
+      longestEdge: device === 'pad' ? 480 : 720,
+      debounceMs: device === 'pad' ? 24 : 20,
       tileSize: 96
     };
   }
   return {
-    longestEdge: device === 'pad' ? 2048 : 3200,
+    // Pad 可见画布小于 1440px；更高分辨率只增加等待，原图导出仍由 export 策略保持尺寸。
+    longestEdge: device === 'pad' ? 1440 : 2560,
     debounceMs: device === 'pad' ? 80 : 64,
     tileSize: 128
   };

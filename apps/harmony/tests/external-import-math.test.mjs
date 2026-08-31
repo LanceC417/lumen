@@ -20,12 +20,13 @@ test('external import math 模块行为保持稳定', () => {
   assert.deepEqual(normalizeExternalShareUris(
     'file:///storage/%E6%98%9F%E7%A9%BA.DNG',
     ['file:///storage/%E6%98%9F%E7%A9%BA.DNG', 'content://album/a.JPG', 'https://example.com/a.jpg']
-  ), ['file:///storage/%E6%98%9F%E7%A9%BA.DNG', 'content://album/a.JPG']);
+  ), ['content://album/a.JPG']);
   assert.deepEqual(normalizeExternalShareUris('', [
     'datashare://media/001.heic', '/data/local/001.tif', 'file:///tmp/notes.txt'
   ]), ['datashare://media/001.heic', '/data/local/001.tif']);
 
-  assert.equal(isSupportedExternalShareUri('file:///tmp/a.cr3'), true);
+  assert.equal(isSupportedExternalShareUri('file:///tmp/a.cr3'), false,
+    'RAW sharing must fail closed while release evidence is empty');
   assert.equal(isSupportedExternalShareUri('content://album/a.png?token=1'), true);
   assert.equal(isSupportedExternalShareUri('https://example.com/a.png'), false);
   assert.equal(isSupportedExternalShareUri('file:///tmp/a.mp4'), false);

@@ -12,9 +12,11 @@ import {
   matchesReleasePhotoSignature,
   RELEASE_PHOTO_FILE_SUFFIX_FILTER
 } from './PhotoImportPolicy';
+import {
+  isRawCandidateExtension,
+  RAW_FILE_SUFFIX_FILTER
+} from '../raw/RawFormatPolicy';
 
-const RAW_FILE_SUFFIX_FILTER = '相机 RAW|dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
-const RAW_EXTENSIONS: string[] = ['dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'];
 
 interface ImportFileStat {
   sizeBytes: number;
@@ -673,7 +675,7 @@ export class ImportService {
   }
 
   private static isRawExtension(extension: string): boolean {
-    return RAW_EXTENSIONS.indexOf(extension.toLowerCase()) >= 0;
+    return isRawCandidateExtension(extension);
   }
 
   private static formatSize(sizeBytes: number): string {

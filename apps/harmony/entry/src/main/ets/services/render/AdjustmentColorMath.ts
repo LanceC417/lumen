@@ -260,6 +260,23 @@ export function sampleAdjustmentCurveLut(lut: Float32Array, value: number): numb
   return lut[left] + (lut[right] - lut[left]) * mix;
 }
 
+/**
+ * 在线性曝光产生 1.0 以上高光时，沿 LUT 端点斜率延伸而不是在曲线前硬裁切。
+ * 最终 RGBA8888 写出仍会裁切；但负高光/白色色调和曲线可以在此之前恢复细节。
+ */
+export function sampleAdjustmentCurveLutExtended(lut: Float32Array, value: number): number {
+  if (lut.length < 2) return value;
+  if (value >= 0 && value <= 1) return sampleAdjustmentCurveLut(lut, value);
+  const safeValue = clamp(value, -1, 16);
+  const step = 1 / (lut.length - 1);
+  if (safeValue > 1) {
+    const slope = (lut[lut.length - 1] - lut[lut.length - 2]) / step;
+    return lut[lut.length - 1] + slope * (safeValue - 1);
+  }
+  const slope = (lut[1] - lut[0]) / step;
+  return lut[0] + slope * safeValue;
+}
+
 export function isAdjustmentCurveIdentity(points: AdjustmentCurvePointValue[]): boolean {
   if (points === undefined || points.length === 0) {
     return true;

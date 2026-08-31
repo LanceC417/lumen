@@ -23,12 +23,17 @@ test('release safety policy 模块行为保持稳定', () => {
   }
 
   const entryLogs = logCalls(source('../entry/src/main/ets/entryability/EntryAbility.ets'));
+  const entrySource = source('../entry/src/main/ets/entryability/EntryAbility.ets');
   assert.ok(entryLogs.length > 0);
   for (const call of entryLogs) {
     assert.doesNotMatch(call,
       /JSON\.stringify|projectId|deviceId|want\.action|\.uri\b|filesDir|\.message\b|responseText|stack/i,
       `release hilog must not expose user or exception data: ${call}`);
   }
+  assert.match(entrySource, /this\.pageContentLoaded = true;\s*this\.applySystemBarTheme\(/,
+    '窗口主题只能在 ArkUI 内容挂载完成后应用，避免 uiContent 为空时设置背景失败');
+  assert.match(entrySource, /this\.mainWindow === null \|\| !this\.pageContentLoaded/,
+    '系统配置回调也必须等待主窗口和页面内容同时就绪');
 
   const backendLogs = logCalls(source('../entry/src/main/ets/services/backend/BackendService.ets'));
   assert.deepEqual(backendLogs, ["console.error('反馈提交失败 [feedback_http_rejected]');"],

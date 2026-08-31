@@ -224,7 +224,7 @@ export interface TimelapseBadFrameDecision {
 export interface WorkflowParameters {
   alignImages: boolean;
   outputColorProfile: string;
-  /** 自然曝光融合直接交付自然观感 PNG；32F 模式同时交付可继续计算的 RGB Float32 PFM 合成缓存。 */
+  /** 加权曝光融合直接交付自然观感 PNG；32F 模式同时交付可继续计算的 RGB Float32 PFM 合成缓存。 */
   hdrMergeMode?: HdrMergeMode;
   hdrDeghostStrength?: number;
   hdrToneCompression?: number;

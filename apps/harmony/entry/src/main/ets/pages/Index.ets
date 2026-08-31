@@ -56,7 +56,6 @@ import {
   LumenEditorCanvasSurface,
   LumenEditorCanvasSurfaceState
 } from '../components/LumenEditorCanvasLayer';
-import { LumenEditorInfoPanel } from '../components/LumenEditorInfoPanel';
 import { LumenEditorFloatingStatus, LumenEditorInspectorRevealButton } from '../components/LumenEditorAmbientChrome';
 import { LumenEditorAdjustmentToolsPanel, LumenEditorLocalPanel } from '../components/LumenEditorFoundationPanels';
 import { LumenGlobalDialogId } from '../components/LumenGlobalDialogHost';
@@ -129,6 +128,7 @@ import {
 } from '../models/LandscapeWorkflow';
 import { TemporalCandidateManifestAction } from '../models/TemporalCandidateContracts';
 import { RawOutputFormat } from '../models/RawOutputContracts';
+import { rawReleaseReady } from '../services/raw/RawFormatPolicy';
 import { CanvasExportFormat } from '../services/render/CanvasExportService';
 import { OutputColorProfile } from '../services/render/ColorProfileMath';
 import { workflowDialogDescription, workflowSelectedResult } from '../services/workflow/WorkflowPresentationMath';
@@ -261,12 +261,10 @@ import {
   HomePageBridge,
   HomePageController
 } from './HomePageController';
-
 @Entry
 @Component
 struct Index {
-  // 跟随系统深浅色：由 EntryAbility 写入 AppStorage，@StorageProp 自动同步，无需页面手动读取。
-  @StorageProp('lumenIsDarkMode') private isDarkMode: boolean = false;
+  @StorageLink('lumenIsDarkMode') private isDarkMode: boolean = true;
   @State private currentView: string = 'home';
   @State private editorSession: EditorSession = EditorSessionService.createBlankSession();
   @State private shellState: AppShellState = new AppShellState();
@@ -1279,6 +1277,7 @@ struct Index {
       exportDialog: this.exportState.showExportDialog,
       exportDelivery: this.exportState.showExportDeliveryDialog,
       newCanvas: this.shellState.showNewCanvasDialog,
+      deleteProject: this.projectState.pendingDeleteProjectId !== '',
       editorToolDialog: this.shellState.showCommandPalette || this.maskState.showLayerMaskDialog || this.selectionState.showSelectionBrushDialog || this.repairState.showLocalRepairDialog || this.sourceFrameState.showSourceFrameBrushDialog || this.chromeState.showAdjustmentPresetDialog || this.chromeState.showLutDialog || this.chromeState.showParameterSyncDialog,
       businessDialog: this.workflowState.selectedWorkflowKind !== '' || this.layerCreationState.generalLayerDialogMode !== '',
       historyPanel: this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
@@ -1292,6 +1291,7 @@ struct Index {
       this.exportState.showExportDialog = false;
       this.exportState.showExportDeliveryDialog = false;
     } else if (action === 'close-new-canvas') this.shellState.showNewCanvasDialog = false;
+    else if (action === 'close-delete-project') { this.projectState.pendingDeleteProjectId = ''; this.currentView = 'home'; }
     else if (action === 'close-editor-tool') AppDialogPageViewModel.dismissEditorTools(this.shellState, this.chromeState, this.maskState, this.repairState, this.sourceFrameState, this.selectionState);
     else if (action === 'close-history') this.chromeState.editorHistoryVisible = false;
     else if (action === 'close-business-dialog') {
@@ -1304,17 +1304,9 @@ struct Index {
     return action !== 'system';
   }
 
-  /**
-   * 全局弹层严格互斥。顺序由高到低表达产品优先级，错误与反馈不会被任务弹层遮挡。
-   */
   private activeGlobalDialog(): LumenGlobalDialogId {
-    return AppDialogPageViewModel.active(
-      this.shellState, this.feedbackState, this.batchState, this.sourceFrameState, this.repairState,
-      this.maskState, this.selectionState, this.chromeState, this.exportState, this.layerCreationState,
-      this.workflowState, this.projectState, this.rawState
-    );
+    return AppDialogPageViewModel.active(this.shellState, this.feedbackState, this.batchState, this.sourceFrameState, this.repairState, this.maskState, this.selectionState, this.chromeState, this.exportState, this.layerCreationState, this.workflowState, this.rawState);
   }
-
   build() {
     Stack() {
       Stack() {
@@ -1325,6 +1317,7 @@ struct Index {
           LumenHomeShell({
             isDarkMode: this.isDarkMode, importMessage: this.projectState.importMessage,
             searchQuery: this.projectState.projectSearchQuery, importEnabled: this.projectState.activeImportAction === '',
+            rawReleaseReady: rawReleaseReady(),
             workflowStatusMessage: this.workflowState.workflowStatusMessage,
             showServiceStatus: BackendService.isConfigured(),
             canUndoDelete: this.projectState.undoDeleteProjectId !== '',
@@ -1338,7 +1331,7 @@ struct Index {
               this.workflowStartPageController.select(this.workflowStartPageBridge(), kind),
             onJobAction: (id: LumenHomeJobActionId, job: WorkflowJob): void =>
               this.workflowHomePageController.handleAction(this.workflowHomePageBridge(), id, job),
-            onUndoDelete: (): void => this.projectPageController.undoDelete(this.projectPageBridge()),
+            onUndoDelete: (): void => this.projectPageController.undoDelete(this.projectPageBridge()), onToggleTheme: (): void => { this.isDarkMode = !this.isDarkMode; },
             onRecover: (): void => { if (this.editorProjectLifecycleController.openProject(this.editorProjectLifecycleBridge(),
               this.projectState.recoveryProjectId)) this.projectPageController.dismissCrashRecovery(this.projectPageBridge()); },
             onIgnoreRecovery: (): void => this.projectPageController.dismissCrashRecovery(this.projectPageBridge())
@@ -1349,12 +1342,11 @@ struct Index {
       .width('100%')
       .height('100%')
 
-      if (this.activeGlobalDialog() === 'new-canvas') this.newCanvasDialog()
+      if (this.currentView === 'home-delete') this.deleteProjectDialog()
+      else if (this.activeGlobalDialog() === 'new-canvas') this.newCanvasDialog()
       else if (this.activeGlobalDialog() === 'raw-development') this.rawDevelopmentDialog()
       else if (this.activeGlobalDialog() === 'leave-project') this.leaveProjectDialog()
-      else if (this.activeGlobalDialog() === 'delete-project') this.deleteProjectDialog()
       else if (this.activeGlobalDialog() === 'general-layer') this.generalLayerDialog()
-      else if (this.activeGlobalDialog() === 'export-delivery') this.exportDeliveryDialog()
       else if (this.activeGlobalDialog() === 'workflow-start') this.workflowStartDialog()
       else if (this.activeGlobalDialog() === 'deep-space-info') this.deepSpaceInfoDialog()
       else if (this.activeGlobalDialog() === 'temporal-candidate') this.temporalCandidateDialog()
@@ -1371,7 +1363,6 @@ struct Index {
       else if (this.activeGlobalDialog() === 'onboarding') this.onboardingGuide()
       else if (this.activeGlobalDialog() === 'contextual-failure') this.contextualFailureDialog()
       else if (this.activeGlobalDialog() === 'feedback') this.feedbackDialog()
-      if (this.currentView === 'home-delete') this.deleteProjectDialog()
     }
     .width('100%')
     .height('100%')
@@ -1521,7 +1512,9 @@ struct Index {
           isDarkMode: this.isDarkMode, items: EditorHistoryPageViewModel.items(this.editorDocumentPageController.historySnapshots(),
             this.editorDocumentPageController.historyCursor()),
           currentIndex: this.editorDocumentPageController.historyCursor(), maximumSteps: MAX_EDITOR_HISTORY_STEPS,
-          viewportHeight: this.chromeState.viewportHeight, onSelect: (index: number): void => this.restoreHistoryAt(index),
+          viewportWidth: this.chromeState.viewportWidth, viewportHeight: this.chromeState.viewportHeight,
+          onSelect: (index: number): void => this.restoreHistoryAt(index),
+          onConfirmBranch: (): void => this.editorDocumentPageController.confirmHistoryBranch(this.editorDocumentPageBridge()),
           onClose: (): void => { this.chromeState.editorHistoryVisible = false; }
         })
       }
@@ -1578,7 +1571,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.themeTokens().canvas)
+    .backgroundColor(this.themeTokens().workspace)
   }
   /** 命令面板只返回语义动作，避免组件知道文件选择器、项目仓储和工作流服务。 */
   private handleCommandPaletteAction(id: LumenCommandActionId): void {
@@ -1618,7 +1611,8 @@ struct Index {
       },
       onUndo: (): void => this.undo(),
       onRedo: (): void => this.redo(),
-      onHistory: (): void => { this.chromeState.editorHistoryVisible = !this.chromeState.editorHistoryVisible; },
+      onHistory: (): void => { this.chromeState.editorHistoryVisible = !this.chromeState.editorHistoryVisible;
+        if (this.chromeState.editorHistoryVisible) this.chromeState.editorInspectorVisible = false; },
       onZoomOut: (): void => this.editorCanvasInteractionController.zoom(this.editorCanvasInteractionBridge(), -0.1),
       onZoomIn: (): void => this.editorCanvasInteractionController.zoom(this.editorCanvasInteractionBridge(), 0.1),
       onFit: (): void => this.editorCanvasInteractionController.reset(this.editorCanvasInteractionBridge()),
@@ -1659,6 +1653,7 @@ struct Index {
       onAddAdjustment: (): void => this.editorLayerPageController.createAdjustmentLayer(this.editorLayerPageBridge()),
       onAddGroup: (): void => this.editorLayerPageController.createGroup(this.editorLayerPageBridge()),
       onDelete: (layerId: string): void => this.editorLayerPageController.delete(this.editorLayerPageBridge(), layerId),
+      onDuplicate: (layerId: string): void => this.editorLayerPageController.duplicate(this.editorLayerPageBridge(), layerId),
       onSelect: (layerId: string): void => this.selectEditorLayer(layerId),
       onToggleVisible: (layerId: string): void => this.editorLayerPageController.toggleVisibility(this.editorLayerPageBridge(), layerId),
       onToggleLock: (layerId: string): void => this.editorLayerPageController.toggleLock(this.editorLayerPageBridge(), layerId),
@@ -1706,15 +1701,16 @@ struct Index {
         EditorPageQuery.blendMode(this.editorSession, this.editorSession.selectedLayerId)
       ),
       exposureValue: EditorPageQuery.selectedNumber(this.editorSession, 'exposure'), brightnessValue: EditorPageQuery.selectedNumber(this.editorSession, 'brightness'), contrastValue: EditorPageQuery.selectedNumber(this.editorSession, 'contrast'),
-      highlightsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).highlights, shadowsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).shadows, whitesValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).whites, blacksValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).blacks,
+      highlightsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).highlights, shadowsValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).shadows,
+      whitesValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).whites, blacksValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).blacks,
       temperatureValue: EditorPageQuery.selectedNumber(this.editorSession, 'temperature'), tintValue: EditorPageQuery.selectedNumber(this.editorSession, 'tint'), vibranceValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).vibrance, saturationValue: EditorPageQuery.selectedNumber(this.editorSession, 'saturation'),
       textureValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).texture, clarityValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).clarity, dehazeValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).dehaze,
       sharpeningValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).sharpening, noiseReductionValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).noiseReduction, vignetteValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).vignette,
       glowValue: EditorPageQuery.selectedNumber(this.editorSession, 'glow'), highlightBloomValue: EditorPageQuery.selectedNumber(this.editorSession, 'highlightBloom'), gradientSmoothingValue: EditorPageQuery.selectedNumber(this.editorSession, 'gradientSmoothing'),
       geometryK1Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryK1, geometryK2Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryK2, geometryK3Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryK3,
       geometryP1Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryP1, geometryP2Value: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryP2, geometryRedScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryRedScale,
-      geometryBlueScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryBlueScale, geometryVignetteAmountValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVignetteAmount, geometryVignetteFalloffValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVignetteFalloff,
-      geometryHorizonValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryHorizon, geometryVerticalPerspectiveValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVerticalPerspective, geometryHorizontalPerspectiveValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryHorizontalPerspective,
+      geometryBlueScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryBlueScale, geometryVignetteAmountValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVignetteAmount, geometryVignetteFalloffValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVignetteFalloff, geometryHorizonValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryHorizon,
+      geometryVerticalPerspectiveValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryVerticalPerspective, geometryHorizontalPerspectiveValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryHorizontalPerspective,
       geometryScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryScale, layerXValue: EditorPageQuery.selectedNumber(this.editorSession, 'x'), layerYValue: EditorPageQuery.selectedNumber(this.editorSession, 'y'),
       layerScaleValue: EditorPageQuery.selectedNumber(this.editorSession, 'scalePercent'), layerRotationValue: EditorPageQuery.selectedNumber(this.editorSession, 'rotation'),
       values: this.editorAdjustmentPanelValues(),
@@ -1814,36 +1810,6 @@ struct Index {
       supportsPixelRangeMask: EditorPageQuery.selectedSupportsPixelRangeMask(this.editorSession), hasMask: EditorPageQuery.selectedHasMask(this.editorSession),
       maskEnabled: EditorPageQuery.selectedMaskEnabled(this.editorSession), maskKindLabel: EditorPageQuery.maskKindLabel(this.editorSession),
       onAction: (id: LumenEditorDockActionId): void => this.handleEditorDockAction(id)
-    })
-  }
-  /** 信息面板不再直接拼装 EXIF 行，页面只负责探测和显影动作。 */
-  @Builder
-  private helpPanel() {
-    LumenEditorInfoPanel({
-      isDarkMode: this.isDarkMode,
-      projectName: this.editorSession.document.projectName,
-      documentSize: EditorPageQuery.documentSizeText(this.editorSession),
-      colorProfile: this.editorSession.document.colorProfile,
-      layerCount: this.editorSession.document.layers.length,
-      hasImportedAsset: this.projectState.hasImportedAsset,
-      importBusy: this.projectState.activeImportAction !== '',
-      hasRawSource: EditorPageQuery.hasRawSource(this.editorSession, this.projectState.hasImportedAsset, this.projectState.importedAsset.isRawCandidate),
-      probeMessage: this.projectState.rawProbeMessage,
-      probeHasExif: this.projectState.rawProbeResult.exifItems.length > 0,
-      imageInfo: this.projectState.rawProbeResult.imageInfo,
-      previewStatus: this.projectState.rawProbeResult.previewStatus,
-      lastImportName: this.projectState.importedAsset.fileName,
-      exifItems: this.projectState.rawProbeResult.exifItems,
-      revision: this.projectState.rawProbeRevision,
-      onProbe: (): void => {
-        if (!this.projectState.hasImportedAsset) {
-          this.projectState.rawProbeMessage = '请先导入素材后再读取照片信息';
-          return;
-        }
-        void this.rawDevelopmentPageController.probeImportedAsset(this.rawDevelopmentPageBridge());
-      },
-      onDevelopRaw: (): void => this.rawDevelopmentPageController.open(this.rawDevelopmentPageBridge()),
-      onOpenGuide: (): void => this.openOnboardingGuide()
     })
   }
   @Builder
@@ -2192,11 +2158,14 @@ struct Index {
       modalWidth: this.responsiveModalWidth(470),
       projectName: this.editorSession.document.projectName,
       format: this.exportState.lastExportFormat,
+      resultWidth: this.exportState.lastExportWidth, resultHeight: this.exportState.lastExportHeight, effectiveBits: this.exportState.lastExportEffectiveBits,
       initialMessage: this.exportState.exportDeliveryMessage,
       onClose: () => {
         this.exportState.showExportDeliveryDialog = false;
       },
       onOpenFile: () => this.canvasExportPageController.viewLast(this.canvasExportPageBridge()),
+      onShare: () => this.canvasExportPageController.shareLast(this.canvasExportPageBridge()),
+      onSaveToGallery: () => this.canvasExportPageController.saveLastToGallery(this.canvasExportPageBridge()),
       onReportFailure: (title: string, description: string) => {
         this.feedbackPageController.openIssue(this.feedbackState, title, description, 'importExport');
       }

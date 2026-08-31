@@ -4,6 +4,8 @@
  * 字节预算和不含用户路径的恢复提示判定。
  */
 
+import { isRawCandidateExtension, rawReleaseReady } from '../raw/RawFormatPolicy.ts';
+
 export const LUMEN_EXTERNAL_IMPORT_EVENT: string = 'lumen.external-import.received';
 export const LUMEN_SHARE_ACTION_SINGLE: string = 'ohos.want.action.sendData';
 export const LUMEN_SHARE_ACTION_MULTIPLE: string = 'ohos.want.action.sendMultipleData';
@@ -28,9 +30,8 @@ export interface ExternalImportRejectionSummary {
   storageReserve: number;
 }
 
-const SUPPORTED_EXTENSIONS: string[] = [
-  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic',
-  'dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'
+const SUPPORTED_RENDERED_IMAGE_EXTENSIONS: readonly string[] = [
+  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic'
 ];
 
 /**
@@ -172,7 +173,10 @@ export function isSupportedExternalShareUri(uri: string): boolean {
 }
 
 export function isSupportedExternalShareExtension(extension: string): boolean {
-  return SUPPORTED_EXTENSIONS.indexOf(extension.trim().toLowerCase()) >= 0;
+  const normalized = extension.trim().toLowerCase();
+  if (SUPPORTED_RENDERED_IMAGE_EXTENSIONS.indexOf(normalized) >= 0) return true;
+  // 外部分享在复制前执行与首页一致的失败关闭门禁，不能把内部 RAW 探测能力当作公开支持。
+  return isRawCandidateExtension(normalized) && rawReleaseReady();
 }
 
 export function externalShareExtension(uri: string): string {

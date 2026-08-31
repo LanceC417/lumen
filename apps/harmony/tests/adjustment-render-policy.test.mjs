@@ -11,8 +11,8 @@ describe('adjustment render policy', () => {
     const histogram = resolveAdjustmentRenderProfile('pad', 'histogram');
     const exported = resolveAdjustmentRenderProfile('pad', 'export');
 
-    assert.equal(interactive.longestEdge, 960);
-    assert.equal(settled.longestEdge, 2048);
+    assert.equal(interactive.longestEdge, 480);
+    assert.equal(settled.longestEdge, 1440);
     assert.ok(interactive.longestEdge < settled.longestEdge);
     assert.equal(histogram.longestEdge, 256);
     assert.equal(exported.longestEdge, 0, 'export must retain the caller-selected full output size');

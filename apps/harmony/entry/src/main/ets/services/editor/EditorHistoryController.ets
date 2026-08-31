@@ -94,6 +94,14 @@ export class EditorHistoryController {
     };
   }
 
+  /** 用户确认从旧节点继续后立即截断未来分支，避免下一次编辑再静默删除。 */
+  truncateFuture(): number {
+    if (this.cursorValue < 0 || this.cursorValue >= this.snapshotsValue.length - 1) return 0;
+    const removed = this.snapshotsValue.length - this.cursorValue - 1;
+    this.snapshotsValue = this.snapshotsValue.slice(0, this.cursorValue + 1);
+    return removed;
+  }
+
   canUndo(): boolean {
     return this.cursorValue > 0;
   }

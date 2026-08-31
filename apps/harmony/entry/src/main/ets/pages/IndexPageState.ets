@@ -113,6 +113,9 @@ export class ExportPageState {
   showExportDeliveryDialog: boolean = false;
   lastExportPath: string = '';
   lastExportFormat: CanvasExportFormat = 'JPEG';
+  lastExportWidth: number = 0;
+  lastExportHeight: number = 0;
+  lastExportEffectiveBits: number = 8;
   exportDeliveryMessage: string = '';
 }
 

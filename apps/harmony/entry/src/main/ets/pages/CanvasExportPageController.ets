@@ -91,6 +91,9 @@ export class CanvasExportPageController {
       bridge.chrome.editorStatusMessage = outcome.statusMessage;
       bridge.state.lastExportPath = result.path;
       bridge.state.lastExportFormat = result.format;
+      bridge.state.lastExportWidth = result.width;
+      bridge.state.lastExportHeight = result.height;
+      bridge.state.lastExportEffectiveBits = result.effectiveBitsPerChannel;
       bridge.state.exportDeliveryMessage = outcome.deliveryMessage;
       bridge.state.showExportDialog = false;
       // 系统文件选择器回到应用时可能仍有一个收尾的 Back 事件；延后一帧展示完成态，

@@ -33,6 +33,13 @@ describe('可展开历史记录', () => {
     assert.match(topBar, /onHistory/);
   });
 
+  test('历史分支确认区出现时为按钮预留可见高度', () => {
+    assert.match(panel,
+      /reservedHeight = this\.pendingBranchIndex >= 0 \? 310 : 170/,
+      'branch confirmation must reduce the scroll viewport instead of being clipped below the panel');
+    assert.match(panel, /constraintSize\(\{ maxHeight: this\.historyScrollMaxHeight\(\) \}\)/);
+  });
+
   test('恢复会话后再刷新滑轨版本，画面和数值保持同一历史节点', () => {
     assert.match(page,
       /private restoreHistoryAt[\s\S]{0,220}restoreHistoryAt\(this\.editorDocumentPageBridge\(\), index\)[\s\S]{0,220}editorAdjustmentUiNonce \+= 1/);

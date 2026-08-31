@@ -1,5 +1,5 @@
 import { resolveLumenTheme } from '../constants/LumenTheme';
-import { AbilityConstant, ConfigurationConstant, errorManager, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, errorManager, UIAbility, Want } from '@kit.AbilityKit';
 import { Configuration } from '@ohos.app.ability.Configuration';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -10,6 +10,8 @@ import { BatchExportService } from '../services/render/BatchExportService';
 import { WorkflowResultDeliveryService } from '../services/workflow/WorkflowResultDeliveryService';
 import { ProjectWorkflowLifecycleService } from '../services/project/ProjectWorkflowLifecycleService';
 import { RawPreviewService } from '../services/raw/RawPreviewService';
+import { NativeRawEngineService } from '../services/raw/NativeRawEngineService';
+import { EditorHistogramService } from '../services/render/EditorHistogramService';
 import { ContinuationService } from '../services/continuation/ContinuationService';
 import { LUMEN_CONTINUATION_EVENT } from '../services/continuation/ContinuationMath';
 import { ExternalImportService } from '../services/import/ExternalImportService';
@@ -21,29 +23,39 @@ import { CrashRecoveryService } from '../services/project/CrashRecoveryService';
 
 const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
-// AppStorage 中存储系统深浅色模式的键名，页面层用 @StorageProp 同名绑定。
+// AppStorage 中存储产品主题的键名。深色是专业工作区的首选形态，用户仍可在首页
+// 切换到完整浅色主题；系统颜色变化不应在编辑过程中擅自覆盖产品内选择。
 const STORAGE_KEY_DARK_MODE = 'lumenIsDarkMode';
+const PRODUCT_DEFAULT_DARK_MODE = true;
 const APP_VERSION = '0.2.0';
 
 // EntryAbility 负责应用启动和窗口生命周期。编辑引擎初始化不要放在这里，
 // 这样启动更快，也方便后续单独测试 RAW 和渲染模块。
 //
-// 主题采用“系统跟随”策略：启动与系统切换时把颜色模式写入 AppStorage，
-// 页面层通过 @StorageProp 同步刷新主题，无需页面自行反射 Context，
-// 规避 ArkTS 23 对 Context 反射访问的限制。
+// 主题默认使用深色专业工作区；页面通过 @StorageLink 提供显式浅色切换。
 export default class EntryAbility extends UIAbility {
   // 持有主窗口引用，便于 onConfigurationUpdate 时刷新系统栏配色。
   private mainWindow: window.Window | null = null;
+  // WindowStage 取得主窗口不代表 ArkUI 内容已经挂载。模拟器会在 uiContent 为空时
+  // 拒绝设置窗口背景，因此必须等 loadContent 成功后再应用窗口主题。
+  private pageContentLoaded: boolean = false;
   private runtimeErrorObserverId: number = -1;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     // 启动时优先初始化本地原生能力挂接，避免进入页面后再做一次性探测。
     // 启动即把系统颜色模式写入 AppStorage，页面层首帧就能拿到正确主题。
-    AppStorage.setOrCreate<boolean>(STORAGE_KEY_DARK_MODE, this.readIsDarkModeFromContext());
+    AppStorage.setOrCreate<boolean>(STORAGE_KEY_DARK_MODE, PRODUCT_DEFAULT_DARK_MODE);
     this.configureBackendEndpoint();
     this.registerRuntimeErrorObserver();
     void this.startAnalyticsSession();
     ExternalImportService.recoverPendingReceipts(this.context);
+    try {
+      NativeRawEngineService.cleanupAbandonedOutputs(this.context.cacheDir);
+      EditorHistogramService.cleanupAbandonedWarningOverlays(this.context.cacheDir);
+    } catch (_error) {
+      // 缓存回收失败不阻断启动；下一次受管任务仍会再次执行安全清理。
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Managed image cache cleanup deferred [cache_cleanup_deferred]');
+    }
     const continuationRestored = this.restoreContinuationIfPresent(want, false);
     if (!continuationRestored) {
       this.receiveExternalImportIfPresent(want, false);
@@ -71,12 +83,11 @@ export default class EntryAbility extends UIAbility {
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability created');
   }
 
-  // 系统切换深浅色等配置时回调，这里只关心 colorMode，实时同步到页面层。
-  onConfigurationUpdate(newConfig: Configuration): void {
-    const isDark = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
-    AppStorage.setOrCreate<boolean>(STORAGE_KEY_DARK_MODE, isDark);
+  // 系统配置变化只刷新窗口材质；产品内主题选择保持稳定，避免编辑时突然换色。
+  onConfigurationUpdate(_newConfig: Configuration): void {
+    const isDark = AppStorage.get<boolean>(STORAGE_KEY_DARK_MODE) ?? PRODUCT_DEFAULT_DARK_MODE;
     this.applySystemBarTheme(isDark);
-    hilog.info(LOG_DOMAIN, LOG_TAG, 'Configuration updated, dark mode: %{public}s', String(isDark));
+    hilog.info(LOG_DOMAIN, LOG_TAG, 'Configuration updated, product dark mode: %{public}s', String(isDark));
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -108,6 +119,8 @@ export default class EntryAbility extends UIAbility {
         return;
       }
 
+      this.pageContentLoaded = true;
+      this.applySystemBarTheme(AppStorage.get<boolean>(STORAGE_KEY_DARK_MODE) ?? PRODUCT_DEFAULT_DARK_MODE);
       hilog.info(LOG_DOMAIN, LOG_TAG, 'Index page loaded');
     });
   }
@@ -139,7 +152,7 @@ export default class EntryAbility extends UIAbility {
 
   private configureMainWindow(windowStage: window.WindowStage): void {
     // 启动时统一系统栏与底色，避免横屏和不同主题下出现窗口边缘视觉抖动。
-    const isDarkMode = this.readIsDarkModeFromContext();
+    const isDarkMode = AppStorage.get<boolean>(STORAGE_KEY_DARK_MODE) ?? PRODUCT_DEFAULT_DARK_MODE;
     windowStage.getMainWindow((error, mainWindow) => {
       if (error.code) {
         hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to get main window [main_window_unavailable]');
@@ -147,7 +160,9 @@ export default class EntryAbility extends UIAbility {
       }
 
       this.mainWindow = mainWindow;
-      this.applySystemBarTheme(isDarkMode);
+      if (this.pageContentLoaded) {
+        this.applySystemBarTheme(isDarkMode);
+      }
     });
   }
 
@@ -167,7 +182,7 @@ export default class EntryAbility extends UIAbility {
 
   // 系统栏跟随主题刷新；深浅切换时不重新拿窗口，复用启动时缓存的主窗口。
   private applySystemBarTheme(isDarkMode: boolean): void {
-    if (this.mainWindow === null) {
+    if (this.mainWindow === null || !this.pageContentLoaded) {
       return;
     }
     const theme = resolveLumenTheme(isDarkMode);
@@ -189,21 +204,6 @@ export default class EntryAbility extends UIAbility {
       });
     } catch (_error) {
       hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to apply system bar theme [system_bar_theme_failed]');
-    }
-  }
-
-  private readIsDarkModeFromContext(): boolean {
-    // 通过 context.config.colorMode 读取系统颜色模式，这是 AbilityContext 的标准 API，
-    // 不涉及反射，API 23 可稳定使用。
-    try {
-      const config = this.context?.config;
-      if (config === undefined || config === null) {
-        return false;
-      }
-      return config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
-    } catch (e) {
-      // 读取失败时回退浅色，避免阻塞启动。
-      return false;
     }
   }
 

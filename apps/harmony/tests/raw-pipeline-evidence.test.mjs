@@ -45,7 +45,9 @@ test('raw pipeline evidence 模块行为保持稳定', () => {
 
   const native8 = describeNativeRawPipeline('RGBA_8888', 14, 16);
   assert.equal(native8.outputEffectiveBitsPerChannel, 8);
+  assert.equal(native8.sceneLinearVerified, false);
   assert.match(native8.warnings.join('\n'), /RGBA_8888/);
+  assert.match(native8.warnings.join('\n'), /不能把基础文件证据冒充成工作缓冲证据/);
   assert.throws(() => describeNativeRawPipeline('RGBA_F16', 7, 16), /between 8 and 32/);
 });
 });

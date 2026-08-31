@@ -663,9 +663,7 @@ export struct LumenEditorCanvasSurface {
 
           ForEach(this.state.presentations, (item: LumenEditorCanvasPresentation) => {
             if (item.layer.type !== '背景') this.layerGestures(item)
-          }, (item: LumenEditorCanvasPresentation) =>
-            `hit-${item.layer.id}-${item.layer.x}-${item.layer.y}-${item.layer.width}-${item.layer.height}-` +
-            `${item.layer.scaleX}-${item.layer.scaleY}-${item.layer.rotation}`)
+          }, (item: LumenEditorCanvasPresentation) => `hit-${item.layer.id}`)
         } else if (this.state.awaitingCompositePreview) {
           Column({ space: 10 }) {
             LoadingProgress().width(28).height(28).color(this.tokens().accent)
@@ -684,9 +682,7 @@ export struct LumenEditorCanvasSurface {
           ForEach(this.state.presentations, (item: LumenEditorCanvasPresentation) => {
             this.canvasLayer(item)
           }, (item: LumenEditorCanvasPresentation): string =>
-            `${item.layer.id}-${item.layer.x}-${item.layer.y}-${item.layer.width}-${item.layer.height}-` +
-            `${item.layer.scaleX}-${item.layer.scaleY}-${item.layer.rotation}-${item.exactPreviewFrameKey}-` +
-            `${item.showExactPreview}`)
+            `${item.layer.id}-${item.exactPreviewFrameKey}-${item.showExactPreview}`)
         }
 
         if (this.state.awaitingAdjustmentPreview) {
@@ -819,7 +815,7 @@ export struct LumenEditorCanvasSurface {
       this.canvasContent()
     }
     .width('100%').layoutWeight(1).height('100%').zIndex(0)
-    .backgroundColor(this.tokens().canvas)
+    .backgroundColor(this.tokens().workspace)
     .onClick(() => this.actions.onCanvasClick())
     .onTouch((event: TouchEvent) => this.actions.onCanvasTouch(event))
     .onMouse((event: MouseEvent) => { if (!this.state.cropEditing) this.actions.onCanvasMouse(event); })

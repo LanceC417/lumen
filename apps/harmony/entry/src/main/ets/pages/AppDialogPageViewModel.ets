@@ -49,7 +49,7 @@ export class AppDialogPageViewModel {
   static active(shell: AppShellState, feedback: FeedbackPageState, batch: BatchExportPageState,
     sourceFrame: SourceFrameBrushPageState, repair: LocalRepairPageState, mask: LayerMaskPageState,
     selection: SelectionPageState, chrome: EditorChromePageState, exportState: ExportPageState,
-    layerCreation: LayerCreationPageState, workflow: WorkflowPageState, project: ProjectPageState,
+    layerCreation: LayerCreationPageState, workflow: WorkflowPageState,
     raw: RawDevelopmentPageState): LumenGlobalDialogId {
     if (feedback.showFeedbackDialog) return 'feedback';
     if (shell.showContextualFailureDialog) return 'contextual-failure';

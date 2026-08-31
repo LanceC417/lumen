@@ -13,6 +13,7 @@ import {
   linearToSrgbChannel,
   resolveThreeWayColorWeights,
   sampleAdjustmentCurveLut,
+  sampleAdjustmentCurveLutExtended,
   srgbToLinearChannel
 } from '../entry/src/main/ets/services/render/AdjustmentColorMath.ts';
 import test, { describe } from 'node:test';
@@ -59,6 +60,8 @@ test('adjustment color math 模块行为保持稳定', () => {
   assert.equal(floatIdentity.length, 4096, 'precision curve must use a 12-bit index');
   assert.ok(Math.abs(sampleAdjustmentCurveLut(floatIdentity, 0.50013) - 0.50013) < 1e-6,
     'float lookup interpolation must not introduce visible 8-bit stair steps');
+  assert.ok(sampleAdjustmentCurveLutExtended(floatIdentity, 1.5) > 1.49,
+    'HDR highlight headroom must survive until the final output boundary');
   const decodeLut = createSrgbToLinearByteLut();
   const encodeLut = createLinearToSrgbLut();
   for (const byte of [0, 1, 10, 64, 128, 220, 255]) {

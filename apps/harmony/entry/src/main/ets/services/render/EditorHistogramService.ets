@@ -30,6 +30,26 @@ export interface EditorHistogramResult extends LuminanceHistogram {
 
 /** 只解码最长边 256px 的只读缩略图，避免直方图占用完整照片内存。 */
 export class EditorHistogramService {
+  /** 清理异常退出留下的裁切警告 PNG；正常替换仍由页面控制器按 URI 及时删除。 */
+  static cleanupAbandonedWarningOverlays(cacheDir: string): number {
+    if (cacheDir.trim() === '' || !fileIo.accessSync(cacheDir)) return 0;
+    let removed = 0;
+    const names = fileIo.listFileSync(cacheDir);
+    for (let index = 0; index < names.length; index += 1) {
+      const name = names[index];
+      if (!name.startsWith('lumen-shadow-warning-') && !name.startsWith('lumen-highlight-warning-')) continue;
+      const path = `${cacheDir}/${name}`;
+      try {
+        if (fileIo.accessSync(path)) {
+          fileIo.unlinkSync(path);
+          removed += 1;
+        }
+      } catch (_error) {
+      }
+    }
+    return removed;
+  }
+
   private static decodedSource: HistogramDecodedSource | undefined = undefined;
 
   /**

@@ -68,7 +68,15 @@ export interface RasterFrame {
   width: number;
   height: number;
 }
-export interface LumaThumbnail { pixels: Float32Array; width: number; height: number; mean: number; }
+export interface LumaThumbnail {
+  pixels: Float32Array;
+  width: number;
+  height: number;
+  /** sRGB 编码域均值，仅供显示和旧任务兼容。 */
+  mean: number;
+  /** 场景线性光域均值；HDR 曝光标定必须使用该字段。 */
+  linearMean: number;
+}
 export interface PreparedRaster { descriptors: RasterDescriptor[]; thumbnails: LumaThumbnail[]; }
 export interface TranslationOffset {
   x: number;
@@ -623,6 +631,7 @@ export class WorkflowRasterService {
   static toLumaThumbnail(frame: RasterFrame): LumaThumbnail {
     const pixels = new Float32Array(frame.width * frame.height);
     let sum = 0;
+    let linearSum = 0;
     for (let index = 0; index < pixels.length; index += 1) {
       const sourceIndex = index * 4;
       const value = WorkflowRasterService.luma(
@@ -630,12 +639,16 @@ export class WorkflowRasterService {
       ) / 255;
       pixels[index] = value;
       sum += value;
+      linearSum += WorkflowRasterService.srgbToLinear(frame.pixels[sourceIndex] / 255) * 0.2126 +
+        WorkflowRasterService.srgbToLinear(frame.pixels[sourceIndex + 1] / 255) * 0.7152 +
+        WorkflowRasterService.srgbToLinear(frame.pixels[sourceIndex + 2] / 255) * 0.0722;
     }
     return {
       pixels,
       width: frame.width,
       height: frame.height,
-      mean: pixels.length === 0 ? 0 : sum / pixels.length
+      mean: pixels.length === 0 ? 0 : sum / pixels.length,
+      linearMean: pixels.length === 0 ? 0 : linearSum / pixels.length
     };
   }
 

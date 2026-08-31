@@ -38,6 +38,7 @@ import {
   planWorkflowStripe,
   WORKFLOW_MAX_SOURCE_PIXELS
 } from './WorkflowStripeMath';
+import { toneMapHdrChannel } from './HdrToneMapMath';
 import {
   applyLongExposureSmoothing,
   removeMovingObjectsStripe,
@@ -104,12 +105,12 @@ export class HdrWorkflowExecutor {
     state.width = crop.width;
     state.height = crop.height;
     const referenceIndex = WorkflowRasterService.referenceIndex(envelope, prepared);
-    const referenceMean = Math.max(0.01, prepared.thumbnails[referenceIndex].mean);
+    const referenceMean = Math.max(0.0001, prepared.thumbnails[referenceIndex].linearMean);
     const deghost = (envelope.task.parameters.hdrDeghostStrength === undefined
       ? 50 : envelope.task.parameters.hdrDeghostStrength) / 100;
     const compression = (envelope.task.parameters.hdrToneCompression === undefined
       ? 50 : envelope.task.parameters.hdrToneCompression) / 100;
-    // 旧任务没有该字段时保持原有辐照度合成行为；新任务由 Catalog 默认选择自然曝光融合。
+    // 旧任务没有该字段时保持原有辐照度合成行为；新任务由 Catalog 默认选择加权曝光融合。
     const mergeMode = envelope.task.parameters.hdrMergeMode === 'natural-fusion'
       ? 'natural-fusion' : 'radiance-32f';
     const scratchPaths: string[] = [];
@@ -144,7 +145,7 @@ export class HdrWorkflowExecutor {
       }
       await WorkflowExecutionRuntimeService.report(
         context, envelope, 'tone-map', 1, 1, mergeMode === 'natural-fusion'
-          ? '自然曝光融合已完成亮度、饱和度与运动区域权重合成'
+          ? '加权曝光融合已完成亮度、饱和度与运动区域权重合成'
           : '32F 浮点合成缓存已生成，并完成显示预览色调压缩',
         WorkflowRasterService.assetIds(envelope), [], state
       );
@@ -161,7 +162,7 @@ export class HdrWorkflowExecutor {
       );
       await WorkflowExecutionRuntimeService.report(
         context, envelope, 'write', 1, 1, mergeMode === 'natural-fusion'
-          ? '自然曝光融合结果已按条带写入本地文件'
+          ? '加权曝光融合结果已按条带写入本地文件'
           : 'HDR 显示预览与 32F PFM 合成缓存已写入本地',
         WorkflowRasterService.assetIds(envelope), radianceOutputPath === ''
           ? [outputPath, deghostMapPath, alignmentManifestPath]
@@ -401,7 +402,7 @@ export class HdrWorkflowExecutor {
         completedStripes += 1;
         await WorkflowExecutionRuntimeService.report(
           context, envelope, 'merge', completedStripes, stripeCount,
-          `已完成 ${completedStripes} / ${stripeCount} 个自然曝光融合条带`,
+          `已完成 ${completedStripes} / ${stripeCount} 个加权曝光融合条带`,
           WorkflowRasterService.assetIds(envelope), [], state
         );
       }
@@ -523,13 +524,13 @@ export class HdrWorkflowExecutor {
           const b = radiance[sourceOffset + 2] * scale;
           const targetOffset = pixel * 4;
           output[targetOffset] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(r / (1 + r * shoulder)) * 255
+            WorkflowRasterService.linearToSrgb(toneMapHdrChannel(r, shoulder)) * 255
           );
           output[targetOffset + 1] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(g / (1 + g * shoulder)) * 255
+            WorkflowRasterService.linearToSrgb(toneMapHdrChannel(g, shoulder)) * 255
           );
           output[targetOffset + 2] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(b / (1 + b * shoulder)) * 255
+            WorkflowRasterService.linearToSrgb(toneMapHdrChannel(b, shoulder)) * 255
           );
           output[targetOffset + 3] = 255;
         }

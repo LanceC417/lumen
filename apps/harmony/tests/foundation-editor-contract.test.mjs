@@ -82,7 +82,8 @@ describe('V1 基础专业能力产品合同', () => {
     assert.match(pageSource, /rawDevelopmentPageBridge\(\): RawDevelopmentPageBridge[\s\S]{0,600}gateWorkflow: \(\): boolean => true/);
     assert.equal((presetSource.match(/\.builtIn\('builtin-/g) ?? []).length, 6);
     assert.match(presetDialogSource, /if \(preset\.builtIn !== true\)/);
-    assert.match(exportDialogSource, /Button\('16-bit TIFF'\)/);
+    assert.match(exportDialogSource, /Button\('TIFF · 16 位容器'\)/);
+    assert.match(exportDialogSource, /当前有效精度 8 位/);
     assert.match(exportDialogSource, /Slider\(\{ value: this\.draft\.outputSharpening/);
     assert.match(exportServiceSource, /Tiff16Encoder\.encode/);
     assert.match(exportServiceSource, /normalized\.outputSharpening > 0/);

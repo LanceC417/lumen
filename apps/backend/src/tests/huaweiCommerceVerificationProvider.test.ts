@@ -56,6 +56,15 @@ test('Huawei production provider exchanges authorization code and verifies accou
   assert.equal(purchase.orderId, 'huawei-order-production');
   assert.ok(Date.parse(purchase.expiresAt) > Date.now());
 
+  const missingStatus = createPs256Jws({
+    productId: 'lumen-pro-yearly',
+    purchaseOrderId: 'huawei-order-without-status',
+    applicationUserName: accountUserId,
+    expirationTime: Date.now() + 365 * 24 * 60 * 60_000
+  }, privateKey);
+  await assert.rejects(() => provider.verifyHarmonyPurchase(missingStatus, accountUserId),
+    /订阅状态缺失/);
+
   await assert.rejects(() => provider.verifyHarmonyPurchase(purchaseData, 'other-user'),
     /不属于当前登录账号/);
   const purchaseSegments = purchaseData.split('.');

@@ -1,9 +1,12 @@
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <sys/stat.h>
+#include <mutex>
+#include <unordered_map>
 
 #include "libraw/libraw.h"
 #include "napi/native_api.h"
@@ -42,10 +45,21 @@ struct RawDecodeWork {
     bool halfSize = false;
     double exposureEv = 0.0;
     int32_t highlightMode = 5;
+    uint32_t requestId = 0;
+    std::atomic<bool> cancelled{false};
     RawDecodeResult result;
     std::string errorCode;
     std::string errorMessage;
 };
+
+std::mutex gActiveDecodeMutex;
+std::unordered_map<uint32_t, RawDecodeWork *> gActiveDecodes;
+
+int RawProgressCallback(void *data, enum LibRaw_progress, int, int)
+{
+    auto *work = static_cast<RawDecodeWork *>(data);
+    return work != nullptr && work->cancelled.load() ? 1 : 0;
+}
 
 napi_value CreateError(napi_env env, const std::string &code, const std::string &message)
 {
@@ -99,7 +113,19 @@ bool ReadNamedInt32(napi_env env, napi_value object, const char *name, int32_t &
 
 void SetLibRawError(RawDecodeWork &work, const char *operation, int code)
 {
-    work.errorCode = "RAW_DECODE_FAILED";
+    if (code == LIBRAW_CANCELLED_BY_CALLBACK) {
+        work.errorCode = "RAW_CANCELLED";
+    } else if (code == LIBRAW_FILE_UNSUPPORTED || code == LIBRAW_NOT_IMPLEMENTED ||
+               code == LIBRAW_REQUEST_FOR_NONEXISTENT_IMAGE) {
+        work.errorCode = "RAW_UNSUPPORTED";
+    } else if (code == LIBRAW_UNSUFFICIENT_MEMORY || code == LIBRAW_TOO_BIG ||
+               code == LIBRAW_MEMPOOL_OVERFLOW) {
+        work.errorCode = "RAW_RESOURCE_LIMIT";
+    } else if (code == LIBRAW_DATA_ERROR || code == LIBRAW_IO_ERROR || code == LIBRAW_INPUT_CLOSED) {
+        work.errorCode = "RAW_CORRUPT";
+    } else {
+        work.errorCode = "RAW_DECODE_FAILED";
+    }
     const char *detail = libraw_strerror(code);
     work.errorMessage = std::string(operation) + "失败";
     if (detail != nullptr && std::strlen(detail) > 0) {
@@ -147,6 +173,11 @@ void CopyMetadata(LibRaw &processor, RawDecodeResult &result)
 
 bool DecodeRaw(RawDecodeWork &work)
 {
+    if (work.cancelled.load()) {
+        work.errorCode = "RAW_CANCELLED";
+        work.errorMessage = "RAW 显影已取消";
+        return false;
+    }
     struct stat sourceStat{};
     if (stat(work.sourcePath.c_str(), &sourceStat) != 0 || sourceStat.st_size <= 0) {
         work.errorCode = "INVALID_SOURCE";
@@ -155,6 +186,7 @@ bool DecodeRaw(RawDecodeWork &work)
     }
 
     LibRaw processor;
+    processor.set_progress_handler(RawProgressCallback, &work);
     int code = processor.open_file(work.sourcePath.c_str());
     if (code != LIBRAW_SUCCESS) {
         SetLibRawError(work, "打开 RAW", code);
@@ -281,6 +313,10 @@ napi_value CreateDecodeResult(napi_env env, const RawDecodeResult &result)
 void CompleteDecode(napi_env env, napi_status status, void *rawData)
 {
     auto *work = static_cast<RawDecodeWork *>(rawData);
+    {
+        std::lock_guard<std::mutex> lock(gActiveDecodeMutex);
+        gActiveDecodes.erase(work->requestId);
+    }
     if (status != napi_ok || !work->errorCode.empty()) {
         const std::string code = work->errorCode.empty() ? "RAW_ASYNC_FAILED" : work->errorCode;
         const std::string message = work->errorMessage.empty() ? "Native RAW 异步任务失败" : work->errorMessage;
@@ -302,13 +338,15 @@ napi_value DecodeToLinearTiff(napi_env env, napi_callback_info info)
         !ReadString(env, args[1], work->outputPath) ||
         !ReadNamedBoolean(env, args[2], "halfSize", work->halfSize) ||
         !ReadNamedDouble(env, args[2], "exposureEv", work->exposureEv) ||
-        !ReadNamedInt32(env, args[2], "highlightMode", work->highlightMode)) {
+        !ReadNamedInt32(env, args[2], "highlightMode", work->highlightMode) ||
+        napi_get_named_property(env, args[2], "requestId", &args[0]) != napi_ok ||
+        napi_get_value_uint32(env, args[0], &work->requestId) != napi_ok) {
         delete work;
         return Throw(env, "INVALID_ARGUMENT", "decodeToLinearTiff 参数不完整");
     }
     if (!std::isfinite(work->exposureEv) || work->exposureEv < kMinimumExposureEv ||
         work->exposureEv > kMaximumExposureEv || work->highlightMode < 0 || work->highlightMode > 9 ||
-        work->sourcePath == work->outputPath) {
+        work->sourcePath == work->outputPath || work->requestId == 0) {
         delete work;
         return Throw(env, "INVALID_ARGUMENT", "RAW 显影参数超出安全范围");
     }
@@ -318,21 +356,58 @@ napi_value DecodeToLinearTiff(napi_env env, napi_callback_info info)
     if (napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
         napi_create_string_utf8(env, "LumenDecodeRaw", NAPI_AUTO_LENGTH, &resourceName) != napi_ok ||
         napi_create_async_work(env, nullptr, resourceName, ExecuteDecode, CompleteDecode,
-                               work, &work->work) != napi_ok ||
-        napi_queue_async_work(env, work->work) != napi_ok) {
+                               work, &work->work) != napi_ok) {
         if (work->work != nullptr) {
             napi_delete_async_work(env, work->work);
         }
         delete work;
         return Throw(env, "RAW_ASYNC_FAILED", "无法创建 Native RAW 解码任务");
     }
+    {
+        std::lock_guard<std::mutex> lock(gActiveDecodeMutex);
+        if (gActiveDecodes.find(work->requestId) != gActiveDecodes.end()) {
+            napi_delete_async_work(env, work->work);
+            delete work;
+            return Throw(env, "INVALID_ARGUMENT", "RAW 请求 ID 重复");
+        }
+        gActiveDecodes[work->requestId] = work;
+    }
+    if (napi_queue_async_work(env, work->work) != napi_ok) {
+        {
+            std::lock_guard<std::mutex> lock(gActiveDecodeMutex);
+            gActiveDecodes.erase(work->requestId);
+        }
+        napi_delete_async_work(env, work->work);
+        delete work;
+        return Throw(env, "RAW_ASYNC_FAILED", "无法启动 Native RAW 解码任务");
+    }
     return promise;
+}
+
+napi_value CancelDecode(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1]{};
+    uint32_t requestId = 0;
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc != 1 || napi_get_value_uint32(env, args[0], &requestId) != napi_ok || requestId == 0) {
+        return Throw(env, "INVALID_ARGUMENT", "cancelDecode 参数无效");
+    }
+    {
+        std::lock_guard<std::mutex> lock(gActiveDecodeMutex);
+        const auto found = gActiveDecodes.find(requestId);
+        if (found != gActiveDecodes.end()) found->second->cancelled.store(true);
+    }
+    napi_value result;
+    napi_get_undefined(env, &result);
+    return result;
 }
 
 napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor descriptors[] = {
         {"decodeToLinearTiff", nullptr, DecodeToLinearTiff, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"cancelDecode", nullptr, CancelDecode, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(descriptors) / sizeof(descriptors[0]), descriptors);
     return exports;

@@ -399,6 +399,7 @@ export class MilkyWayWorkflowExecutor {
     }
     const pixels = new Float32Array(coverage.length);
     let sum = 0;
+    let linearSum = 0;
     let weightSum = 0;
     for (let index = 0; index < coverage.length; index += 1) {
       const offset = index * 4;
@@ -407,13 +408,19 @@ export class MilkyWayWorkflowExecutor {
         frame.pixels[offset + 2] * 0.0722) / 255;
       pixels[index] = luma * weight;
       sum += luma * weight;
+      linearSum += (
+        WorkflowRasterService.srgbToLinear(frame.pixels[offset] / 255) * 0.2126 +
+        WorkflowRasterService.srgbToLinear(frame.pixels[offset + 1] / 255) * 0.7152 +
+        WorkflowRasterService.srgbToLinear(frame.pixels[offset + 2] / 255) * 0.0722
+      ) * weight;
       weightSum += weight;
     }
     return {
       pixels,
       width: frame.width,
       height: frame.height,
-      mean: sum / Math.max(1, weightSum)
+      mean: sum / Math.max(1, weightSum),
+      linearMean: linearSum / Math.max(1, weightSum)
     };
   }
 

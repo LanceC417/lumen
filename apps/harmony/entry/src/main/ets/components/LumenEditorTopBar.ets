@@ -34,17 +34,16 @@ export struct LumenEditorTopBar {
         LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'back', accessibleLabel: '返回首页', action: this.onBack })
         Column({ space: 2 }) {
           Text(this.projectName === '' ? '未命名项目' : this.projectName)
-            .fontSize(LUMEN_METRICS.fontMd)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.tokens().textPrimary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 240 })
-          Text(this.savePhase === 'saving' ? '正在保存…' : this.savePhase === 'failed' ? '保存失败' :
-            (this.dirty || this.savePhase === 'dirty' ? '有未保存更改' : '已保存'))
-            .fontSize(LUMEN_METRICS.fontXs)
-            .fontColor(this.savePhase === 'failed' ? this.tokens().danger :
-              (this.dirty || this.savePhase === 'dirty' ? this.tokens().warning : this.tokens().textTertiary))
+            .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 240 })
+          Row({ space: 5 }) {
+            Circle({ width: 6, height: 6 }).fill(this.savePhase === 'failed' ? this.tokens().danger :
+              (this.dirty || this.savePhase === 'dirty' ? this.tokens().warning : this.tokens().success))
+            Text(this.savePhase === 'saving' ? '正在保存…' : this.savePhase === 'failed' ? '保存失败' :
+              (this.dirty || this.savePhase === 'dirty' ? '有未保存更改' : '已保存'))
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+          }
         }
         .alignItems(HorizontalAlign.Start)
       }
@@ -58,7 +57,7 @@ export struct LumenEditorTopBar {
           action: this.onRedo })
         Button(`历史 ${this.historyLabel}`, { type: ButtonType.Normal, stateEffect: true })
           .height(40).padding({ left: 10, right: 10 }).fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(this.tokens().control)
+          .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(Color.Transparent)
           .onClick(this.onHistory)
         LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'minus', accessibleLabel: '缩小画布', action: this.onZoomOut })
         Text(`${this.zoomPercent}%`)
@@ -73,7 +72,7 @@ export struct LumenEditorTopBar {
       .padding({ left: 4, right: 4 })
       .alignItems(VerticalAlign.Center)
       .borderRadius(LUMEN_METRICS.radiusSm)
-      .backgroundColor(this.tokens().panelMuted)
+      .backgroundColor(Color.Transparent)
 
       Blank()
       Row({ space: LUMEN_METRICS.spaceSm }) {
@@ -82,7 +81,12 @@ export struct LumenEditorTopBar {
           .fontColor(this.previewUnadjusted ? this.tokens().iconActive : this.tokens().textSecondary)
           .borderRadius(10)
           .backgroundColor(this.previewUnadjusted ? this.tokens().layerRowActive : this.tokens().control)
-          .onTouch((event: TouchEvent) => this.onPreviewUnadjusted(event.type === TouchType.Down))
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) this.onPreviewUnadjusted(true);
+            else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.onPreviewUnadjusted(false);
+            }
+          })
         LumenToolbarActionButton({ isDarkMode: this.isDarkMode, iconName: 'save', label: '保存',
           action: this.onSave })
         LumenToolbarActionButton({ isDarkMode: this.isDarkMode, iconName: 'export', label: '导出', primary: true,

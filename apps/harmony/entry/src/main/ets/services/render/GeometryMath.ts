@@ -192,9 +192,12 @@ export function normalizeGeometryMathParameters(
     k3: clamp(finiteOr(lens.k3, 0), -1, 1),
     p1: clamp(finiteOr(lens.p1, 0), -0.5, 0.5),
     p2: clamp(finiteOr(lens.p2, 0), -0.5, 0.5),
-    redScale: clamp(finiteOr(chromatic.redScale, 1), 0.9, 1.1),
-    blueScale: clamp(finiteOr(chromatic.blueScale, 1), 0.9, 1.1),
-    vignetteAmount: clamp(finiteOr(vignette.amount, 0), 0, 3),
+    // 横向色差是亚像素级镜头误差。此前 ±10% 的安全边界会把轻微拖动放大成
+    // 大面积彩色重影；±5‰ 已覆盖手动校正所需范围，并能安全收敛旧项目的异常值。
+    redScale: clamp(finiteOr(chromatic.redScale, 1), 0.995, 1.005),
+    blueScale: clamp(finiteOr(chromatic.blueScale, 1), 0.995, 1.005),
+    // 1 表示画面最外缘最多提升到 2 倍亮度（约一档），避免暗角补偿造成边缘过曝。
+    vignetteAmount: clamp(finiteOr(vignette.amount, 0), 0, 1),
     vignetteFalloff: clamp(finiteOr(vignette.falloff, 2), 0.25, 8),
     rotationDegrees: clamp(finiteOr(input === undefined ? undefined : input.rotationDegrees, 0), -180, 180),
     horizonDegrees: clamp(finiteOr(input === undefined ? undefined : input.horizonDegrees, 0), -45, 45),

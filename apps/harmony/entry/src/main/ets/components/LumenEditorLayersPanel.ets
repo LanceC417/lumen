@@ -33,6 +33,7 @@ export struct LumenEditorLayersPanel {
   onAddAdjustment: () => void = () => {};
   onAddGroup: () => void = () => {};
   onDelete: (layerId: string) => void = () => {};
+  onDuplicate: (layerId: string) => void = () => {};
   onSelect: (layerId: string) => void = () => {};
   onToggleVisible: (layerId: string) => void = () => {};
   onToggleLock: (layerId: string) => void = () => {};
@@ -180,6 +181,13 @@ export struct LumenEditorLayersPanel {
             })
             LumenIconButton({
               isDarkMode: this.isDarkMode,
+              iconName: 'copy',
+              accessibleLabel: '复制图层',
+              isEnabled: !this.layerLocked(layer.id),
+              action: () => this.onDuplicate(layer.id)
+            })
+            LumenIconButton({
+              isDarkMode: this.isDarkMode,
               iconName: 'pen',
               accessibleLabel: layer.type === '文字' || layer.type === '形状' ? '编辑图层内容' : '重命名图层',
               action: () => this.onEdit(layer)
@@ -218,8 +226,7 @@ export struct LumenEditorLayersPanel {
         .borderRadius(LUMEN_METRICS.radiusSm)
         .backgroundColor(this.tokens().dangerBg)
         .clip(true)
-      }, (layer: EditorLayer) => `${layer.id}-${this.selectedLayerIds.join(',')}-${layer.visible}-${layer.locked}-${
-        layer.blendMode}-${layer.clipToBelow}-${layer.parentGroupId}-${layer.groupCollapsed}`)
+      }, (layer: EditorLayer) => layer.id)
 
       if (this.selectedLayerIds.length === 1) {
         Column({ space: 8 }) {

@@ -62,7 +62,7 @@ export class RawPreviewCoordinator {
           exposureEv: 0,
           temperatureKelvin: 6500,
           tint: 0,
-          highlightProtection: 0.4
+          highlightProtection: 0
         }
       }, token);
       if (!this.editorRequestCurrent(token, version)) {
@@ -112,7 +112,7 @@ export class RawPreviewCoordinator {
           exposureEv: 0,
           temperatureKelvin: 6500,
           tint: 0,
-          highlightProtection: 0.4
+          highlightProtection: 0
         }
       }, token);
       if (!this.editorRequestCurrent(token, version)) {
