@@ -44,6 +44,7 @@ import {
   gradientDither,
   gradientSmoothingWeight,
   highlightBloomWeight,
+  landscapeEffectPixelRadius,
   normalizeLandscapeEffectStrength
 } from './LandscapeEffectMath';
 
@@ -273,7 +274,8 @@ export class AdjustmentPipelineService {
       await CubeLutRenderService.applyToPixels(pixels, width, height, layer.lut, checkpoint);
     }
     await AdjustmentPipelineService.applyLandscapeEffects(
-      pixels, width, height, layer, checkpoint, yieldBetweenRows
+      pixels, width, height, layer, checkpoint, yieldBetweenRows,
+      options?.spatialScale === undefined ? photographicSpatialScale(width, height) : options.spatialScale
     );
   }
 
@@ -304,20 +306,21 @@ export class AdjustmentPipelineService {
     height: number,
     layer: EditorLayer,
     checkpoint?: AdjustmentPipelineCheckpoint,
-    yieldBetweenRows: boolean = true
+    yieldBetweenRows: boolean = true,
+    spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
     const smoothing = normalizeLandscapeEffectStrength(
       layer.gradientSmoothing === undefined ? 0 : layer.gradientSmoothing
     );
     if (smoothing > 0.01) {
       await AdjustmentPipelineService.applyGradientSmoothing(
-        pixels, width, height, smoothing, checkpoint, yieldBetweenRows
+        pixels, width, height, smoothing, checkpoint, yieldBetweenRows, spatialScale
       );
     }
     const glow = normalizeLandscapeEffectStrength(layer.glow === undefined ? 0 : layer.glow);
     if (glow > 0.01) {
       await AdjustmentPipelineService.applySoftGlow(
-        pixels, width, height, glow, checkpoint, yieldBetweenRows
+        pixels, width, height, glow, checkpoint, yieldBetweenRows, spatialScale
       );
     }
     const bloom = normalizeLandscapeEffectStrength(
@@ -325,42 +328,54 @@ export class AdjustmentPipelineService {
     );
     if (bloom > 0.01) {
       await AdjustmentPipelineService.applyHighlightBloom(
-        pixels, width, height, bloom, checkpoint, yieldBetweenRows
+        pixels, width, height, bloom, checkpoint, yieldBetweenRows, spatialScale
       );
     }
   }
 
   private static async applyGradientSmoothing(
     pixels: Uint8Array, width: number, height: number, strength: number,
-    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true,
+    spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
-    if (width < 3 || height < 3) return;
     const source = new Uint8Array(pixels);
     const rowStride = width * 4;
-    for (let y = 1; y < height - 1; y += 1) {
-      for (let x = 1; x < width - 1; x += 1) {
+    const radius = landscapeEffectPixelRadius(1, spatialScale);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
         const offset = y * rowStride + x * 4;
-        const offsets: number[] = [offset, offset - 4, offset + 4, offset - rowStride, offset + rowStride];
+        if (source[offset + 3] === 0) continue;
+        const leftX = Math.max(0, x - radius);
+        const rightX = Math.min(width - 1, x + radius);
+        const topY = Math.max(0, y - radius);
+        const bottomY = Math.min(height - 1, y + radius);
+        const offsets: number[] = [offset, y * rowStride + leftX * 4, y * rowStride + rightX * 4,
+          topY * rowStride + x * 4, bottomY * rowStride + x * 4];
         let minimumLum = 255;
         let maximumLum = 0;
         const sums: number[] = [0, 0, 0];
+        let alphaWeight = 0;
         for (let sample = 0; sample < offsets.length; sample += 1) {
           const sampleOffset = offsets[sample];
+          const coverage = source[sampleOffset + 3] / 255;
+          if (coverage <= 0) continue;
           const red = source[sampleOffset];
           const green = source[sampleOffset + 1];
           const blue = source[sampleOffset + 2];
           const lum = red * 0.2126 + green * 0.7152 + blue * 0.0722;
           minimumLum = Math.min(minimumLum, lum);
           maximumLum = Math.max(maximumLum, lum);
-          sums[0] += red;
-          sums[1] += green;
-          sums[2] += blue;
+          sums[0] += red * coverage;
+          sums[1] += green * coverage;
+          sums[2] += blue * coverage;
+          alphaWeight += coverage;
         }
+        if (alphaWeight <= 0) continue;
         const mix = gradientSmoothingWeight(maximumLum - minimumLum, strength);
         if (mix <= 0) continue;
         const dither = gradientDither(x, y, strength);
         for (let channel = 0; channel < 3; channel += 1) {
-          const average = sums[channel] / offsets.length;
+          const average = sums[channel] / alphaWeight;
           pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
             source[offset + channel] + (average - source[offset + channel]) * mix + dither
           );
@@ -372,30 +387,41 @@ export class AdjustmentPipelineService {
 
   private static async applyHighlightBloom(
     pixels: Uint8Array, width: number, height: number, strength: number,
-    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true,
+    spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
-    if (width < 3 || height < 3) return;
     const source = new Uint8Array(pixels);
-    const radius = Math.max(1, Math.min(10, Math.round(1 + strength / 12)));
+    const referenceRadius = Math.max(1, Math.min(10, Math.round(1 + strength / 12)));
+    const radius = landscapeEffectPixelRadius(referenceRadius, spatialScale);
     const rowStride = width * 4;
-    for (let y = radius; y < height - radius; y += 1) {
-      for (let x = radius; x < width - radius; x += 1) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
         const offset = y * rowStride + x * 4;
-        const offsets: number[] = [offset, offset - radius * 4, offset + radius * 4,
-          offset - radius * rowStride, offset + radius * rowStride];
+        if (source[offset + 3] === 0) continue;
+        const leftX = Math.max(0, x - radius);
+        const rightX = Math.min(width - 1, x + radius);
+        const topY = Math.max(0, y - radius);
+        const bottomY = Math.min(height - 1, y + radius);
+        const offsets: number[] = [offset, y * rowStride + leftX * 4, y * rowStride + rightX * 4,
+          topY * rowStride + x * 4, bottomY * rowStride + x * 4];
         const bloomChannels: number[] = [0, 0, 0];
+        let alphaWeight = 0;
         for (let sample = 0; sample < offsets.length; sample += 1) {
           const sampleOffset = offsets[sample];
+          const coverage = source[sampleOffset + 3] / 255;
+          if (coverage <= 0) continue;
           const weight = highlightBloomWeight(
             source[sampleOffset], source[sampleOffset + 1], source[sampleOffset + 2], strength
           );
-          bloomChannels[0] += source[sampleOffset] * weight;
-          bloomChannels[1] += source[sampleOffset + 1] * weight;
-          bloomChannels[2] += source[sampleOffset + 2] * weight;
+          bloomChannels[0] += source[sampleOffset] * weight * coverage;
+          bloomChannels[1] += source[sampleOffset + 1] * weight * coverage;
+          bloomChannels[2] += source[sampleOffset + 2] * weight * coverage;
+          alphaWeight += coverage;
         }
+        if (alphaWeight <= 0) continue;
         for (let channel = 0; channel < 3; channel += 1) {
           const base = source[offset + channel];
-          const blurredHighlight = Math.min(255, bloomChannels[channel] / offsets.length);
+          const blurredHighlight = Math.min(255, bloomChannels[channel] / alphaWeight);
           pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
             255 - ((255 - base) * (255 - blurredHighlight)) / 255
           );
@@ -407,22 +433,37 @@ export class AdjustmentPipelineService {
 
   private static async applySoftGlow(
     pixels: Uint8Array, width: number, height: number, strength: number,
-    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true,
+    spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
     const source = new Uint8Array(pixels);
-    const radius = Math.max(1, Math.min(8, Math.round(strength / 14)));
+    const referenceRadius = Math.max(1, Math.min(8, Math.round(strength / 14)));
+    const radius = landscapeEffectPixelRadius(referenceRadius, spatialScale);
     const mix = Math.min(0.42, strength / 240);
     const rowStride = width * 4;
-    for (let y = radius; y < height - radius; y += 1) {
-      for (let x = radius; x < width - radius; x += 1) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
         const offset = y * rowStride + x * 4;
-        const left = offset - radius * 4;
-        const right = offset + radius * 4;
-        const top = offset - radius * rowStride;
-        const bottom = offset + radius * rowStride;
+        if (source[offset + 3] === 0) continue;
+        const left = y * rowStride + Math.max(0, x - radius) * 4;
+        const right = y * rowStride + Math.min(width - 1, x + radius) * 4;
+        const top = Math.max(0, y - radius) * rowStride + x * 4;
+        const bottom = Math.min(height - 1, y + radius) * rowStride + x * 4;
+        const offsets: number[] = [left, right, top, bottom];
+        let alphaWeight = 0;
+        const sums: number[] = [0, 0, 0];
+        for (let sample = 0; sample < offsets.length; sample += 1) {
+          const sampleOffset = offsets[sample];
+          const coverage = source[sampleOffset + 3] / 255;
+          if (coverage <= 0) continue;
+          alphaWeight += coverage;
+          sums[0] += source[sampleOffset] * coverage;
+          sums[1] += source[sampleOffset + 1] * coverage;
+          sums[2] += source[sampleOffset + 2] * coverage;
+        }
+        if (alphaWeight <= 0) continue;
         for (let channel = 0; channel < 3; channel += 1) {
-          const blurred = (source[left + channel] + source[right + channel] +
-            source[top + channel] + source[bottom + channel]) / 4;
+          const blurred = sums[channel] / alphaWeight;
           const screened = 255 - ((255 - source[offset + channel]) * (255 - blurred)) / 255;
           pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
             source[offset + channel] + (screened - source[offset + channel]) * mix

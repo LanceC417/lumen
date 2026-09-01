@@ -226,6 +226,42 @@ describe('生产预览协调器的签名和过期结果', () => {
   });
 });
 
+describe('风光光效代理与精确帧的接线契约', () => {
+  const layerSource = readFileSync(new URL(
+    '../entry/src/main/ets/components/LumenEditorCanvasLayer.ets', import.meta.url), 'utf8');
+  const controllerSource = readFileSync(new URL(
+    '../entry/src/main/ets/pages/EditorDocumentPageController.ets', import.meta.url), 'utf8');
+
+  test('三个显示代理只读取活动交互值，不能回落到已经烘焙进精确帧的提交值', () => {
+    for (const field of ['glow', 'highlightBloom', 'gradientSmoothing']) {
+      const method = field === 'glow' ? 'glowProxyVisible'
+        : field === 'highlightBloom' ? 'highlightBloomProxyVisible' : 'gradientSmoothingProxyVisible';
+      assert.match(layerSource, new RegExp(
+        `private ${method}\\(\\): boolean \\{[\\s\\S]{0,180}` +
+        `this\\.interactiveApplies\\(\\)[\\s\\S]{0,100}this\\.interactiveState\\.${field}`
+      ));
+      assert.match(layerSource, new RegExp(`\\.visibility\\(this\\.${method}\\(\\)`));
+    }
+  });
+
+  test('松手后的代理保持到新精确帧发布，发布后同一状态更新中撤下', () => {
+    const settle = controllerSource.slice(
+      controllerSource.indexOf('  settleInteractiveAdjustment('),
+      controllerSource.indexOf('  private scheduleInteractiveHistogram(')
+    );
+    assert.match(settle, /interactiveAdjustmentSettling = true/);
+    assert.doesNotMatch(settle, /live\.active = false/);
+
+    const publish = controllerSource.slice(
+      controllerSource.indexOf('  private publishAdjustmentPreview('),
+      controllerSource.indexOf('  private publishAdjustmentPreviewRemoval(')
+    );
+    assert.ok(publish.indexOf('bridge.preview.adjustmentPreviews = retained') <
+      publish.indexOf('this.clearInteractiveAdjustment(bridge)'),
+    '必须先发布新精确帧，再撤下交互代理，避免松手闪回旧画面');
+  });
+});
+
 describe('解码器构造失败的文件句柄所有权', () => {
   test('预览、直方图、导出三条实际打开路径均关闭失败描述符，成功句柄交给调用方', () => {
     const definitions = [

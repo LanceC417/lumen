@@ -93,6 +93,18 @@ export struct LumenEditorCanvasLayer {
     return this.interactiveApplies() ? this.interactiveState.gradientSmoothing : this.gradientSmoothing;
   }
 
+  private glowProxyVisible(): boolean {
+    return this.interactiveApplies() && this.interactiveState.glow > 0;
+  }
+
+  private highlightBloomProxyVisible(): boolean {
+    return this.interactiveApplies() && this.interactiveState.highlightBloom > 0;
+  }
+
+  private gradientSmoothingProxyVisible(): boolean {
+    return this.interactiveApplies() && this.interactiveState.gradientSmoothing > 0;
+  }
+
   private displayedX(): number {
     return this.interactiveApplies() ? this.interactiveState.x : this.layer.x;
   }
@@ -219,7 +231,7 @@ export struct LumenEditorCanvasLayer {
         .saturate(this.displayedSaturation())
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(1 + this.displayedGlow() * 0.1).opacity(Math.min(0.42, this.displayedGlow() / 240))
-        .visibility(this.displayedGlow() > 0 ? Visibility.Visible : Visibility.None)
+        .visibility(this.glowProxyVisible() ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
         .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
@@ -231,7 +243,7 @@ export struct LumenEditorCanvasLayer {
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(2 + this.displayedHighlightBloom() * 0.08)
         .opacity(Math.min(0.3, this.displayedHighlightBloom() / 300))
-        .visibility(this.displayedHighlightBloom() > 0 ? Visibility.Visible : Visibility.None)
+        .visibility(this.highlightBloomProxyVisible() ? Visibility.Visible : Visibility.None)
         .blendMode(BlendMode.SCREEN)
         .position({ x: this.exactFrameX(), y: this.exactFrameY() })
 
@@ -243,7 +255,7 @@ export struct LumenEditorCanvasLayer {
         .colorFilter(this.liveFilter()).backgroundColor(Color.Transparent)
         .blur(0.5 + this.displayedGradientSmoothing() * 0.025)
         .opacity(Math.min(0.2, this.displayedGradientSmoothing() / 500))
-        .visibility(this.displayedGradientSmoothing() > 0 ? Visibility.Visible : Visibility.None)
+        .visibility(this.gradientSmoothingProxyVisible() ? Visibility.Visible : Visibility.None)
         .position({ x: this.exactFrameX(), y: this.exactFrameY() })
     }
     .width(this.layer.width).height(this.layer.height).clip(true)
@@ -497,6 +509,18 @@ export interface LumenEditorCanvasSurfaceState {
   cropImageY: number;
   cropImageWidth: number;
   cropImageHeight: number;
+  maskEditing: boolean;
+  maskLayer?: EditorLayer;
+  maskUri: string;
+  maskDensity: number;
+  maskOverlayVisible: boolean;
+  maskBusy: boolean;
+  maskGradientMode: string;
+  maskGradientActive: boolean;
+  maskGradientStartX: number;
+  maskGradientStartY: number;
+  maskGradientEndX: number;
+  maskGradientEndY: number;
 }
 
 /** 画布只上报语义动作，不直接依赖页面、会话服务或持久化实现。 */
@@ -540,6 +564,87 @@ export interface LumenEditorCanvasActions {
   onAddPixelLayer: () => void;
   onCropFrameChange: (left: number, top: number, right: number, bottom: number) => void;
   onCropFrameCommit: () => void;
+  onMaskTouch: (event: TouchEvent) => void;
+}
+
+/** 蒙版编辑只在主画布追加覆盖层与手柄，不替换或复制原有图层渲染节点。 */
+@Component
+export struct LumenEditorMaskOverlay {
+  @Prop isDarkMode: boolean = true;
+  @Prop layer: EditorLayer;
+  @Prop maskUri: string = '';
+  @Prop maskDensity: number = 100;
+  @Prop overlayVisible: boolean = true;
+  @Prop busy: boolean = false;
+  @Prop gradientMode: string = '';
+  @Prop gradientActive: boolean = false;
+  @Prop startX: number = 0.5;
+  @Prop startY: number = 0;
+  @Prop endX: number = 0.5;
+  @Prop endY: number = 1;
+  onMaskTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
+
+  private tokens(): LumenThemeTokens { return resolveLumenTheme(this.isDarkMode); }
+  private handleStartX(): number { return this.startX * this.layer.width; }
+  private handleStartY(): number { return this.startY * this.layer.height; }
+  private handleEndX(): number { return this.endX * this.layer.width; }
+  private handleEndY(): number { return this.endY * this.layer.height; }
+  private handleDistance(): number {
+    const deltaX = this.handleEndX() - this.handleStartX();
+    const deltaY = this.handleEndY() - this.handleStartY();
+    return Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+  }
+  private handleAngle(): number {
+    return Math.atan2(this.handleEndY() - this.handleStartY(),
+      this.handleEndX() - this.handleStartX()) * 180 / Math.PI;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.overlayVisible && this.maskUri !== '') {
+        Image(this.maskUri).width(this.layer.width).height(this.layer.height).objectFit(ImageFit.Fill)
+          .opacity(0.46 * this.maskDensity / 100)
+          .colorFilter(new ColorFilter([
+            1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 0
+          ])).hitTestBehavior(HitTestMode.Transparent)
+      }
+      if (this.gradientMode !== '') {
+        if (this.gradientMode === 'radial') {
+          Column()
+            .width(Math.max(2, Math.abs(this.handleEndX() - this.handleStartX()) * 2))
+            .height(Math.max(2, Math.abs(this.handleEndY() - this.handleStartY()) * 2))
+            .border({ width: 2, color: '#FFFFFFFF' }).borderRadius(999)
+            .backgroundColor(Color.Transparent).position({
+              x: this.handleStartX() - Math.abs(this.handleEndX() - this.handleStartX()),
+              y: this.handleStartY() - Math.abs(this.handleEndY() - this.handleStartY())
+            }).hitTestBehavior(HitTestMode.Transparent)
+        } else {
+          Column().width(Math.max(2, this.handleDistance())).height(2).backgroundColor('#FFFFFFFF')
+            .position({
+              x: (this.handleStartX() + this.handleEndX() - this.handleDistance()) / 2,
+              y: (this.handleStartY() + this.handleEndY()) / 2 - 1
+            }).rotate({ x: 0, y: 0, z: 1, angle: this.handleAngle() })
+            .hitTestBehavior(HitTestMode.Transparent)
+        }
+        Circle().width(18).height(18).backgroundColor(this.tokens().accent)
+          .border({ width: 3, color: '#FFFFFFFF' })
+          .position({ x: this.handleStartX() - 9, y: this.handleStartY() - 9 })
+          .hitTestBehavior(HitTestMode.Transparent)
+        Circle().width(18).height(18)
+          .backgroundColor(this.gradientActive ? '#FFFFFFFF' : this.tokens().accent)
+          .border({ width: 3, color: this.gradientActive ? this.tokens().accent : '#FFFFFFFF' })
+          .position({ x: this.handleEndX() - 9, y: this.handleEndY() - 9 })
+          .hitTestBehavior(HitTestMode.Transparent)
+      }
+      Column().width(this.layer.width).height(this.layer.height).backgroundColor(Color.Transparent)
+        .enabled(!this.busy).onTouch((event: TouchEvent) => this.onMaskTouch(event))
+    }
+    .width(this.layer.width).height(this.layer.height)
+    .scale({ x: this.layer.scaleX, y: this.layer.scaleY })
+    .rotate({ x: 0, y: 0, z: 1, angle: this.layer.rotation })
+    .position({ x: this.layer.x, y: this.layer.y })
+  }
 }
 
 /**
@@ -591,7 +696,8 @@ export struct LumenEditorCanvasSurface {
     onAddShapeLayer: (): void => {},
     onAddPixelLayer: (): void => {},
     onCropFrameChange: (_left: number, _top: number, _right: number, _bottom: number): void => {},
-    onCropFrameCommit: (): void => {}
+    onCropFrameCommit: (): void => {},
+    onMaskTouch: (_event: TouchEvent): void => {}
   };
 
   private tokens(): LumenThemeTokens {
@@ -849,6 +955,23 @@ export struct LumenEditorCanvasSurface {
           })
           .position({ x: this.state.cropImageX, y: this.state.cropImageY })
         }
+        if (this.state.maskEditing && this.state.maskLayer !== undefined) {
+          LumenEditorMaskOverlay({
+            isDarkMode: this.state.isDarkMode,
+            layer: this.state.maskLayer,
+            maskUri: this.state.maskUri,
+            maskDensity: this.state.maskDensity,
+            overlayVisible: this.state.maskOverlayVisible,
+            busy: this.state.maskBusy,
+            gradientMode: this.state.maskGradientMode,
+            gradientActive: this.state.maskGradientActive,
+            startX: this.state.maskGradientStartX,
+            startY: this.state.maskGradientStartY,
+            endX: this.state.maskGradientEndX,
+            endY: this.state.maskGradientEndY,
+            onMaskTouch: (event: TouchEvent): void => this.actions.onMaskTouch(event)
+          })
+        }
       }
       .width(900).height(600).backgroundColor(this.tokens().canvas)
       .scale({ x: this.state.fitScale * this.state.viewportZoom, y: this.state.fitScale * this.state.viewportZoom })
@@ -873,16 +996,16 @@ export struct LumenEditorCanvasSurface {
         // 浏览模式遵循系统照片应用：单指平移视口、双指缩放。图层变换仅由显式工具触发，
         // 避免普通浏览手势误改图层并把照片移出画布。
         PanGesture({ fingers: 1, direction: PanDirection.All })
-          .onActionStart((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPanStart(event); })
-          .onActionUpdate((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPanUpdate(event); })
-          .onActionEnd(() => { if (!this.state.cropEditing) this.actions.onPanEnd(); })
-          .onActionCancel(() => { if (!this.state.cropEditing) this.actions.onPanCancel(); }),
+          .onActionStart((event: GestureEvent) => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onPanStart(event); })
+          .onActionUpdate((event: GestureEvent) => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onPanUpdate(event); })
+          .onActionEnd(() => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onPanEnd(); })
+          .onActionCancel(() => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onPanCancel(); }),
         PinchGesture({ fingers: 2, distance: 5 })
           .onActionStart(() => { if (!this.state.cropEditing) this.actions.onPinchStart(); })
           .onActionUpdate((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPinchUpdate(event); })
           .onActionEnd(() => { if (!this.state.cropEditing) this.actions.onPinchEnd(); }),
         TapGesture({ fingers: 1, count: 2 })
-          .onAction(() => { if (!this.state.cropEditing) this.actions.onDoubleTap(); })
+          .onAction(() => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onDoubleTap(); })
       )
     )
   }

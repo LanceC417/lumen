@@ -88,6 +88,12 @@ export const LUMEN_DIALOG_TRANSLATIONS: Record<string, string> = {
   '颜色支持透明度，例如 #80FFFFFF。每次确认都会生成新的 PNG，撤销可恢复旧版本。': 'Colors support alpha, such as #80FFFFFF. Each confirmation creates a new PNG; Undo restores the previous version.',
   '正在生成': 'Generating', '擦除蒙版区域': 'Erase mask area', '添加蒙版区域': 'Add mask area',
   '添加': 'Add', '擦除': 'Erase', '直径': 'Diameter', '硬度': 'Hardness', '流量': 'Flow',
+  '边缘硬度': 'Edge hardness', '蒙版编辑': 'Mask editing',
+  '直接在主画布上绘制或拖动渐变手柄': 'Paint or drag gradient handles directly on the main canvas',
+  '在主画布上拖动两个手柄，调整渐变的角度、位置和过渡范围。':
+    'Drag the two handles on the main canvas to set the gradient angle, position and transition range.',
+  '在主画布上拖动中心与范围手柄，调整径向渐变的位置和椭圆范围。':
+    'Drag the center and range handles on the main canvas to set the radial gradient position and ellipse.',
   '新范围如何作用': 'Combine new area', '替换': 'Replace', '并入': 'Add', '相交': 'Intersect', '减去': 'Subtract',
   '线性、径向、亮度、颜色和风光识别都按此方式与当前蒙版组合。': 'Linear, radial, luminance, color and landscape selections use this mode to combine with the mask.',
   '快速形状': 'Quick shapes', '全显': 'Reveal all', '全隐': 'Hide all', '风光识别': 'Landscape selection',

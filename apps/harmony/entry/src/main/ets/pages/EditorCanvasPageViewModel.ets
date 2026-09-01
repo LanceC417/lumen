@@ -22,6 +22,7 @@ import { AdjustmentPreviewEntry } from './IndexPageContracts';
 import {
   EditorChromePageState,
   EditorPreviewPageState,
+  LayerMaskPageState,
   ProjectPageState
 } from './IndexPageState';
 import { EditorPageQuery } from './EditorPageQuery';
@@ -233,8 +234,21 @@ export class EditorCanvasPageViewModel {
   static surfaceState(isDarkMode: boolean, session: EditorSession, project: ProjectPageState,
     chrome: EditorChromePageState,
     preview: EditorPreviewPageState, fitScale: number, centerOffsetX: number, centerOffsetY: number,
-    hasWorkflowRecipe: boolean, canManualTakeover: boolean = false): LumenEditorCanvasSurfaceState {
+    hasWorkflowRecipe: boolean, canManualTakeover: boolean = false,
+    mask?: LayerMaskPageState): LumenEditorCanvasSurfaceState {
     const structured = EditorPreviewCoordinator.hasStructuredLayers(session);
+    const maskEditing = mask !== undefined && mask.showLayerMaskDialog;
+    const maskLayer = maskEditing ? EditorPageQuery.selectedMaskLayer(session) : undefined;
+    const presentations = EditorCanvasPageViewModel.presentations(session, preview);
+    if (maskEditing && maskLayer !== undefined && maskLayer.assetUri.trim() !== '') {
+      for (let index = 0; index < presentations.length; index += 1) {
+        if (presentations[index].layer.id === maskLayer.id) {
+          // 像素蒙版存储在源图坐标。编辑时沿用旧工作台的原图坐标语义，只把交互面移到主画布。
+          presentations[index].showExactPreview = false;
+          presentations[index].showCropProxy = false;
+        }
+      }
+    }
     // 基础调节始终有原始显示代理和 GPU 实时反馈；精确化在后台完成，不阻塞画布。
     const awaitingAdjustmentPreview = false;
     const cropSourceAspect = EditorCanvasPageViewModel.cropSourceAspect(session);
@@ -245,9 +259,11 @@ export class EditorCanvasPageViewModel {
     const warningFrameHeight = warningAspect >= 1.5 ? 900 / warningAspect : 600;
     return {
       isDarkMode,
-      presentations: EditorCanvasPageViewModel.presentations(session, preview),
+      presentations,
       compositePreviewUri: EditorPageQuery.displayImageUri(preview.canvasCompositePreviewUri),
-      showCompositePreview: chrome.editorDockGroup !== 'crop' && preview.canvasCompositePreviewUri !== '' &&
+      showCompositePreview: chrome.editorDockGroup !== 'crop' &&
+        !(maskEditing && maskLayer !== undefined && maskLayer.assetUri.trim() !== '') &&
+        preview.canvasCompositePreviewUri !== '' &&
         !preview.previewUnadjustedColor &&
         (!preview.canvasCompositePreviewStale || structured),
       compositePreviewStale: preview.canvasCompositePreviewStale,
@@ -301,7 +317,19 @@ export class EditorCanvasPageViewModel {
       cropImageX: (900 - cropImageWidth) / 2,
       cropImageY: (600 - cropImageHeight) / 2,
       cropImageWidth,
-      cropImageHeight
+      cropImageHeight,
+      maskEditing,
+      maskLayer,
+      maskUri: maskEditing ? EditorPageQuery.displayImageUri(EditorPageQuery.selectedMaskUri(session)) : '',
+      maskDensity: maskEditing ? EditorPageQuery.selectedMaskDensity(session) : 100,
+      maskOverlayVisible: mask === undefined ? true : mask.layerMaskOverlayVisible,
+      maskBusy: mask === undefined ? false : mask.layerMaskBusy,
+      maskGradientMode: mask === undefined ? '' : mask.layerMaskGradientMode,
+      maskGradientActive: mask === undefined ? false : mask.layerMaskGradientActive,
+      maskGradientStartX: mask === undefined ? 0.5 : mask.layerMaskGradientStartX,
+      maskGradientStartY: mask === undefined ? 0 : mask.layerMaskGradientStartY,
+      maskGradientEndX: mask === undefined ? 0.5 : mask.layerMaskGradientEndX,
+      maskGradientEndY: mask === undefined ? 1 : mask.layerMaskGradientEndY
     };
   }
 

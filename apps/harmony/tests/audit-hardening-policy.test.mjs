@@ -22,15 +22,22 @@ describe('full-audit hardening policy', () => {
     }
   });
 
-  test('蒙版工作台保持素材宽高比，生成动作先打开可见工作台', () => {
+  test('蒙版编辑进入主画布与右侧检查器，且生成动作仍先建立可见编辑状态', () => {
     const page = source('../entry/src/main/ets/pages/LayerMaskPageController.ets');
-    const dialog = source('../entry/src/main/ets/components/LumenLayerMaskDialog.ets');
+    const canvas = source('../entry/src/main/ets/components/LumenEditorCanvasLayer.ets');
+    const index = source('../entry/src/main/ets/pages/Index.ets');
+    const dialogHost = source('../entry/src/main/ets/pages/AppDialogPageViewModel.ets');
 
     assert.match(page, /private preferredMaskSize\(/);
-    assert.match(page, /const scale = Math\.min\(maximumWidth \/ source\.width, maximumHeight \/ source\.height\)/);
     assert.match(page, /openAndRunAction/);
     assert.match(page, /await this\.open\(bridge, false\);[\s\S]{0,120}showLayerMaskDialog/);
-    assert.match(dialog, /Image\(this\.previewUri\)[\s\S]{0,120}objectFit\(ImageFit\.Contain\)/);
+    assert.match(page, /bridge\.chrome\.editorDockGroup = 'local'/);
+    assert.match(page, /bridge\.chrome\.editorInspectorVisible = true/);
+    assert.match(canvas, /export struct LumenEditorMaskOverlay/);
+    assert.match(canvas, /!this\.state\.cropEditing && !this\.state\.maskEditing/);
+    assert.match(index, /if \(this\.maskState\.showLayerMaskDialog\) this\.layerMaskDialog\(\)/);
+    assert.doesNotMatch(index, /activeGlobalDialog\(\) === 'layer-mask'/);
+    assert.doesNotMatch(dialogHost, /if \(mask\.showLayerMaskDialog\) return 'layer-mask'/);
   });
 
   test('会话派生预览更新不会反向修改历史快照', () => {

@@ -9,6 +9,14 @@ function byte(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
+function visibleSamples(samples: Uint8Array[], offset: number): Uint8Array[] {
+  const visible: Uint8Array[] = [];
+  for (let index = 0; index < samples.length; index += 1) {
+    if (samples[index][offset + 3] > 0) visible.push(samples[index]);
+  }
+  return visible;
+}
+
 function sortedChannel(samples: Uint8Array[], offset: number, channel: number): number[] {
   const values: number[] = [];
   for (let index = 0; index < samples.length; index += 1) {
@@ -18,9 +26,47 @@ function sortedChannel(samples: Uint8Array[], offset: number, channel: number): 
   return values;
 }
 
+function visibleAlpha(samples: Uint8Array[], offset: number): number {
+  let sum = 0;
+  for (let index = 0; index < samples.length; index += 1) sum += samples[index][offset + 3];
+  return byte(sum / Math.max(1, samples.length));
+}
+
+function alphaWeightedMean(samples: Uint8Array[], offset: number, channel: number,
+  center?: number, threshold?: number): number {
+  let weightedSum = 0;
+  let alphaSum = 0;
+  for (let index = 0; index < samples.length; index += 1) {
+    const value = samples[index][offset + channel];
+    if (center !== undefined && threshold !== undefined && Math.abs(value - center) > threshold) continue;
+    const alpha = samples[index][offset + 3];
+    weightedSum += value * alpha;
+    alphaSum += alpha;
+  }
+  return alphaSum <= 0 ? (center === undefined ? 0 : center) : weightedSum / alphaSum;
+}
+
 function median(values: number[]): number {
   const middle = Math.floor(values.length / 2);
   return values.length % 2 === 0 ? (values[middle - 1] + values[middle]) / 2 : values[middle];
+}
+
+function alphaAwareMedian(samples: Uint8Array[], offset: number, channel: number): number {
+  let allOpaque = true;
+  for (let index = 0; index < samples.length; index += 1) {
+    if (samples[index][offset + 3] !== 255) { allOpaque = false; break; }
+  }
+  if (allOpaque) return median(sortedChannel(samples, offset, channel));
+  const ordered = samples.slice().sort((left: Uint8Array, right: Uint8Array): number =>
+    left[offset + channel] - right[offset + channel]);
+  let totalWeight = 0;
+  for (let index = 0; index < ordered.length; index += 1) totalWeight += ordered[index][offset + 3];
+  let accumulated = 0;
+  for (let index = 0; index < ordered.length; index += 1) {
+    accumulated += ordered[index][offset + 3];
+    if (accumulated * 2 >= totalWeight) return ordered[index][offset + channel];
+  }
+  return ordered[ordered.length - 1][offset + channel];
 }
 
 /** 多帧降噪：围绕中位数做强度可调的离群值裁剪，再对保留样本求均值。 */
@@ -31,19 +77,19 @@ export function robustDenoiseStripe(
   const threshold = normalizedStrength === 0 ? 255 : 128 - normalizedStrength * 1.04;
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     const offset = pixel * 4;
-    for (let channel = 0; channel < 4; channel += 1) {
-      const values = sortedChannel(samples, offset, channel);
-      const center = median(values);
-      let sum = 0;
-      let count = 0;
-      for (let index = 0; index < values.length; index += 1) {
-        if (Math.abs(values[index] - center) <= threshold) {
-          sum += values[index];
-          count += 1;
-        }
-      }
-      output[offset + channel] = byte(count === 0 ? center : sum / count);
+    const visible = visibleSamples(samples, offset);
+    if (visible.length === 0) {
+      output[offset] = 0;
+      output[offset + 1] = 0;
+      output[offset + 2] = 0;
+      output[offset + 3] = 0;
+      continue;
     }
+    for (let channel = 0; channel < 3; channel += 1) {
+      const center = alphaAwareMedian(visible, offset, channel);
+      output[offset + channel] = byte(alphaWeightedMean(visible, offset, channel, center, threshold));
+    }
+    output[offset + 3] = visibleAlpha(visible, offset);
   }
 }
 
@@ -57,27 +103,31 @@ export function removeMovingObjectsStripe(
   const threshold = 64 - Math.max(0, Math.min(100, sensitivity)) * 0.5;
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     const offset = pixel * 4;
+    const visible = visibleSamples(samples, offset);
+    if (visible.length === 0) {
+      output[offset] = 0;
+      output[offset + 1] = 0;
+      output[offset + 2] = 0;
+      output[offset + 3] = 0;
+      continue;
+    }
     let minimumLuma = 255;
     let maximumLuma = 0;
-    for (let frame = 0; frame < samples.length; frame += 1) {
-      const sample = samples[frame];
+    for (let frame = 0; frame < visible.length; frame += 1) {
+      const sample = visible[frame];
       const luma = sample[offset] * 0.2126 + sample[offset + 1] * 0.7152 + sample[offset + 2] * 0.0722;
       minimumLuma = Math.min(minimumLuma, luma);
       maximumLuma = Math.max(maximumLuma, luma);
     }
     const moving = maximumLuma - minimumLuma >= threshold;
-    for (let channel = 0; channel < 4; channel += 1) {
-      const values = sortedChannel(samples, offset, channel);
+    for (let channel = 0; channel < 3; channel += 1) {
       if (moving) {
-        output[offset + channel] = byte(median(values));
+        output[offset + channel] = byte(alphaAwareMedian(visible, offset, channel));
       } else {
-        let sum = 0;
-        for (let index = 0; index < values.length; index += 1) {
-          sum += values[index];
-        }
-        output[offset + channel] = byte(sum / Math.max(1, values.length));
+        output[offset + channel] = byte(alphaWeightedMean(visible, offset, channel));
       }
     }
+    output[offset + 3] = visibleAlpha(visible, offset);
   }
 }
 

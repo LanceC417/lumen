@@ -2,10 +2,12 @@ import { common } from '@kit.AbilityKit';
 import { EditorLayer, EditorSession } from '../../models/EditorSession';
 import {
   LayerMaskDescriptor,
+  LinearGradientMaskSpec,
   MaskBrushPoint,
   MaskBrushStroke,
   MaskCombineMode,
   MaskSize,
+  RadialGradientMaskSpec,
   RasterMaskError,
   SemanticMaskProgress,
   SkyMaskSpec,
@@ -201,6 +203,18 @@ export class LayerMaskController {
   }
 
   async createLinear(bridge: LayerMaskControllerBridge): Promise<void> {
+    const layer = bridge.getSelectedLayer();
+    if (layer === undefined) return;
+    const size = LayerMaskController.maskSize(layer);
+    await this.createLinearWithSpec(bridge, {
+      startX: size.width / 2, startY: 0, endX: size.width / 2, endY: size.height,
+      hardness: 0.25, invert: false
+    }, undefined, '已生成从上到下的线性渐变蒙版');
+  }
+
+  async createLinearWithSpec(bridge: LayerMaskControllerBridge, spec: LinearGradientMaskSpec,
+    combinationBaseMaskUri?: string,
+    successMessage: string = '已生成可编辑的线性渐变蒙版'): Promise<void> {
     const context = bridge.getContext();
     const layer = bridge.getSelectedLayer();
     if (context === undefined || layer === undefined) return;
@@ -208,12 +222,10 @@ export class LayerMaskController {
     bridge.setBusy(true);
     bridge.setMessage('正在生成线性渐变');
     try {
-      const descriptor = await RasterMaskService.createLinearGradient(context, size, {
-        startX: size.width / 2, startY: 0, endX: size.width / 2, endY: size.height,
-        hardness: 0.25, invert: false
-      });
-      await this.applyGenerated(bridge, descriptor, '已生成从上到下的线性渐变蒙版',
-        layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode);
+      const descriptor = await RasterMaskService.createLinearGradient(context, size, spec);
+      await this.applyGenerated(bridge, descriptor, successMessage,
+        layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode,
+        combinationBaseMaskUri);
     } catch (error) {
       bridge.setMessage(LayerMaskController.errorMessage(error as Error));
     } finally {
@@ -222,6 +234,19 @@ export class LayerMaskController {
   }
 
   async createRadial(bridge: LayerMaskControllerBridge): Promise<void> {
+    const layer = bridge.getSelectedLayer();
+    if (layer === undefined) return;
+    const size = LayerMaskController.maskSize(layer);
+    await this.createRadialWithSpec(bridge, {
+      centerX: size.width / 2, centerY: size.height / 2,
+      radiusX: size.width * 0.42, radiusY: size.height * 0.42,
+      hardness: 0.2, invert: false
+    }, undefined, '已生成居中的径向渐变蒙版');
+  }
+
+  async createRadialWithSpec(bridge: LayerMaskControllerBridge, spec: RadialGradientMaskSpec,
+    combinationBaseMaskUri?: string,
+    successMessage: string = '已生成可编辑的径向渐变蒙版'): Promise<void> {
     const context = bridge.getContext();
     const layer = bridge.getSelectedLayer();
     if (context === undefined || layer === undefined) return;
@@ -229,13 +254,10 @@ export class LayerMaskController {
     bridge.setBusy(true);
     bridge.setMessage('正在生成径向渐变');
     try {
-      const descriptor = await RasterMaskService.createRadialGradient(context, size, {
-        centerX: size.width / 2, centerY: size.height / 2,
-        radiusX: size.width * 0.42, radiusY: size.height * 0.42,
-        hardness: 0.2, invert: false
-      });
-      await this.applyGenerated(bridge, descriptor, '已生成居中的径向渐变蒙版',
-        layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode);
+      const descriptor = await RasterMaskService.createRadialGradient(context, size, spec);
+      await this.applyGenerated(bridge, descriptor, successMessage,
+        layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode,
+        combinationBaseMaskUri);
     } catch (error) {
       bridge.setMessage(LayerMaskController.errorMessage(error as Error));
     } finally {
@@ -448,7 +470,8 @@ export class LayerMaskController {
   }
 
   private async applyGenerated(bridge: LayerMaskControllerBridge, descriptor: LayerMaskDescriptor,
-    message: string, targetLayerId: string, baseMaskUri: string, combineMode: string): Promise<void> {
+    message: string, targetLayerId: string, baseMaskUri: string, combineMode: string,
+    combinationBaseMaskUri?: string): Promise<void> {
     const context = bridge.getContext();
     if (context === undefined) return;
     const targetBeforeCombine = bridge.getLayer(targetLayerId);
@@ -460,9 +483,10 @@ export class LayerMaskController {
     }
     let resolved = descriptor;
     let resolvedMessage = message;
-    if (baseMaskUri.trim() !== '' && combineMode !== 'replace') {
+    const combineSourceUri = combinationBaseMaskUri === undefined ? baseMaskUri : combinationBaseMaskUri;
+    if (combineSourceUri.trim() !== '' && combineMode !== 'replace') {
       resolved = await RasterMaskService.combine(
-        context, baseMaskUri, descriptor.maskUri, combineMode as MaskCombineMode
+        context, combineSourceUri, descriptor.maskUri, combineMode as MaskCombineMode
       );
       const operation = combineMode === 'union' ? '并入' : (combineMode === 'intersection' ? '相交' : '减去');
       resolvedMessage = `${message}，已与原蒙版${operation}`;

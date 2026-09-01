@@ -146,6 +146,53 @@ export class GeometryMathError extends RangeError {
   }
 }
 
+export interface GeometryInputRasterPlan {
+  withinLimit: boolean;
+  width: number;
+  height: number;
+  requestedPixels: number;
+  maximumPixels: number;
+}
+
+/**
+ * 统一计算几何管线可接收的最大等比栅格。调用方只能用这份计划做前置门禁或明确的
+ * 用户降尺寸建议，不能在导出内部静默缩图后再放大，以免把内存保护变成画质退化。
+ */
+export function planGeometryInputRaster(width: number, height: number): GeometryInputRasterPlan {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new GeometryMathError('INVALID_DIMENSIONS', 'Input dimensions must be positive integers');
+  }
+  const requestedPixels = width * height;
+  if (!Number.isSafeInteger(requestedPixels)) {
+    throw new GeometryMathError('PIXEL_LIMIT_EXCEEDED', 'Input pixel count is not a safe integer');
+  }
+  const withinLimit = width <= GEOMETRY_MAXIMUM_EDGE_LENGTH && height <= GEOMETRY_MAXIMUM_EDGE_LENGTH &&
+    requestedPixels <= GEOMETRY_MAXIMUM_INPUT_PIXELS;
+  if (withinLimit) {
+    return { withinLimit: true, width, height, requestedPixels, maximumPixels: GEOMETRY_MAXIMUM_INPUT_PIXELS };
+  }
+  const scale = Math.min(
+    1,
+    GEOMETRY_MAXIMUM_EDGE_LENGTH / width,
+    GEOMETRY_MAXIMUM_EDGE_LENGTH / height,
+    Math.sqrt(GEOMETRY_MAXIMUM_INPUT_PIXELS / requestedPixels)
+  );
+  let fittedWidth = Math.max(1, Math.floor(width * scale));
+  let fittedHeight = Math.max(1, Math.floor(height * scale));
+  // 浮点边界上仍以整数乘积为最终合同，避免建议尺寸偶发越界一两个像素。
+  while (fittedWidth * fittedHeight > GEOMETRY_MAXIMUM_INPUT_PIXELS) {
+    if (fittedWidth / width >= fittedHeight / height) fittedWidth -= 1;
+    else fittedHeight -= 1;
+  }
+  return {
+    withinLimit: false,
+    width: fittedWidth,
+    height: fittedHeight,
+    requestedPixels,
+    maximumPixels: GEOMETRY_MAXIMUM_INPUT_PIXELS
+  };
+}
+
 function finiteOr(value: number | undefined, fallback: number): number {
   return value === undefined || !Number.isFinite(value) ? fallback : value;
 }

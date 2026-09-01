@@ -5,6 +5,13 @@ export function normalizeLandscapeEffectStrength(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
+/** 所有风光邻域效果都以 1024px 长边为参考，和空间细节共享同一尺度定义。 */
+export function landscapeEffectPixelRadius(referenceRadius: number, spatialScale: number): number {
+  const safeRadius = Number.isFinite(referenceRadius) ? Math.max(1, referenceRadius) : 1;
+  const safeScale = Number.isFinite(spatialScale) ? Math.max(1 / 32, spatialScale) : 1;
+  return Math.max(1, Math.round(safeRadius * safeScale));
+}
+
 /** Rec.709 亮度；高亮扩散从约 70% 起平滑进入，避免抬起阴影和中间调。 */
 export function highlightBloomWeight(red: number, green: number, blue: number, strength: number): number {
   const normalized = normalizeLandscapeEffectStrength(strength) / 100;

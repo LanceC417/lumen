@@ -35,6 +35,31 @@ test('stack mode math 模块行为保持稳定', () => {
   removeMovingObjectsStripe(movingSamples, removed, 1, 80);
   assert.deepEqual(Array.from(removed), [22, 22, 22, 255]);
 
+  const transparentEdge = [
+    new Uint8Array([120, 120, 120, 255]),
+    new Uint8Array([0, 0, 0, 0]),
+    new Uint8Array([124, 124, 124, 255])
+  ];
+  const alphaAwareDenoise = new Uint8Array(4);
+  robustDenoiseStripe(transparentEdge, alphaAwareDenoise, 1, 0);
+  assert.deepEqual(Array.from(alphaAwareDenoise), [122, 122, 122, 255],
+    '透明对齐边不能作为黑色样本压暗堆栈');
+  const alphaAwareRemoval = new Uint8Array(4);
+  removeMovingObjectsStripe(transparentEdge, alphaAwareRemoval, 1, 80);
+  assert.deepEqual(Array.from(alphaAwareRemoval), [122, 122, 122, 255]);
+
+  const partialMoving = new Uint8Array(4);
+  removeMovingObjectsStripe([
+    new Uint8Array([20, 20, 20, 32]),
+    new Uint8Array([210, 210, 210, 255])
+  ], partialMoving, 1, 100);
+  assert.deepEqual(Array.from(partialMoving), [210, 210, 210, 144],
+    '部分透明的运动样本不能压过完整覆盖样本');
+
+  const empty = new Uint8Array(4);
+  robustDenoiseStripe([new Uint8Array(4), new Uint8Array(4)], empty, 1, 50);
+  assert.deepEqual(Array.from(empty), [0, 0, 0, 0]);
+
   const average = new Uint8Array([100, 100, 100, 255]);
   applyLongExposureSmoothing(average, new Uint8Array([20, 20, 20, 255]), 50);
   assert.deepEqual(Array.from(average), [60, 60, 60, 255]);

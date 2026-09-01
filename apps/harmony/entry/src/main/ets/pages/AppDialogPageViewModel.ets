@@ -58,7 +58,6 @@ export class AppDialogPageViewModel {
     if (batch.showBatchExportDialog) return 'batch-export';
     if (sourceFrame.showSourceFrameBrushDialog) return 'source-frame-brush';
     if (repair.showLocalRepairDialog) return 'local-repair';
-    if (mask.showLayerMaskDialog) return 'layer-mask';
     if (selection.showSelectionBrushDialog) return 'selection-brush';
     if (chrome.showParameterSyncDialog) return 'parameter-sync';
     if (chrome.showLutDialog) return 'lut-library';

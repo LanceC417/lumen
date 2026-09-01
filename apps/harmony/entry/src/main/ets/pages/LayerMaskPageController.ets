@@ -5,7 +5,19 @@ import {
 } from '../components/LumenLayerMaskDialog';
 import { EditorLayer, EditorSession } from '../models/EditorSession';
 import { editorBrushPressure } from '../services/editor/EditorInputPolicy';
-import { MaskBrushPoint, MaskSize } from '../models/LayerMaskContracts';
+import {
+  LinearGradientMaskSpec,
+  MaskBrushPoint,
+  MaskSize,
+  RadialGradientMaskSpec
+} from '../models/LayerMaskContracts';
+import {
+  LayerMaskPlacement,
+  layerMaskPlacementHasExtent,
+  linearGradientSpecFromPlacement,
+  normalizeLayerMaskPlacement,
+  radialGradientSpecFromPlacement
+} from '../services/editor/LayerMaskPlacementMath';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
 import {
   LayerMaskController,
@@ -40,6 +52,10 @@ export interface LayerMaskPageBridge {
 export class LayerMaskPageController {
   private brushPoints: MaskBrushPoint[] = [];
   private controller: LayerMaskController = new LayerMaskController();
+  private placementSnapshot: LayerMaskPlacement | undefined = undefined;
+  private draggingGradientHandle: string = '';
+  private gradientBaseMaskUri: string = '';
+  private multiTouchActive: boolean = false;
 
   semanticRunning(): boolean {
     return this.controller.semanticRunning();
@@ -61,25 +77,6 @@ export class LayerMaskPageController {
     }
     const scale = Math.min(1, 1600 / Math.max(width, height));
     return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
-  }
-
-  private previewSize(bridge: LayerMaskPageBridge): MaskSize {
-    const source = this.preferredMaskSize(bridge);
-    const maximumWidth = Math.min(600, Math.max(320, bridge.chrome.viewportWidth - 390));
-    const maximumHeight = Math.min(480, Math.max(280, bridge.chrome.viewportHeight - 220));
-    const scale = Math.min(maximumWidth / source.width, maximumHeight / source.height);
-    return {
-      width: Math.max(1, Math.round(source.width * scale)),
-      height: Math.max(1, Math.round(source.height * scale))
-    };
-  }
-
-  previewWidth(bridge: LayerMaskPageBridge): number {
-    return this.previewSize(bridge).width;
-  }
-
-  previewHeight(bridge: LayerMaskPageBridge): number {
-    return this.previewSize(bridge).height;
   }
 
   private serviceBridge(bridge: LayerMaskPageBridge): LayerMaskControllerBridge {
@@ -130,22 +127,37 @@ export class LayerMaskPageController {
       if (!bridge.state.layerMaskBusy) {
         bridge.state.showLayerMaskDialog = false;
         this.brushPoints = [];
+        this.clearGradientPlacement(bridge);
       }
     } else if (action === 'cancel-semantic') this.controller.cancelSemantic(serviceBridge);
-    else if (action === 'solid-show') void this.controller.createSolid(serviceBridge, true);
-    else if (action === 'solid-hide') void this.controller.createSolid(serviceBridge, false);
-    else if (action === 'linear') void this.controller.createLinear(serviceBridge);
-    else if (action === 'radial') void this.controller.createRadial(serviceBridge);
-    else if (action === 'semantic-sky') void this.controller.createSemantic(serviceBridge, 'sky');
-    else if (action === 'semantic-ground') void this.controller.createSemantic(serviceBridge, 'ground');
-    else if (action === 'semantic-stars') void this.controller.createSemantic(serviceBridge, 'stars');
-    else if (action === 'luminance') void this.controller.createLuminance(serviceBridge);
-    else if (action === 'color') void this.controller.createColor(serviceBridge);
+    else if (action === 'solid-show') {
+      this.clearGradientPlacement(bridge); void this.controller.createSolid(serviceBridge, true);
+    } else if (action === 'solid-hide') {
+      this.clearGradientPlacement(bridge); void this.controller.createSolid(serviceBridge, false);
+    } else if (action === 'linear') {
+      this.beginGradientPlacement(bridge, 'linear'); void this.controller.createLinear(serviceBridge);
+    } else if (action === 'radial') {
+      this.beginGradientPlacement(bridge, 'radial'); void this.controller.createRadial(serviceBridge);
+    } else if (action === 'semantic-sky') {
+      this.clearGradientPlacement(bridge); void this.controller.createSemantic(serviceBridge, 'sky');
+    } else if (action === 'semantic-ground') {
+      this.clearGradientPlacement(bridge); void this.controller.createSemantic(serviceBridge, 'ground');
+    } else if (action === 'semantic-stars') {
+      this.clearGradientPlacement(bridge); void this.controller.createSemantic(serviceBridge, 'stars');
+    } else if (action === 'luminance') {
+      this.clearGradientPlacement(bridge); void this.controller.createLuminance(serviceBridge);
+    } else if (action === 'color') {
+      this.clearGradientPlacement(bridge); void this.controller.createColor(serviceBridge);
+    }
     else if (action === 'copy') void this.controller.copySelected(serviceBridge);
-    else if (action === 'paste') void this.controller.pasteSelected(serviceBridge);
+    else if (action === 'paste') {
+      this.clearGradientPlacement(bridge); void this.controller.pasteSelected(serviceBridge);
+    }
     else if (action === 'toggle-enabled') this.controller.toggleEnabled(serviceBridge);
     else if (action === 'invert') this.controller.toggleInverted(serviceBridge);
-    else if (action === 'remove') this.controller.remove(serviceBridge);
+    else if (action === 'remove') {
+      this.clearGradientPlacement(bridge); this.controller.remove(serviceBridge);
+    }
   }
 
   /**
@@ -172,6 +184,7 @@ export class LayerMaskPageController {
     if (id === 'brush-radius') bridge.state.layerMaskBrushRadius = value / 2;
     else if (id === 'brush-hardness') bridge.state.layerMaskBrushHardness = value;
     else if (id === 'brush-flow') bridge.state.layerMaskBrushFlow = value;
+    else if (id === 'gradient-hardness') bridge.state.layerMaskGradientHardness = value;
     else if (id === 'sky-sensitivity') bridge.state.layerMaskSkySensitivity = value;
     else if (id === 'sky-feather') bridge.state.layerMaskSkyFeather = value;
     else if (id === 'sky-edge-protection') bridge.state.layerMaskSkyEdgeProtection = value;
@@ -225,17 +238,46 @@ export class LayerMaskPageController {
       bridge.requestCanvasPreview(session);
     }
     bridge.state.showLayerMaskDialog = true;
+    bridge.chrome.editorDockGroup = 'local';
+    bridge.chrome.editorInspectorVisible = true;
+    bridge.state.layerMaskOverlayVisible = true;
     bridge.state.layerMaskMessage = '';
     this.controller.resetForOpen(this.serviceBridge(bridge));
     this.brushPoints = [];
+    this.clearGradientPlacement(bridge);
     if (createInitialMask && !EditorPageQuery.selectedHasMask(session)) {
       await this.controller.createSolid(this.serviceBridge(bridge), true);
     }
   }
 
-  touch(bridge: LayerMaskPageBridge, event: TouchEvent): void {
+  touch(bridge: LayerMaskPageBridge, event: TouchEvent,
+    displayWidth: number, displayHeight: number, interactionScale: number = 1,
+    brushReferenceWidth?: number): void {
     const session = bridge.getSession();
-    if (bridge.state.layerMaskBusy || !EditorPageQuery.selectedHasMask(session)) return;
+    if (bridge.state.layerMaskBusy) return;
+    if (event.touches.length > 1) {
+      this.brushPoints = [];
+      if (this.placementSnapshot !== undefined) this.setPlacement(bridge, this.placementSnapshot);
+      bridge.state.layerMaskGradientActive = false;
+      this.placementSnapshot = undefined;
+      this.draggingGradientHandle = '';
+      this.multiTouchActive = true;
+      return;
+    }
+    if (this.multiTouchActive) {
+      if ((event.type === TouchType.Up || event.type === TouchType.Cancel) && event.touches.length === 0) {
+        this.multiTouchActive = false;
+      }
+      return;
+    }
+    const resolvedWidth = Math.max(1, displayWidth);
+    const resolvedHeight = Math.max(1, displayHeight);
+    if (bridge.state.layerMaskGradientMode !== '') {
+      this.touchGradientPlacement(bridge, event, resolvedWidth, resolvedHeight,
+        Math.max(0.01, interactionScale));
+      return;
+    }
+    if (!EditorPageQuery.selectedHasMask(session)) return;
     if (EditorPageQuery.selectedMaskUsesCanvasPreview(session) && bridge.preview.canvasCompositePreviewStale) {
       bridge.state.layerMaskMessage = '合成预览仍在更新，完成后即可落笔';
       return;
@@ -253,8 +295,8 @@ export class LayerMaskPageController {
     );
     const pressure = editorBrushPressure(touch.pressure);
     const point: MaskBrushPoint = {
-      x: Math.max(0, Math.min(size.width - 1, touch.x / this.previewWidth(bridge) * size.width)),
-      y: Math.max(0, Math.min(size.height - 1, touch.y / this.previewHeight(bridge) * size.height)),
+      x: Math.max(0, Math.min(size.width - 1, touch.x / resolvedWidth * size.width)),
+      y: Math.max(0, Math.min(size.height - 1, touch.y / resolvedHeight * size.height)),
       pressure
     };
     const previous = this.brushPoints.length === 0 ? undefined : this.brushPoints[this.brushPoints.length - 1];
@@ -264,7 +306,147 @@ export class LayerMaskPageController {
     if (event.type === TouchType.Up) {
       const points = this.brushPoints.slice();
       this.brushPoints = [];
-      void this.controller.commitBrushStroke(this.serviceBridge(bridge), points, this.previewWidth(bridge));
+      void this.controller.commitBrushStroke(this.serviceBridge(bridge), points,
+        brushReferenceWidth === undefined ? resolvedWidth : Math.max(1, brushReferenceWidth));
+    }
+  }
+
+  canvasTouch(bridge: LayerMaskPageBridge, event: TouchEvent, canvasScale: number): void {
+    const layer = EditorPageQuery.selectedMaskLayer(bridge.getSession());
+    if (layer === undefined) return;
+    const resolvedScale = Math.max(0.01, canvasScale);
+    this.touch(bridge, event, Math.max(1, layer.width), Math.max(1, layer.height), resolvedScale,
+      Math.max(1, layer.width * Math.abs(layer.scaleX) * resolvedScale));
+  }
+
+  setPaintMode(bridge: LayerMaskPageBridge, mode: string): void {
+    bridge.state.layerMaskPaintMode = mode;
+    this.clearGradientPlacement(bridge);
+  }
+
+  commitGradientHardness(bridge: LayerMaskPageBridge): void {
+    if (bridge.state.layerMaskBusy || bridge.state.layerMaskGradientMode === '') return;
+    void this.commitGradientPlacement(bridge);
+  }
+
+  private beginGradientPlacement(bridge: LayerMaskPageBridge, mode: string): void {
+    const layer = EditorPageQuery.selectedMaskLayer(bridge.getSession());
+    this.gradientBaseMaskUri = layer === undefined || layer.maskUri === undefined ? '' : layer.maskUri;
+    bridge.state.layerMaskGradientMode = mode;
+    bridge.state.layerMaskGradientActive = false;
+    bridge.state.layerMaskGradientStartX = 0.5;
+    bridge.state.layerMaskGradientStartY = mode === 'linear' ? 0 : 0.5;
+    bridge.state.layerMaskGradientEndX = mode === 'linear' ? 0.5 : 0.92;
+    bridge.state.layerMaskGradientEndY = mode === 'linear' ? 1 : 0.92;
+    bridge.state.layerMaskGradientHardness = mode === 'linear' ? 25 : 20;
+    bridge.state.layerMaskMessage = mode === 'linear'
+      ? '在线性渐变的两个手柄间拖动，可调整角度、位置和范围'
+      : '拖动中心或范围手柄，可调整径向渐变的位置与大小';
+  }
+
+  private clearGradientPlacement(bridge: LayerMaskPageBridge): void {
+    bridge.state.layerMaskGradientMode = '';
+    bridge.state.layerMaskGradientActive = false;
+    this.placementSnapshot = undefined;
+    this.draggingGradientHandle = '';
+    this.gradientBaseMaskUri = '';
+    this.multiTouchActive = false;
+  }
+
+  private currentPlacement(bridge: LayerMaskPageBridge): LayerMaskPlacement {
+    return normalizeLayerMaskPlacement(
+      bridge.state.layerMaskGradientStartX, bridge.state.layerMaskGradientStartY,
+      bridge.state.layerMaskGradientEndX, bridge.state.layerMaskGradientEndY
+    );
+  }
+
+  private setPlacement(bridge: LayerMaskPageBridge, placement: LayerMaskPlacement): void {
+    bridge.state.layerMaskGradientStartX = placement.startX;
+    bridge.state.layerMaskGradientStartY = placement.startY;
+    bridge.state.layerMaskGradientEndX = placement.endX;
+    bridge.state.layerMaskGradientEndY = placement.endY;
+  }
+
+  private touchGradientPlacement(bridge: LayerMaskPageBridge, event: TouchEvent,
+    displayWidth: number, displayHeight: number, interactionScale: number): void {
+    if (event.type === TouchType.Cancel) {
+      if (this.placementSnapshot !== undefined) this.setPlacement(bridge, this.placementSnapshot);
+      bridge.state.layerMaskGradientActive = false;
+      this.placementSnapshot = undefined;
+      this.draggingGradientHandle = '';
+      return;
+    }
+    const touches = event.touches.length > 0 ? event.touches : event.changedTouches;
+    if (touches.length === 0) return;
+    const touch = touches[0];
+    const x = Math.max(0, Math.min(1, touch.x / displayWidth));
+    const y = Math.max(0, Math.min(1, touch.y / displayHeight));
+    if (event.type === TouchType.Down) {
+      const current = this.currentPlacement(bridge);
+      this.placementSnapshot = current;
+      const startDistance = Math.sqrt(
+        Math.pow((x - current.startX) * displayWidth, 2) +
+        Math.pow((y - current.startY) * displayHeight, 2)
+      );
+      const endDistance = Math.sqrt(
+        Math.pow((x - current.endX) * displayWidth, 2) +
+        Math.pow((y - current.endY) * displayHeight, 2)
+      );
+      if (Math.min(startDistance, endDistance) * interactionScale <= 28) {
+        this.draggingGradientHandle = startDistance <= endDistance ? 'start' : 'end';
+      } else {
+        this.draggingGradientHandle = 'end';
+        this.setPlacement(bridge, { startX: x, startY: y, endX: x, endY: y });
+      }
+      bridge.state.layerMaskGradientActive = true;
+    }
+    const placement = this.currentPlacement(bridge);
+    if (this.draggingGradientHandle === 'start') {
+      placement.startX = x; placement.startY = y;
+    } else if (this.draggingGradientHandle === 'end') {
+      placement.endX = x; placement.endY = y;
+    }
+    this.setPlacement(bridge, placement);
+    if (event.type === TouchType.Up) {
+      bridge.state.layerMaskGradientActive = false;
+      this.placementSnapshot = undefined;
+      this.draggingGradientHandle = '';
+      if (!layerMaskPlacementHasExtent(
+        placement, displayWidth * interactionScale, displayHeight * interactionScale
+      )) {
+        bridge.state.layerMaskMessage = '渐变范围过小，请拉开两个手柄后重试';
+        return;
+      }
+      void this.commitGradientPlacement(bridge);
+    }
+  }
+
+  private async commitGradientPlacement(bridge: LayerMaskPageBridge): Promise<void> {
+    const layer = EditorPageQuery.selectedMaskLayer(bridge.getSession());
+    if (layer === undefined) return;
+    const placement = this.currentPlacement(bridge);
+    const size = LayerMaskController.maskSize(layer, this.preferredMaskSize(bridge));
+    const hardness = bridge.state.layerMaskGradientHardness / 100;
+    if (bridge.state.layerMaskGradientMode === 'linear') {
+      const calculated = linearGradientSpecFromPlacement(placement, size, hardness);
+      const spec: LinearGradientMaskSpec = {
+        startX: calculated.startX, startY: calculated.startY,
+        endX: calculated.endX, endY: calculated.endY,
+        hardness: calculated.hardness, invert: calculated.invert
+      };
+      await this.controller.createLinearWithSpec(
+        this.serviceBridge(bridge), spec, this.gradientBaseMaskUri
+      );
+    } else if (bridge.state.layerMaskGradientMode === 'radial') {
+      const calculated = radialGradientSpecFromPlacement(placement, size, hardness);
+      const spec: RadialGradientMaskSpec = {
+        centerX: calculated.centerX, centerY: calculated.centerY,
+        radiusX: calculated.radiusX, radiusY: calculated.radiusY,
+        hardness: calculated.hardness, invert: calculated.invert
+      };
+      await this.controller.createRadialWithSpec(
+        this.serviceBridge(bridge), spec, this.gradientBaseMaskUri
+      );
     }
   }
 }

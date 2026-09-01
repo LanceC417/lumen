@@ -29,6 +29,7 @@ import { sampleMaskBilinear } from '../editor/MaskRasterMath';
 import { normalizeMaskDensity, resolveMaskCoverage } from '../editor/MaskCoverageMath';
 import { resolveClippedSourceAlpha } from '../editor/LayerClippingMath';
 import { GeometryPipelineService } from './GeometryPipelineService';
+import { planGeometryInputRaster } from './GeometryMath';
 import {
   ADJUSTMENT_LAYER_TYPE,
   buildLayerHierarchy,
@@ -880,6 +881,17 @@ export class CanvasExportService {
       const decodeScale = Math.min(1, Math.max(scaleForWidth, scaleForHeight));
       const orientedTargetWidth = Math.max(1, Math.round(descriptor.orientedWidth * decodeScale));
       const orientedTargetHeight = Math.max(1, Math.round(descriptor.orientedHeight * decodeScale));
+      if (!GeometryPipelineService.isNeutral(layer.geometry)) {
+        const geometryPlan = planGeometryInputRaster(orientedTargetWidth, orientedTargetHeight);
+        if (!geometryPlan.withinLimit) {
+          throw new CanvasExportError(
+            'IMAGE_TOO_LARGE',
+            `当前图层“${layer.name}”的几何处理栅格为 ${orientedTargetWidth} × ${orientedTargetHeight}，` +
+            `超过 ${Math.round(geometryPlan.maximumPixels / 1_000_000)}MP 安全上限。` +
+            `请把导出尺寸降至约 ${geometryPlan.width} × ${geometryPlan.height} 或更小后重试。`
+          );
+        }
+      }
       const swapsAxes = descriptor.orientation >= 5 && descriptor.orientation <= 8;
       const rawTargetWidth = swapsAxes ? orientedTargetHeight : orientedTargetWidth;
       const rawTargetHeight = swapsAxes ? orientedTargetWidth : orientedTargetHeight;
@@ -905,6 +917,8 @@ export class CanvasExportService {
         maskDensity: normalizeMaskDensity(layer.maskDensity)
       };
     } catch (error) {
+      const exportError = error as CanvasExportError;
+      if (exportError.name === 'CanvasExportError' && exportError.code !== undefined) throw exportError;
       const message = (error as Error).message;
       throw new CanvasExportError('DECODE_FAILED', `无法读取图层“${layer.name}”${message === '' ? '' : `：${message}`}`);
     } finally {

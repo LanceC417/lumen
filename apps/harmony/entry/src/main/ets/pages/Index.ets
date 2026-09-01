@@ -1023,6 +1023,9 @@ struct Index {
    * 这样新增按钮不会把视觉布局与 Service 调用重新揉进同一个 Builder。
    */
   private selectEditorDockGroup(group: LumenEditorDockGroup, repeated: boolean): void {
+    if (this.maskState.showLayerMaskDialog && group !== 'local') {
+      this.layerMaskPageController.action(this.layerMaskPageBridge(), 'close');
+    }
     if (repeated && group === this.chromeState.editorDockGroup) {
       this.chromeState.editorInspectorVisible = !this.chromeState.editorInspectorVisible;
       this.chromeState.editorStatusMessage = this.chromeState.editorInspectorVisible
@@ -1427,7 +1430,6 @@ struct Index {
       else if (this.activeGlobalDialog() === 'lut-library') this.lutLibraryDialog()
       else if (this.activeGlobalDialog() === 'parameter-sync') this.parameterSyncDialog()
       else if (this.activeGlobalDialog() === 'selection-brush') this.selectionBrushDialog()
-      else if (this.activeGlobalDialog() === 'layer-mask') this.layerMaskDialog()
       else if (this.activeGlobalDialog() === 'local-repair') this.localRepairDialog()
       else if (this.activeGlobalDialog() === 'source-frame-brush') this.sourceFrameBrushDialog()
       else if (this.activeGlobalDialog() === 'service-status') this.serviceStatusDialog()
@@ -1511,7 +1513,8 @@ struct Index {
       this.previewState,
       frame.fitScale, frame.centerOffsetX, frame.centerOffsetY,
       this.workflowTakeoverPageController.hasRecipe(this.workflowTakeoverPageBridge()),
-      this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge()) !== undefined
+      this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge()) !== undefined,
+      this.maskState
     );
   }
 
@@ -1570,7 +1573,13 @@ struct Index {
       onAddPixelLayer: (): void => { void this.layerCreationPageController.createBlank(this.layerCreationPageBridge()); },
       onCropFrameChange: (left: number, top: number, right: number, bottom: number): void =>
         this.editorAdjustmentPageController.previewCropMargins(this.chromeState, left, top, right, bottom),
-      onCropFrameCommit: (): void => { this.ensureCropDraft(); this.editorAdjustmentPageController.commitCropMargins(this.editorAdjustmentPageBridge()); }
+      onCropFrameCommit: (): void => { this.ensureCropDraft(); this.editorAdjustmentPageController.commitCropMargins(this.editorAdjustmentPageBridge()); },
+      onMaskTouch: (event: TouchEvent): void => {
+        const frame = this.editorCanvasFrame();
+        this.layerMaskPageController.canvasTouch(
+          this.layerMaskPageBridge(), event, frame.fitScale * this.editorSession.viewport.zoom
+        );
+      }
     };
   }
 
@@ -1855,7 +1864,13 @@ struct Index {
   private editorPropertiesPanel() {
     Column() {
       LumenEditorInspectorHeader({ isDarkMode: this.isDarkMode, group: this.chromeState.editorDockGroup,
-        onCollapse: (): void => { this.chromeState.editorInspectorVisible = false; } })
+        onCollapse: (): void => {
+          if (this.maskState.showLayerMaskDialog) {
+            this.layerMaskPageController.action(this.layerMaskPageBridge(), 'close');
+          } else {
+            this.chromeState.editorInspectorVisible = false;
+          }
+        } })
       Scroll() {
         Column() {
           if (this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge()) !== undefined) {
@@ -1876,7 +1891,8 @@ struct Index {
               onOpenWorkbench: (): void => this.openSelectedWorkflowWorkbench()
             })
           }
-          if (this.chromeState.editorDockGroup === 'local') this.editorLocalToolsPanel()
+          if (this.maskState.showLayerMaskDialog) this.layerMaskDialog()
+          else if (this.chromeState.editorDockGroup === 'local') this.editorLocalToolsPanel()
           else if (this.chromeState.editorDockGroup === 'layers') this.editorLayersPanel()
           else {
             if (this.chromeState.editorDockGroup === 'adjust') {
@@ -2435,17 +2451,9 @@ struct Index {
   private layerMaskDialog() {
     LumenLayerMaskDialog({
       isDarkMode: this.isDarkMode,
-      modalWidth: this.responsiveModalWidth(940),
-      modalHeight: this.responsiveModalHeight(660),
-      previewWidth: this.layerMaskPageController.previewWidth(this.layerMaskPageBridge()),
-      previewHeight: this.layerMaskPageController.previewHeight(this.layerMaskPageBridge()),
-      previewUri: EditorPageQuery.displayImageUri(EditorPageQuery.selectedMaskPreviewUri(this.editorSession, this.previewState.canvasCompositePreviewUri, this.previewState.canvasCompositePreviewStale)),
-      maskUri: EditorPageQuery.displayImageUri(EditorPageQuery.selectedMaskUri(this.editorSession)),
-      hasMask: EditorPageQuery.selectedHasMask(this.editorSession),
-      usesCanvasPreview: EditorPageQuery.selectedMaskUsesCanvasPreview(this.editorSession),
+      panelHeight: Math.max(420, this.chromeState.viewportHeight - 110),
       busy: this.maskState.layerMaskBusy,
       message: this.maskState.layerMaskMessage,
-      maskKindLabel: EditorPageQuery.maskKindLabel(this.editorSession),
       maskDensity: EditorPageQuery.selectedMaskDensity(this.editorSession),
       maskEnabled: EditorPageQuery.selectedMaskEnabled(this.editorSession),
       paintMode: this.maskState.layerMaskPaintMode,
@@ -2453,6 +2461,8 @@ struct Index {
       brushRadius: this.maskState.layerMaskBrushRadius,
       brushHardness: this.maskState.layerMaskBrushHardness,
       brushFlow: this.maskState.layerMaskBrushFlow,
+      gradientMode: this.maskState.layerMaskGradientMode,
+      gradientHardness: this.maskState.layerMaskGradientHardness,
       supportsPixelRange: EditorPageQuery.selectedSupportsPixelRangeMask(this.editorSession),
       semanticRunning: this.layerMaskPageController.semanticRunning(),
       semanticProgress: this.maskState.layerMaskSemanticProgress,
@@ -2471,9 +2481,10 @@ struct Index {
       colorTolerance: this.maskState.layerMaskColorTolerance,
       colorFeather: this.maskState.layerMaskColorFeather,
       hasCopiedMask: this.maskState.hasCopiedLayerMask,
+      overlayVisible: this.maskState.layerMaskOverlayVisible,
       onAction: (action: LumenLayerMaskAction) => this.layerMaskPageController.action(this.layerMaskPageBridge(), action),
       onPaintModeChange: (mode: string) => {
-        this.maskState.layerMaskPaintMode = mode;
+        this.layerMaskPageController.setPaintMode(this.layerMaskPageBridge(), mode);
       },
       onCombineModeChange: (mode: string) => {
         this.maskState.layerMaskCombineMode = mode;
@@ -2483,7 +2494,9 @@ struct Index {
       },
       onDensityChange: (value: number) => this.layerMaskPageController.setDensity(this.layerMaskPageBridge(), value),
       onDensityCommit: () => this.layerMaskPageController.commitDensity(this.layerMaskPageBridge()),
-      onPreviewTouch: (event: TouchEvent) => this.layerMaskPageController.touch(this.layerMaskPageBridge(), event)
+      onGradientHardnessCommit: () =>
+        this.layerMaskPageController.commitGradientHardness(this.layerMaskPageBridge()),
+      onOverlayVisibleChange: (visible: boolean) => { this.maskState.layerMaskOverlayVisible = visible; }
     })
   }
 

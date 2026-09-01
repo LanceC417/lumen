@@ -3,6 +3,7 @@ import {
   gradientDither,
   gradientSmoothingWeight,
   highlightBloomWeight,
+  landscapeEffectPixelRadius,
   normalizeLandscapeEffectStrength
 } from '../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
 import test, { describe } from 'node:test';
@@ -23,5 +24,9 @@ test('landscape effect math 模块行为保持稳定', () => {
   assert.equal(gradientDither(10, 12, 0), 0);
   assert.equal(gradientDither(10, 12, 60), gradientDither(10, 12, 60));
   assert.equal(Math.abs(gradientDither(10, 12, 60)), 0.6);
+
+  assert.equal(landscapeEffectPixelRadius(8, 1), 8);
+  assert.equal(landscapeEffectPixelRadius(8, 0.5), 4);
+  assert.equal(landscapeEffectPixelRadius(8, 6000 / 1024), 47);
 });
 });

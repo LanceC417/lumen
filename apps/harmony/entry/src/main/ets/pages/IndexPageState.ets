@@ -351,6 +351,14 @@ export class LayerMaskPageState {
   layerMaskBrushRadius: number = 42;
   layerMaskBrushHardness: number = 65;
   layerMaskBrushFlow: number = 65;
+  layerMaskGradientMode: string = '';
+  layerMaskGradientActive: boolean = false;
+  layerMaskGradientStartX: number = 0.5;
+  layerMaskGradientStartY: number = 0;
+  layerMaskGradientEndX: number = 0.5;
+  layerMaskGradientEndY: number = 1;
+  layerMaskGradientHardness: number = 25;
+  layerMaskOverlayVisible: boolean = true;
   layerMaskLuminanceMinimum: number = 80;
   layerMaskLuminanceMaximum: number = 255;
   layerMaskLuminanceFeather: number = 24;
