@@ -80,7 +80,7 @@ describe('风光选材与复核工作台展示', () => {
 
   test('失败与取消任务的更多菜单不局限于成功分支', () => {
     const row = source('LumenWorkflowJobRow');
-    const menuIndex = row.indexOf("Button('⋯')");
+    const menuIndex = row.lastIndexOf('LumenOverflowIcon');
     const resumeIndex = row.indexOf('else if (this.canResume)');
     assert.ok(menuIndex > resumeIndex);
     assert.match(row, /this\.menuItems\.length > 0/);

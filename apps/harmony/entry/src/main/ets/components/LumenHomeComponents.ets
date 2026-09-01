@@ -2,7 +2,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
 import { lumenText } from '../constants/LumenI18n';
 import { LandscapeWorkflowKind, WorkflowJob } from '../models/LandscapeWorkflow';
 import { LumenGhostButton } from './LumenControls';
-import { LumenIcon } from './LumenIcon';
+import { LumenIcon, LumenOverflowIcon } from './LumenIcon';
 import { LumenWorkflowJobRow } from './LumenWorkflowJobRow';
 import { LumenBrandMark } from './LumenBrandMark';
 
@@ -284,9 +284,13 @@ export struct LumenHomeProjectTile {
           .backgroundColor('#66000000')
           .position({ x: 10, y: 10 })
         Button({ type: ButtonType.Normal, stateEffect: true }) {
-          Text('⋯').fontSize(22).fontColor('#FFFFFF').textAlign(TextAlign.Center)
-            .width(26).height(26).textAlign(TextAlign.Center)
-            .borderRadius(13).backgroundColor('#66000000')
+          Stack({ alignContent: Alignment.Center }) {
+            LumenOverflowIcon({ iconSize: 20, color: '#FFFFFF' })
+          }
+          .width(28)
+          .height(28)
+          .borderRadius(14)
+          .backgroundColor('#66000000')
         }
           .width(44)
           .height(44)

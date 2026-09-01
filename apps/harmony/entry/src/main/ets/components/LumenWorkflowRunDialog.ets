@@ -2,7 +2,7 @@ import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { WorkflowDiagnostic } from '../models/LandscapeWorkflow';
 import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
-import { LumenIcon } from './LumenIcon';
+import { LumenIcon, LumenOverflowIcon } from './LumenIcon';
 import { LumenWorkflowReviewPresentation } from './LumenWorkflowStartDialog';
 import { LumenWorkflowStageBar } from './LumenWorkflowStageBar';
 
@@ -343,7 +343,9 @@ export struct LumenWorkflowRunDialog {
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             if (this.menuItems.length > 0 && !this.running && !this.transitioning &&
               !(this.canCancel && !this.canResume) && !this.deliveryBusy) {
-              Button('⋯').width(36).height(36).padding(0).fontColor(this.tokens().textSecondary)
+              Button({ type: ButtonType.Normal }) {
+                LumenOverflowIcon({ iconSize: 18, color: this.tokens().textSecondary })
+              }.width(36).height(36).padding(0)
                 .backgroundColor(this.tokens().control).borderRadius(8)
                 .accessibilityText(lumenText('更多任务操作', this.language)).enabled(!this.deliveryBusy)
                 .bindMenu(this.localizedMenuItems(), { placement: Placement.BottomRight })

@@ -13,6 +13,7 @@ const index = read('../entry/src/main/ets/pages/Index.ets');
 const canvas = read('../entry/src/main/ets/components/LumenEditorCanvasLayer.ets');
 const history = read('../entry/src/main/ets/components/LumenEditorHistoryPanel.ets');
 const topBar = read('../entry/src/main/ets/components/LumenEditorTopBar.ets');
+const icons = read('../entry/src/main/ets/components/LumenIcon.ets');
 
 describe('UI 交互稿无痕接入策略', () => {
   test('默认跟随系统，用户可通过唯一设置入口固定深浅主题', () => {
@@ -40,7 +41,10 @@ describe('UI 交互稿无痕接入策略', () => {
     assert.match(home, /Text\(lumenText\('风光专项', this\.language\)\)/);
     assert.match(home, /width\(292\).*height\('100%'\)/s);
     assert.match(home, /subtitle: '鸿蒙专业修图工作台'/);
-    assert.match(home, /Text\('⋯'\)\.fontSize\(22\)/);
+    assert.match(home, /LumenOverflowIcon\(\{ iconSize: 20, color: '#FFFFFF' \}\)/);
+    assert.match(icons, /export struct LumenOverflowIcon/);
+    assert.match(icons, /Row\(\{ space: 3 \}\)[\s\S]*\.justifyContent\(FlexAlign\.Center\)[\s\S]*\.alignItems\(VerticalAlign\.Center\)/,
+      '三点菜单必须用几何图形在两个方向居中，不能依赖文字基线');
     assert.match(home, /\.height\(92\)/);
     const workflowCard = home.slice(home.indexOf('export struct LumenWorkflowCard'),
       home.indexOf('export interface LumenHomeProjectPresentation'));

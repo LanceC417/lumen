@@ -56,11 +56,11 @@ describe('tablet-only runtime input and import boundaries', () => {
     assert.match(panel, /commitExactEdit\(/);
   });
 
-  test('project actions retain a 44vp touch target around the smaller 26vp glyph', () => {
+  test('project actions retain a 44vp touch target around the geometrically centered overflow glyph', () => {
     const home = source('components/LumenHomeComponents.ets');
     const project = home.slice(home.indexOf('export struct LumenHomeProjectTile'), home.indexOf('export struct LumenWorkflowCard'));
-    assert.match(project, /Text\('⋯'\)\.fontSize\(22\)/);
-    assert.match(project, /\.width\(26\)\.height\(26\)/);
+    assert.match(project, /LumenOverflowIcon\(\{ iconSize: 20, color: '#FFFFFF' \}\)/);
+    assert.match(project, /\.width\(28\)\s*\.height\(28\)/);
     assert.match(project, /\.width\(44\)\s*\.height\(44\)/);
     assert.match(project, /\.bindMenu\(this\.projectMenu/);
     assert.match(home, /title: '从图库打开'[\s\S]{0,250}onAction\('gallery'\)/);

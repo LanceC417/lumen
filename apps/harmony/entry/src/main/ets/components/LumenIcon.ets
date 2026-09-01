@@ -18,6 +18,28 @@ export type LumenActionIconName =
 
 export type LumenIconName = LumenToolIconName | LumenActionIconName;
 
+/**
+ * 三点菜单不使用文字省略号。文字字形受字体基线影响，在圆形按钮中会视觉偏下；
+ * 三个等大的圆点按几何中心排列，确保首页卡片、项目库和任务菜单保持一致。
+ */
+@Component
+export struct LumenOverflowIcon {
+  @Prop iconSize: number = 20;
+  @Prop color: string = '#ACB0B2';
+
+  build() {
+    Row({ space: 3 }) {
+      Circle({ width: 3, height: 3 }).fill(this.color)
+      Circle({ width: 3, height: 3 }).fill(this.color)
+      Circle({ width: 3, height: 3 }).fill(this.color)
+    }
+    .width(this.iconSize)
+    .height(this.iconSize)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+  }
+}
+
 @Component
 export struct LumenIcon {
   // 图标名称由业务层传入，组件内部负责映射到系统 Symbol。

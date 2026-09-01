@@ -1,7 +1,7 @@
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { lumenText } from '../constants/LumenI18n';
 import { LumenHomeProjectPresentation } from './LumenHomeComponents';
-import { LumenIcon } from './LumenIcon';
+import { LumenIcon, LumenOverflowIcon } from './LumenIcon';
 
 /** 项目库保留全部摘要，只按可见区域创建行，避免项目增加后一次加载所有封面。 */
 class ProjectLibraryDataSource implements IDataSource {
@@ -85,7 +85,7 @@ struct ProjectLibraryRow {
         }.layoutWeight(1).height(76).padding(0).backgroundColor(Color.Transparent)
           .onClick(() => this.onOpen())
         Button({ type: ButtonType.Normal }) {
-          Text('⋯').fontSize(20).fontColor(this.tokens().icon).textAlign(TextAlign.Center)
+          LumenOverflowIcon({ iconSize: 20, color: this.tokens().icon })
         }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText(lumenText('项目操作', this.language))
           .bindMenu(this.projectMenu, { placement: Placement.BottomRight })

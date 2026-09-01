@@ -1,6 +1,7 @@
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { lumenText } from '../constants/LumenI18n';
 import { WorkflowJob } from '../models/LandscapeWorkflow';
+import { LumenOverflowIcon } from './LumenIcon';
 
 /** 首页工作流任务行；按钮只发出语义动作，交付、暂停和重试仍由页面服务编排。 */
 @Component
@@ -119,12 +120,12 @@ export struct LumenWorkflowJobRow {
       if (this.menuItems.length > 0 && !this.deliveryBusy && this.job.status !== 'running' &&
         this.job.status !== 'queued' && this.job.status !== 'validating' &&
         this.job.status !== 'pause-requested' && this.job.status !== 'cancel-requested') {
-        Button('⋯')
+        Button({ type: ButtonType.Normal }) {
+          LumenOverflowIcon({ iconSize: 20, color: this.tokens().textSecondary })
+        }
           .width(44)
           .height(44)
           .padding(0)
-          .fontSize(LUMEN_METRICS.fontSm)
-          .fontColor(this.tokens().textSecondary)
           .backgroundColor(this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm)
           .accessibilityText(lumenText('任务操作与错误详情', this.language))
