@@ -1,16 +1,11 @@
 import { ImportedAsset } from '../../models/ImportedAsset';
 import {
-  CanvasViewport,
-  ColorGradingAdjustments,
-  EditorDocument,
-  EditorLayer,
-  EditorSession,
-  HslAdjustments,
+  CanvasViewport, ColorGradingAdjustments,
+  EditorDocument, EditorLayer,
+  EditorSession, HslAdjustments,
   LayerAdjustments,
-  RawDevelopmentLayerSource,
-  RgbCurveAdjustments,
-  ShapeLayerSource,
-  TextLayerSource,
+  RawDevelopmentLayerSource, RgbCurveAdjustments,
+  ShapeLayerSource, TextLayerSource,
   ToneCurvePoint
 } from '../../models/EditorSession';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
@@ -19,6 +14,7 @@ import { GeometryTransformParameters } from '../../models/GeometryContracts';
 import { SelectionDescriptor } from '../../models/SelectionContracts';
 import { LayerLutSettings } from '../../models/CubeLut';
 import { LayerParameterSyncSelection } from '../../models/LayerParameterSyncContracts';
+import { copyLayerMaskGradientEdit, LayerMaskGradientEdit } from '../../models/LayerMaskGradientEditMath';
 import { WorkflowEditableResultMetadata } from '../../models/WorkflowEditableResult';
 import { canEditLayerRasterAsset, canReplaceLayerRasterAsset } from './EditorSessionAssetMath';
 import { repairSinglePhotoCanvasPresentation, singlePhotoCanvasRepairLayerId } from './CanvasPresentationRepairMath';
@@ -26,18 +22,14 @@ import { copySelectionDescriptor } from './SelectionDescriptorCopyMath';
 import { isValidSelectionDescriptor } from './SelectionRasterMath';
 import { CubeLutRepositoryService } from './CubeLutRepositoryService';
 import {
-  ADJUSTMENT_LAYER_TYPE,
-  buildLayerHierarchy,
-  findLayerSiblingSwap,
-  GROUP_LAYER_TYPE,
+  ADJUSTMENT_LAYER_TYPE, buildLayerHierarchy,
+  findLayerSiblingSwap, GROUP_LAYER_TYPE,
   LayerTreeNode,
   wouldCreateLayerGroupCycle
 } from './LayerStructureMath';
 import {
-  alignLayers,
-  distributeLayers,
-  LayerAlignment,
-  LayerDistribution,
+  alignLayers, distributeLayers,
+  LayerAlignment, LayerDistribution,
   LayerPositionUpdate,
   LayerSelectionMode,
   LayoutLayer,
@@ -542,9 +534,11 @@ export class EditorSessionService {
     }
     let count = 0;
     for (let index = 0; index < session.document.layers.length; index += 1) {
-      if (session.document.layers[index].maskUri === maskUri) {
+      const layer = session.document.layers[index];
+      if (layer.maskUri === maskUri) {
         count += 1;
       }
+      if (layer.maskGradientEdit?.baseMaskUri === maskUri) count += 1;
     }
     return count;
   }
@@ -556,9 +550,11 @@ export class EditorSessionService {
   static attachLayerMask(
     session: EditorSession,
     layerId: string,
-    descriptor: LayerMaskDescriptor
+    descriptor: LayerMaskDescriptor,
+    gradientEdit?: LayerMaskGradientEdit
   ): EditorSession {
     EditorSessionService.assertMaskDescriptor(descriptor);
+    const copiedGradientEdit = copyLayerMaskGradientEdit(gradientEdit);
     let changed = false;
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       if (layer.locked) {
@@ -574,6 +570,7 @@ export class EditorSessionService {
       nextLayer.maskWidth = descriptor.width;
       nextLayer.maskHeight = descriptor.height;
       nextLayer.maskKind = descriptor.kind;
+      nextLayer.maskGradientEdit = copiedGradientEdit;
       return nextLayer;
     });
     return changed ? EditorSessionService.updateLayers(session, nextLayers) : session;
@@ -594,6 +591,7 @@ export class EditorSessionService {
       nextLayer.maskWidth = undefined;
       nextLayer.maskHeight = undefined;
       nextLayer.maskKind = undefined;
+      nextLayer.maskGradientEdit = undefined;
       return nextLayer;
     });
     return changed ? EditorSessionService.updateLayers(session, nextLayers) : session;
@@ -2101,6 +2099,7 @@ export class EditorSessionService {
       maskWidth: layer.maskWidth,
       maskHeight: layer.maskHeight,
       maskKind: layer.maskKind,
+      maskGradientEdit: copyLayerMaskGradientEdit(layer.maskGradientEdit),
       geometry: layer.geometry === undefined
         ? undefined
         : EditorSessionService.copyGeometry(layer.geometry),

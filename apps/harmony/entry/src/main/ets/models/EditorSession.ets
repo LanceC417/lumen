@@ -5,6 +5,7 @@ import { SelectionDescriptor } from './SelectionContracts';
 import { LayerLutSettings } from './CubeLut';
 import { LayerParameterSyncSelection } from './LayerParameterSyncContracts';
 import { WorkflowEditableResultMetadata } from './WorkflowEditableResult';
+import { LayerMaskGradientEdit } from './LayerMaskGradientEditMath';
 
 // 精调参数始终保存在项目文档中，像素资产保持不变。数值采用相对调整量，0 为中性值。
 // 曲线坐标使用 0...1，便于同一配方在 8/16 bit 输出之间复用。
@@ -169,6 +170,7 @@ export interface EditorLayer {
   maskWidth?: number;
   maskHeight?: number;
   maskKind?: LayerMaskKind;
+  maskGradientEdit?: LayerMaskGradientEdit;
   // 镜头、色差、地平线和透视统一在一次逆向重采样中处理；缺失时严格等价于恒等变换。
   geometry?: GeometryTransformParameters;
   // LUT 是不可变本地文档的非破坏引用；旧项目缺失该字段时等价于未套用 LUT。

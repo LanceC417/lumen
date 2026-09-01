@@ -41,6 +41,9 @@ export class EditorCanvasInteractionController {
   private transientViewportRotation: number = 0;
   private layerMoveBlockedByDesktopPan: boolean = false;
   private canvasPinchStartZoom: number = 1;
+  private canvasPinchLastCenterX: number = 0;
+  private canvasPinchLastCenterY: number = 0;
+  private canvasPinchTranslationActive: boolean = false;
   private layerLastPanOffsetX: number = 0;
   private layerLastPanOffsetY: number = 0;
   private layerGestureChanged: boolean = false;
@@ -193,19 +196,33 @@ export class EditorCanvasInteractionController {
     bridge.chrome.editorStatusMessage = '画布已恢复为 100%';
   }
 
-  startPinch(bridge: EditorCanvasInteractionBridge): void {
+  startPinch(bridge: EditorCanvasInteractionBridge, event: GestureEvent,
+    translateCenter: boolean = false): void {
     this.beginTransientViewport(bridge);
     this.canvasPinchStartZoom = this.transientViewportZoom;
+    this.canvasPinchTranslationActive = translateCenter &&
+      Number.isFinite(event.pinchCenterX) && Number.isFinite(event.pinchCenterY);
+    this.canvasPinchLastCenterX = this.canvasPinchTranslationActive ? event.pinchCenterX : 0;
+    this.canvasPinchLastCenterY = this.canvasPinchTranslationActive ? event.pinchCenterY : 0;
   }
 
   updatePinch(bridge: EditorCanvasInteractionBridge, event: GestureEvent): void {
     this.transientViewportZoom = Math.max(0.25, Math.min(4, this.canvasPinchStartZoom * event.scale));
+    if (this.canvasPinchTranslationActive &&
+      Number.isFinite(event.pinchCenterX) && Number.isFinite(event.pinchCenterY)) {
+      const zoom = Math.max(0.25, this.transientViewportZoom);
+      this.transientViewportOffsetX += (event.pinchCenterX - this.canvasPinchLastCenterX) / zoom;
+      this.transientViewportOffsetY += (event.pinchCenterY - this.canvasPinchLastCenterY) / zoom;
+      this.canvasPinchLastCenterX = event.pinchCenterX;
+      this.canvasPinchLastCenterY = event.pinchCenterY;
+    }
     this.boundTransientViewport(bridge);
     this.publishTransientViewport(bridge);
   }
 
   finishPinch(bridge: EditorCanvasInteractionBridge): void {
     this.finishTransientViewport(bridge);
+    this.canvasPinchTranslationActive = false;
     bridge.chrome.editorStatusMessage = `画布缩放：${Math.round(bridge.getSession().viewport.zoom * 100)}%`;
   }
 

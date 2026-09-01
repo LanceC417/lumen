@@ -3,6 +3,8 @@ import {
   gradientDither,
   gradientSmoothingWeight,
   highlightBloomWeight,
+  landscapeEffectProxyStrength,
+  landscapeEffectsFromRenderSignature,
   landscapeEffectPixelRadius,
   normalizeLandscapeEffectStrength
 } from '../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
@@ -28,5 +30,14 @@ test('landscape effect math 模块行为保持稳定', () => {
   assert.equal(landscapeEffectPixelRadius(8, 1), 8);
   assert.equal(landscapeEffectPixelRadius(8, 0.5), 4);
   assert.equal(landscapeEffectPixelRadius(8, 6000 / 1024), 47);
+
+  assert.equal(landscapeEffectProxyStrength(0, 60, false), 60);
+  assert.equal(landscapeEffectProxyStrength(40, 60, true), 20);
+  assert.equal(landscapeEffectProxyStrength(60, 40, true), 0,
+    'a SCREEN-style proxy must not double-apply or fake a negative correction');
+  assert.deepEqual(landscapeEffectsFromRenderSignature(JSON.stringify({
+    glow: 20, highlightBloom: 30, gradientSmoothing: 40
+  })), { glow: 20, highlightBloom: 30, gradientSmoothing: 40 });
+  assert.equal(landscapeEffectsFromRenderSignature('not-json'), undefined);
 });
 });

@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { loadRenderProduction as production } from './helpers/render-production-fixture.mjs';
-
-const normalize = production('services/editor/LayerMaskPlacementMath.ts', 'normalizeLayerMaskPlacement');
-const linear = production('services/editor/LayerMaskPlacementMath.ts', 'linearGradientSpecFromPlacement', {
-  normalizeLayerMaskPlacement: normalize
-});
-const radial = production('services/editor/LayerMaskPlacementMath.ts', 'radialGradientSpecFromPlacement', {
-  normalizeLayerMaskPlacement: normalize
-});
-const hasExtent = production('services/editor/LayerMaskPlacementMath.ts', 'layerMaskPlacementHasExtent');
+import {
+  layerMaskPlacementHasExtent as hasExtent,
+  linearGradientSpecFromPlacement as linear,
+  normalizeLayerMaskPlacement as normalize,
+  radialGradientSpecFromPlacement as radial
+} from '../entry/src/main/ets/services/editor/LayerMaskPlacementMath.ts';
 
 describe('主画布渐变蒙版手柄坐标', () => {
   test('线性渐变把归一化手柄稳定映射到蒙版像素，不受预览尺寸影响', () => {

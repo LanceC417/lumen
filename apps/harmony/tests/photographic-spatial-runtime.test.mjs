@@ -12,6 +12,7 @@ import * as structure from '../entry/src/main/ets/services/editor/LayerStructure
 import * as geometry from '../entry/src/main/ets/services/render/GeometryMath.ts';
 import * as histogram from '../entry/src/main/ets/services/render/HistogramMath.ts';
 import * as tile from '../entry/src/main/ets/services/render/AdjustmentTileMath.ts';
+import { copyLayerMaskGradientEdit } from '../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
 
 function production(path, name, context = {}) {
   const source = readFileSync(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
@@ -43,7 +44,7 @@ const Pipeline = production('services/render/AdjustmentPipelineService.ets', 'Ad
 const Coordinator = production('services/render/EditorPreviewCoordinator.ets', 'EditorPreviewCoordinator');
 const Editor = production('services/editor/EditorSessionService.ets', 'EditorSessionService', {
   ...layout, ...structure, AdjustmentPipelineService: Pipeline,
-  CubeLutRepositoryService: { copyLayerSettings: structuredClone }
+  CubeLutRepositoryService: { copyLayerSettings: structuredClone }, copyLayerMaskGradientEdit
 });
 const settings = (values = {}) => ({ texture: 0, clarity: 0, sharpening: 0, noiseReduction: 0, ...values });
 const image = (width, height, pixel) => Uint8Array.from(Array.from({ length: width * height }, (_, i) =>

@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { EditorLayer, EditorSession } from '../../models/EditorSession';
+import { LayerMaskGradientEdit } from '../../models/LayerMaskGradientEditMath';
 import {
   LayerMaskDescriptor,
   LinearGradientMaskSpec,
@@ -21,6 +22,7 @@ interface LayerMaskClipboardEntry {
   enabled: boolean;
   inverted: boolean;
   density: number;
+  gradientEdit?: LayerMaskGradientEdit;
 }
 
 export interface LayerMaskControllerSettings {
@@ -114,7 +116,8 @@ export class LayerMaskController {
         descriptor,
         enabled: current.maskEnabled !== false,
         inverted: current.maskInverted === true,
-        density: current.maskDensity === undefined ? 1 : Math.max(0, Math.min(1, current.maskDensity))
+        density: current.maskDensity === undefined ? 1 : Math.max(0, Math.min(1, current.maskDensity)),
+        gradientEdit: LayerMaskController.copyGradientEdit(current.maskGradientEdit)
       };
       bridge.setHasCopiedMask(true);
       bridge.setMessage(`已复制 ${descriptor.width} × ${descriptor.height} 蒙版`);
@@ -160,7 +163,9 @@ export class LayerMaskController {
         bridge.setMessage('粘贴期间目标图层已改变');
         return;
       }
-      let nextSession = EditorSessionService.attachLayerMask(bridge.getSession(), targetLayerId, descriptor);
+      let nextSession = EditorSessionService.attachLayerMask(
+        bridge.getSession(), targetLayerId, descriptor, LayerMaskController.copyGradientEdit(clipboard.gradientEdit)
+      );
       nextSession = EditorSessionService.setLayerMaskEnabled(nextSession, targetLayerId, clipboard.enabled);
       nextSession = EditorSessionService.setLayerMaskInverted(nextSession, targetLayerId, clipboard.inverted);
       nextSession = EditorSessionService.setLayerMaskDensity(nextSession, targetLayerId, clipboard.density);
@@ -206,14 +211,19 @@ export class LayerMaskController {
     const layer = bridge.getSelectedLayer();
     if (layer === undefined) return;
     const size = LayerMaskController.maskSize(layer);
-    await this.createLinearWithSpec(bridge, {
+    const spec: LinearGradientMaskSpec = {
       startX: size.width / 2, startY: 0, endX: size.width / 2, endY: size.height,
       hardness: 0.25, invert: false
-    }, undefined, '已生成从上到下的线性渐变蒙版');
+    };
+    await this.createLinearWithSpec(
+      bridge, spec, undefined, LayerMaskController.linearGradientEdit(spec, size),
+      '已生成从上到下的线性渐变蒙版'
+    );
   }
 
   async createLinearWithSpec(bridge: LayerMaskControllerBridge, spec: LinearGradientMaskSpec,
     combinationBaseMaskUri?: string,
+    gradientEdit?: LayerMaskGradientEdit,
     successMessage: string = '已生成可编辑的线性渐变蒙版'): Promise<void> {
     const context = bridge.getContext();
     const layer = bridge.getSelectedLayer();
@@ -225,7 +235,8 @@ export class LayerMaskController {
       const descriptor = await RasterMaskService.createLinearGradient(context, size, spec);
       await this.applyGenerated(bridge, descriptor, successMessage,
         layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode,
-        combinationBaseMaskUri);
+        combinationBaseMaskUri, gradientEdit === undefined
+          ? LayerMaskController.linearGradientEdit(spec, size) : gradientEdit);
     } catch (error) {
       bridge.setMessage(LayerMaskController.errorMessage(error as Error));
     } finally {
@@ -237,15 +248,20 @@ export class LayerMaskController {
     const layer = bridge.getSelectedLayer();
     if (layer === undefined) return;
     const size = LayerMaskController.maskSize(layer);
-    await this.createRadialWithSpec(bridge, {
+    const spec: RadialGradientMaskSpec = {
       centerX: size.width / 2, centerY: size.height / 2,
       radiusX: size.width * 0.42, radiusY: size.height * 0.42,
       hardness: 0.2, invert: false
-    }, undefined, '已生成居中的径向渐变蒙版');
+    };
+    await this.createRadialWithSpec(
+      bridge, spec, undefined, LayerMaskController.radialGradientEdit(spec, size),
+      '已生成居中的径向渐变蒙版'
+    );
   }
 
   async createRadialWithSpec(bridge: LayerMaskControllerBridge, spec: RadialGradientMaskSpec,
     combinationBaseMaskUri?: string,
+    gradientEdit?: LayerMaskGradientEdit,
     successMessage: string = '已生成可编辑的径向渐变蒙版'): Promise<void> {
     const context = bridge.getContext();
     const layer = bridge.getSelectedLayer();
@@ -257,7 +273,8 @@ export class LayerMaskController {
       const descriptor = await RasterMaskService.createRadialGradient(context, size, spec);
       await this.applyGenerated(bridge, descriptor, successMessage,
         layer.id, layer.maskUri === undefined ? '' : layer.maskUri, bridge.getSettings().combineMode,
-        combinationBaseMaskUri);
+        combinationBaseMaskUri, gradientEdit === undefined
+          ? LayerMaskController.radialGradientEdit(spec, size) : gradientEdit);
     } catch (error) {
       bridge.setMessage(LayerMaskController.errorMessage(error as Error));
     } finally {
@@ -455,9 +472,9 @@ export class LayerMaskController {
   }
 
   private applyDescriptor(bridge: LayerMaskControllerBridge, descriptor: LayerMaskDescriptor,
-    message: string, layerId: string): void {
+    message: string, layerId: string, gradientEdit?: LayerMaskGradientEdit): void {
     const currentSession = bridge.getSession();
-    const nextSession = EditorSessionService.attachLayerMask(currentSession, layerId, descriptor);
+    const nextSession = EditorSessionService.attachLayerMask(currentSession, layerId, descriptor, gradientEdit);
     if (nextSession === currentSession) {
       bridge.setMessage('当前图层无法挂接蒙版');
       return;
@@ -471,7 +488,7 @@ export class LayerMaskController {
 
   private async applyGenerated(bridge: LayerMaskControllerBridge, descriptor: LayerMaskDescriptor,
     message: string, targetLayerId: string, baseMaskUri: string, combineMode: string,
-    combinationBaseMaskUri?: string): Promise<void> {
+    combinationBaseMaskUri?: string, gradientEdit?: LayerMaskGradientEdit): Promise<void> {
     const context = bridge.getContext();
     if (context === undefined) return;
     const targetBeforeCombine = bridge.getLayer(targetLayerId);
@@ -484,7 +501,8 @@ export class LayerMaskController {
     let resolved = descriptor;
     let resolvedMessage = message;
     const combineSourceUri = combinationBaseMaskUri === undefined ? baseMaskUri : combinationBaseMaskUri;
-    if (combineSourceUri.trim() !== '' && combineMode !== 'replace') {
+    const combinesWithBase = combineSourceUri.trim() !== '' && combineMode !== 'replace';
+    if (combinesWithBase) {
       resolved = await RasterMaskService.combine(
         context, combineSourceUri, descriptor.maskUri, combineMode as MaskCombineMode
       );
@@ -498,7 +516,56 @@ export class LayerMaskController {
       bridge.setMessage('处理期间目标图层或原蒙版已改变，未覆盖现有蒙版');
       return;
     }
-    this.applyDescriptor(bridge, resolved, resolvedMessage, targetLayerId);
+    const committedGradientEdit = gradientEdit === undefined ? undefined : {
+      mode: gradientEdit.mode,
+      startX: gradientEdit.startX,
+      startY: gradientEdit.startY,
+      endX: gradientEdit.endX,
+      endY: gradientEdit.endY,
+      hardness: gradientEdit.hardness,
+      combineMode: combinesWithBase ? combineMode as 'union' | 'intersection' | 'subtract' : 'replace',
+      baseMaskUri: combinesWithBase ? combineSourceUri : undefined
+    } as LayerMaskGradientEdit;
+    this.applyDescriptor(bridge, resolved, resolvedMessage, targetLayerId, committedGradientEdit);
+  }
+
+  private static linearGradientEdit(spec: LinearGradientMaskSpec, size: MaskSize): LayerMaskGradientEdit {
+    return {
+      mode: 'linear',
+      startX: Math.max(0, Math.min(1, spec.startX / Math.max(1, size.width))),
+      startY: Math.max(0, Math.min(1, spec.startY / Math.max(1, size.height))),
+      endX: Math.max(0, Math.min(1, spec.endX / Math.max(1, size.width))),
+      endY: Math.max(0, Math.min(1, spec.endY / Math.max(1, size.height))),
+      hardness: Math.max(0, Math.min(1, spec.hardness)),
+      combineMode: 'replace'
+    };
+  }
+
+  private static radialGradientEdit(spec: RadialGradientMaskSpec, size: MaskSize): LayerMaskGradientEdit {
+    const startX = Math.max(0, Math.min(1, spec.centerX / Math.max(1, size.width)));
+    const startY = Math.max(0, Math.min(1, spec.centerY / Math.max(1, size.height)));
+    return {
+      mode: 'radial',
+      startX,
+      startY,
+      endX: Math.max(0, Math.min(1, startX + spec.radiusX / Math.max(1, size.width))),
+      endY: Math.max(0, Math.min(1, startY + spec.radiusY / Math.max(1, size.height))),
+      hardness: Math.max(0, Math.min(1, spec.hardness)),
+      combineMode: 'replace'
+    };
+  }
+
+  private static copyGradientEdit(value?: LayerMaskGradientEdit): LayerMaskGradientEdit | undefined {
+    return value === undefined ? undefined : {
+      mode: value.mode,
+      startX: value.startX,
+      startY: value.startY,
+      endX: value.endX,
+      endY: value.endY,
+      hardness: value.hardness,
+      combineMode: value.combineMode,
+      baseMaskUri: value.baseMaskUri
+    };
   }
 
   static maskSize(layer: EditorLayer | undefined, fallback?: MaskSize): MaskSize {

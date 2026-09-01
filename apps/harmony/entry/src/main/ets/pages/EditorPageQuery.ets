@@ -74,6 +74,17 @@ export class EditorPageQuery {
     return false;
   }
 
+  static hasVisibleGeometryAdjustment(session: EditorSession): boolean {
+    const hierarchy = buildLayerHierarchy(session.document.layers);
+    if (!hierarchy.valid) return false;
+    const indexes = collectEffectivelyVisibleLayerIndexes(session.document.layers, hierarchy);
+    for (let index = 0; index < indexes.length; index += 1) {
+      const layer = session.document.layers[indexes[index]];
+      if (layer.assetUri.trim() !== '' && !GeometryPipelineService.isNeutral(layer.geometry)) return true;
+    }
+    return false;
+  }
+
   static selectedOpacityPercent(session: EditorSession): number {
     const layer = EditorPageQuery.layer(session, session.selectedLayerId);
     return layer === undefined ? 100 : Math.round(layer.opacity * 100);

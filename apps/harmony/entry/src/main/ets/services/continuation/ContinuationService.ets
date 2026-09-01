@@ -294,6 +294,9 @@ export class ContinuationService {
     ContinuationService.addReference(references, layer.displayAssetUri, `图层预览“${layer.name}”`, 'layer');
     ContinuationService.addReference(references, layer.rawSourceUri, `原始 RAW“${layer.name}”`, 'raw');
     ContinuationService.addReference(references, layer.maskUri, `蒙版“${layer.name}”`, 'mask');
+    ContinuationService.addReference(
+      references, layer.maskGradientEdit?.baseMaskUri, `渐变蒙版基线“${layer.name}”`, 'mask'
+    );
     if (layer.lut !== undefined) {
       ContinuationService.addReference(references, layer.lut.lutUri, `LUT“${layer.lut.name}”`, 'lut');
     }

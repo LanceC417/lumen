@@ -4,6 +4,7 @@ import {
   LumenLayerMaskParameterId
 } from '../components/LumenLayerMaskDialog';
 import { EditorLayer, EditorSession } from '../models/EditorSession';
+import { LayerMaskGradientEdit } from '../models/LayerMaskGradientEditMath';
 import { editorBrushPressure } from '../services/editor/EditorInputPolicy';
 import {
   LinearGradientMaskSpec,
@@ -244,7 +245,7 @@ export class LayerMaskPageController {
     bridge.state.layerMaskMessage = '';
     this.controller.resetForOpen(this.serviceBridge(bridge));
     this.brushPoints = [];
-    this.clearGradientPlacement(bridge);
+    this.restoreGradientPlacement(bridge, layer);
     if (createInitialMask && !EditorPageQuery.selectedHasMask(session)) {
       await this.controller.createSolid(this.serviceBridge(bridge), true);
     }
@@ -353,6 +354,29 @@ export class LayerMaskPageController {
     this.multiTouchActive = false;
   }
 
+  private restoreGradientPlacement(bridge: LayerMaskPageBridge, layer: EditorLayer): void {
+    const edit = layer.maskGradientEdit;
+    if (edit === undefined) {
+      this.clearGradientPlacement(bridge);
+      return;
+    }
+    bridge.state.layerMaskGradientMode = edit.mode;
+    bridge.state.layerMaskGradientActive = false;
+    bridge.state.layerMaskGradientStartX = edit.startX;
+    bridge.state.layerMaskGradientStartY = edit.startY;
+    bridge.state.layerMaskGradientEndX = edit.endX;
+    bridge.state.layerMaskGradientEndY = edit.endY;
+    bridge.state.layerMaskGradientHardness = edit.hardness * 100;
+    bridge.state.layerMaskCombineMode = edit.combineMode;
+    this.gradientBaseMaskUri = edit.baseMaskUri === undefined ? '' : edit.baseMaskUri;
+    this.placementSnapshot = undefined;
+    this.draggingGradientHandle = '';
+    this.multiTouchActive = false;
+    bridge.state.layerMaskMessage = edit.mode === 'linear'
+      ? '已恢复可编辑的线性渐变手柄'
+      : '已恢复可编辑的径向渐变手柄';
+  }
+
   private currentPlacement(bridge: LayerMaskPageBridge): LayerMaskPlacement {
     return normalizeLayerMaskPlacement(
       bridge.state.layerMaskGradientStartX, bridge.state.layerMaskGradientStartY,
@@ -427,6 +451,21 @@ export class LayerMaskPageController {
     const placement = this.currentPlacement(bridge);
     const size = LayerMaskController.maskSize(layer, this.preferredMaskSize(bridge));
     const hardness = bridge.state.layerMaskGradientHardness / 100;
+    const combineMode = bridge.state.layerMaskCombineMode === 'union' ||
+      bridge.state.layerMaskCombineMode === 'intersection' ||
+      bridge.state.layerMaskCombineMode === 'subtract'
+      ? bridge.state.layerMaskCombineMode as 'union' | 'intersection' | 'subtract' : 'replace';
+    const edit: LayerMaskGradientEdit = {
+      mode: bridge.state.layerMaskGradientMode === 'radial' ? 'radial' : 'linear',
+      startX: placement.startX,
+      startY: placement.startY,
+      endX: placement.endX,
+      endY: placement.endY,
+      hardness: Math.max(0, Math.min(1, hardness)),
+      combineMode,
+      baseMaskUri: combineMode === 'replace' || this.gradientBaseMaskUri.trim() === ''
+        ? undefined : this.gradientBaseMaskUri
+    };
     if (bridge.state.layerMaskGradientMode === 'linear') {
       const calculated = linearGradientSpecFromPlacement(placement, size, hardness);
       const spec: LinearGradientMaskSpec = {
@@ -435,7 +474,7 @@ export class LayerMaskPageController {
         hardness: calculated.hardness, invert: calculated.invert
       };
       await this.controller.createLinearWithSpec(
-        this.serviceBridge(bridge), spec, this.gradientBaseMaskUri
+        this.serviceBridge(bridge), spec, this.gradientBaseMaskUri, edit
       );
     } else if (bridge.state.layerMaskGradientMode === 'radial') {
       const calculated = radialGradientSpecFromPlacement(placement, size, hardness);
@@ -445,7 +484,7 @@ export class LayerMaskPageController {
         hardness: calculated.hardness, invert: calculated.invert
       };
       await this.controller.createRadialWithSpec(
-        this.serviceBridge(bridge), spec, this.gradientBaseMaskUri
+        this.serviceBridge(bridge), spec, this.gradientBaseMaskUri, edit
       );
     }
   }

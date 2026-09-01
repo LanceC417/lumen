@@ -85,6 +85,44 @@ describe('tablet-only runtime input and import boundaries', () => {
     controller.selectFromDesktopContext(unreadable, 'layer-1', unreadable);
   });
 
+  test('mask editing keeps two-finger viewport translation without turning one-finger drawing into pan', () => {
+    const updates = [];
+    const Controller = loadClass('pages/EditorCanvasInteractionController.ets', 'EditorCanvasInteractionController', {
+      desktopEditorInputEnabled,
+      EditorDesktopInputController: class {},
+      EditorSessionService: {
+        updateViewport(session, viewport) { return { ...session, viewport }; }
+      },
+      FIT_ZOOM: 1,
+      EDITOR_CANVAS_WIDTH: 900,
+      EDITOR_CANVAS_HEIGHT: 600,
+      setTimeout(callback) { callback(); return 1; },
+      clearTimeout() {}
+    });
+    const controller = new Controller();
+    let session = { viewport: { zoom: 2, offsetX: 0, offsetY: 0, rotation: 0 } };
+    const bridge = {
+      chrome: { editorStatusMessage: '' },
+      getSession: () => session,
+      updateSession(next) { session = next; updates.push(next.viewport); },
+      fitScale: () => 1
+    };
+    controller.startPinch(bridge, { pinchCenterX: 100, pinchCenterY: 100 }, true);
+    controller.updatePinch(bridge, { scale: 1, pinchCenterX: 140, pinchCenterY: 120 });
+    controller.finishPinch(bridge);
+    assert.ok(updates.length > 0);
+    assert.equal(session.viewport.zoom, 2);
+    assert.equal(session.viewport.offsetX, 20);
+    assert.equal(session.viewport.offsetY, 10);
+    assert.equal(session.viewport.rotation, 0);
+
+    const canvas = source('components/LumenEditorCanvasLayer.ets');
+    assert.match(canvas, /PanGesture\(\{ fingers: 1[\s\S]*?!this\.state\.maskEditing/,
+      'one finger must remain reserved for mask drawing');
+    assert.match(canvas, /onPinchStart\(event, this\.state\.maskEditing\)/,
+      'only the existing two-finger gesture may opt into center translation');
+  });
+
   test('home translations cover the controls but never translate user project names', () => {
     const home = source('components/LumenHomeComponents.ets');
     for (const match of home.matchAll(/lumenText\('([^']+)'/g)) {

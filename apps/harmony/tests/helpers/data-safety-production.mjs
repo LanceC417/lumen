@@ -4,6 +4,7 @@ import * as structure from '../../entry/src/main/ets/services/editor/LayerStruct
 import * as layout from '../../entry/src/main/ets/services/editor/LayerLayoutMath.ts';
 import * as curves from '../../entry/src/main/ets/services/render/PhotographicCurveMath.ts';
 import * as landscape from '../../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
+import { copyLayerMaskGradientEdit } from '../../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
 
 // 只移除平台导入和类型，保留生产类的全部方法体；依赖以显式参数替换。
 export function production(path, name, dependencies = {}) {
@@ -17,7 +18,7 @@ export function production(path, name, dependencies = {}) {
 export const Pipeline = production('services/render/AdjustmentPipelineService.ets',
   'AdjustmentPipelineService', { ...curves, ...landscape });
 export const Editor = production('services/editor/EditorSessionService.ets', 'EditorSessionService', {
-  ...structure, ...layout, AdjustmentPipelineService: Pipeline
+  ...structure, ...layout, AdjustmentPipelineService: Pipeline, copyLayerMaskGradientEdit
 });
 export const History = production('services/editor/EditorHistoryController.ets', 'EditorHistoryController', {
   EditorSessionService: Editor

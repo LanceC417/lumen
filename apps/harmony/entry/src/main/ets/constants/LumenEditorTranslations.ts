@@ -162,6 +162,7 @@ export const LUMEN_EDITOR_TRANSLATIONS: Record<string, string> = {
   '8 位/通道': '8-bit/channel', '输出色彩空间': 'Output color space', 'sRGB（导出后复检）': 'sRGB (verified after export)',
   '文件名': 'File name', '保存位置': 'Save location', '点击导出后由系统文件窗口选择': 'Choose in the system file dialog after tapping Export',
   '拍摄信息 · 保留': 'Metadata: keep', '拍摄信息 · 移除': 'Metadata: remove', '导出设置': 'Export settings',
+  '当前尺寸含几何校正，单图层处理可能超过 32MP；导出前会精确检查并给出可用尺寸。': 'This size includes geometry corrections and may exceed the 32MP per-layer processing limit. Export will run an exact check and suggest a supported size.',
   '正在安全取消…': 'Cancelling safely…', '正在准备导出…': 'Preparing export…', '正在取消': 'Cancelling',
   '取消导出': 'Cancel export', '选择位置并导出': 'Choose location & export', '（可在系统窗口修改）': '(editable in the file dialog)',
   '收起': 'Collapse', '风格与复用': 'Looks & reuse', '滤镜与预设': 'Filters & presets', '同步参数': 'Sync settings',

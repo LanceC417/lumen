@@ -687,7 +687,8 @@ export class ProjectRepositoryService {
     if (layer.maskUri === undefined) {
       return layer.maskEnabled === undefined && layer.maskInverted === undefined &&
         layer.maskDensity === undefined &&
-        layer.maskWidth === undefined && layer.maskHeight === undefined && layer.maskKind === undefined;
+        layer.maskWidth === undefined && layer.maskHeight === undefined && layer.maskKind === undefined &&
+        layer.maskGradientEdit === undefined;
     }
     if (typeof layer.maskUri !== 'string' || layer.maskUri.trim() === '' ||
       typeof layer.maskEnabled !== 'boolean' || typeof layer.maskInverted !== 'boolean') {
@@ -719,7 +720,23 @@ export class ProjectRepositoryService {
       layer.maskKind !== 'panorama-seam' && layer.maskKind !== 'milky-way-boundary') {
       return false;
     }
-    return true;
+    return ProjectRepositoryService.isValidMaskGradientEdit(layer);
+  }
+
+  private static isValidMaskGradientEdit(layer: EditorLayer): boolean {
+    const edit = layer.maskGradientEdit;
+    if (edit === undefined) return true;
+    if (edit.mode !== 'linear' && edit.mode !== 'radial') return false;
+    if (edit.combineMode !== 'replace' && edit.combineMode !== 'union' &&
+      edit.combineMode !== 'intersection' && edit.combineMode !== 'subtract') return false;
+    const values: number[] = [edit.startX, edit.startY, edit.endX, edit.endY, edit.hardness];
+    for (let index = 0; index < values.length; index += 1) {
+      if (!ProjectRepositoryService.isFiniteNumber(values[index]) || values[index] < 0 || values[index] > 1) {
+        return false;
+      }
+    }
+    const baseMaskUri = edit.baseMaskUri === undefined ? '' : edit.baseMaskUri.trim();
+    return edit.combineMode === 'replace' ? baseMaskUri === '' : baseMaskUri !== '';
   }
 
   private static createManifest(session: EditorSession, createdAt: string, updatedAt: string,
@@ -820,6 +837,11 @@ export class ProjectRepositoryService {
       const maskUri = layer.maskUri === undefined ? '' : layer.maskUri;
       if (maskUri !== '' && uris.indexOf(maskUri) < 0) {
         uris.push(maskUri);
+      }
+      const gradientBaseMaskUri = layer.maskGradientEdit?.baseMaskUri === undefined
+        ? '' : layer.maskGradientEdit.baseMaskUri;
+      if (gradientBaseMaskUri !== '' && uris.indexOf(gradientBaseMaskUri) < 0) {
+        uris.push(gradientBaseMaskUri);
       }
       const rawSourceUri = layer.rawSourceUri === undefined ? '' : layer.rawSourceUri;
       if (rawSourceUri !== '' && uris.indexOf(rawSourceUri) < 0) {

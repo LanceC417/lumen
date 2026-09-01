@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import { normalizeLayerSelection } from '../entry/src/main/ets/services/editor/LayerLayoutMath.ts';
 import { resolveAnalyticsMediaFormat } from '../entry/src/main/ets/services/backend/AnalyticsEventMath.ts';
 import { resolveEditorBackAction } from '../entry/src/main/ets/services/editor/EditorBackNavigationMath.ts';
+import { copyLayerMaskGradientEdit } from '../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
 
 // 执行真实控制器；只替换页面桥接、项目存储与平台预览，不复制限量/过滤/返回规则。
 function production(path, name, dependencies = {}) {
@@ -15,7 +16,7 @@ function production(path, name, dependencies = {}) {
 }
 const Pipeline = production('services/render/AdjustmentPipelineService.ets', 'AdjustmentPipelineService');
 const Editor = production('services/editor/EditorSessionService.ets', 'EditorSessionService', {
-  AdjustmentPipelineService: Pipeline, normalizeLayerSelection
+  AdjustmentPipelineService: Pipeline, normalizeLayerSelection, copyLayerMaskGradientEdit
 });
 const Query = production('pages/EditorPageQuery.ets', 'EditorPageQuery');
 const Library = production('services/project/ProjectLibraryController.ets', 'ProjectLibraryController');

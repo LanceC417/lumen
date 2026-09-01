@@ -3,6 +3,7 @@ import { LumenIcon } from './LumenIcon';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { CanvasExportFormat } from '../models/CanvasExportContracts';
 import { OutputColorProfile } from '../models/ColorProfile';
+import { geometryExportWarningVisible } from '../models/ExportGeometryPolicy';
 
 export interface LumenEditorExportDraft {
   format: CanvasExportFormat;
@@ -39,6 +40,7 @@ export struct LumenEditorExportDialog {
   @Prop documentHeight: number = 0;
   @Prop previewUri: string = '';
   @Prop hasRenderableImage: boolean = false;
+  @Prop hasGeometryAdjustment: boolean = false;
   @Prop exporting: boolean = false;
   @Prop progress: number = 0;
   @Prop progressMessage: string = '';
@@ -189,6 +191,17 @@ export struct LumenEditorExportDialog {
             })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }.width('100%')
+      }
+      if (geometryExportWarningVisible(
+        this.draft, this.documentWidth, this.documentHeight, this.hasGeometryAdjustment
+      )) {
+        Text(lumenText(
+          '当前尺寸含几何校正，单图层处理可能超过 32MP；导出前会精确检查并给出可用尺寸。',
+          this.language
+        ))
+          .width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().warning)
+          .backgroundColor(this.tokens().warningBg).borderRadius(LUMEN_METRICS.radiusSm)
       }
       if (this.draft.format === 'JPEG') {
         Column({ space: 5 }) {

@@ -8,6 +8,10 @@ import {
   resolveEditorCanvasLiveEffectDelta, resolveEditorCanvasLiveEffects, supportsEditorRealtimeGpuProxy
 } from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
 import { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE, collectVisibleRenderableLayerIndexes } from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
+import {
+  landscapeEffectProxyStrength,
+  landscapeEffectsFromRenderSignature
+} from '../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
 
 function loadClass(path, name, dependencies) {
   const source = readFileSync(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
@@ -87,6 +91,7 @@ function fixture(initial = session()) {
   });
   const Document = loadClass('pages/EditorDocumentPageController.ets', 'EditorDocumentPageController', {
     ...effects, EditorPreviewCoordinator: Coordinator, AdjustmentPipelineService, EditorSessionService,
+    landscapeEffectProxyStrength, landscapeEffectsFromRenderSignature,
     MAX_EDITOR_HISTORY_STEPS: 50,
     EditorHistoryController: class { push(value) { calls.history.push(value); } },
     setTimeout: (callback, delay) => {
@@ -173,6 +178,29 @@ function assertNeutralEffects(actual) {
 }
 
 describe('raster gesture page and canvas runtime', () => {
+  test('landscape proxy represents only the part not already baked into the exact frame', () => {
+    const initial = session();
+    initial.document.layers[0].glow = 40;
+    initial.document.layers[0].highlightBloom = 25;
+    const f = fixture(initial);
+    f.preview.adjustmentPreviews = [{
+      layerId: 'galaxy-primary', sourceUri: '/sandbox/galaxy.png', uri: '/preview/exact.png',
+      signature: JSON.stringify({ glow: 40, highlightBloom: 25, gradientSmoothing: 0 })
+    }];
+    const increased = structuredClone(initial);
+    increased.document.layers[0].glow = 60;
+    f.document.previewInteractiveAdjustment(f.bridge, 'glow', 40, 60, true, increased);
+    assert.equal(f.preview.canvasInteractiveState.glow, 20);
+    assert.equal(f.preview.canvasInteractiveState.highlightBloom, 0,
+      'an unrelated committed landscape effect must not be applied a second time');
+
+    const reduced = structuredClone(initial);
+    reduced.document.layers[0].glow = 20;
+    f.document.previewInteractiveAdjustment(f.bridge, 'glow', 40, 20, false, reduced);
+    assert.equal(f.preview.canvasInteractiveState.glow, 0,
+      'a positive-only screen proxy waits for the truthful frame instead of adding the old strength');
+  });
+
   test('contrast +50 keeps an immutable draft, updates GPU immediately and schedules a truthful frame', () => {
     const f = fixture();
     f.drag('contrast', 50);

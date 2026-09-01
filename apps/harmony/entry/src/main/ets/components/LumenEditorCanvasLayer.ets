@@ -533,7 +533,7 @@ export interface LumenEditorCanvasActions {
   onPanUpdate: (event: GestureEvent) => void;
   onPanEnd: () => void;
   onPanCancel: () => void;
-  onPinchStart: () => void;
+  onPinchStart: (event: GestureEvent, translateCenter: boolean) => void;
   onPinchUpdate: (event: GestureEvent) => void;
   onPinchEnd: () => void;
   onDoubleTap: () => void;
@@ -666,7 +666,7 @@ export struct LumenEditorCanvasSurface {
     onPanUpdate: (_event: GestureEvent): void => {},
     onPanEnd: (): void => {},
     onPanCancel: (): void => {},
-    onPinchStart: (): void => {},
+    onPinchStart: (_event: GestureEvent, _translateCenter: boolean): void => {},
     onPinchUpdate: (_event: GestureEvent): void => {},
     onPinchEnd: (): void => {},
     onDoubleTap: (): void => {},
@@ -1001,7 +1001,9 @@ export struct LumenEditorCanvasSurface {
           .onActionEnd(() => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onPanEnd(); })
           .onActionCancel(() => { if (!this.state.cropEditing && !this.state.maskEditing) this.actions.onPanCancel(); }),
         PinchGesture({ fingers: 2, distance: 5 })
-          .onActionStart(() => { if (!this.state.cropEditing) this.actions.onPinchStart(); })
+          .onActionStart((event: GestureEvent) => {
+            if (!this.state.cropEditing) this.actions.onPinchStart(event, this.state.maskEditing);
+          })
           .onActionUpdate((event: GestureEvent) => { if (!this.state.cropEditing) this.actions.onPinchUpdate(event); })
           .onActionEnd(() => { if (!this.state.cropEditing) this.actions.onPinchEnd(); }),
         TapGesture({ fingers: 1, count: 2 })

@@ -113,6 +113,7 @@ export class ProjectHistoryRepositoryService {
             ProjectHistoryRepositoryService.appendUri(result, layer.assetUri);
             ProjectHistoryRepositoryService.appendUri(result, layer.displayAssetUri);
             ProjectHistoryRepositoryService.appendUri(result, layer.maskUri);
+            ProjectHistoryRepositoryService.appendUri(result, layer.maskGradientEdit?.baseMaskUri);
             ProjectHistoryRepositoryService.appendUri(result, layer.rawSourceUri);
           }
         }

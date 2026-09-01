@@ -108,6 +108,12 @@ interface DecodedLayer {
   maskDensity: number;
 }
 
+interface LayerDecodePlan {
+  sourceRect: LogicalRect;
+  orientedTargetWidth: number;
+  orientedTargetHeight: number;
+}
+
 interface DecodedMask {
   coverage: Uint8Array;
   width: number;
@@ -214,16 +220,16 @@ export class CanvasExportService {
     CanvasExportService.assertNotCancelled(isCancelled);
     const baseDimensions = await CanvasExportService.resolveDocumentDimensions(session, imageLayers);
     const normalized = CanvasExportService.normalizeSettings(settings, baseDimensions);
-    const metadataValues = normalized.metadataPolicy === '保留基础信息' && imageLayers.length > 0
-      ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri)
-      : [];
 
     if (await CanvasExportService.canUseDirectSourcePath(imageLayers, visibleLayers, baseDimensions, normalized)) {
+      const directMetadata = normalized.metadataPolicy === '保留基础信息'
+        ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri)
+        : [];
       return CanvasExportService.exportDirectSource(
         imageLayers[0],
         destinationUri,
         normalized,
-        metadataValues,
+        directMetadata,
         startedAt,
         onProgress,
         isCancelled
@@ -238,6 +244,20 @@ export class CanvasExportService {
         '请在导出设置中降低尺寸后重试。'
       );
     }
+
+    const documentRect = CanvasExportService.fitRect(
+      LOGICAL_WIDTH,
+      LOGICAL_HEIGHT,
+      baseDimensions.width / baseDimensions.height
+    );
+    // 几何栅格会额外创建映射工作区，必须在元数据、蒙版、PixelMap 和目标画布之前精确门禁。
+    // 预检与真实解码共享同一个尺寸规划函数，避免界面估算和执行路径发生漂移。
+    await CanvasExportService.assertGeometryRasterLimits(imageLayers, normalized, documentRect);
+    CanvasExportService.assertNotCancelled(isCancelled);
+
+    const metadataValues = normalized.metadataPolicy === '保留基础信息' && imageLayers.length > 0
+      ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri)
+      : [];
 
     // 先完成尺寸门禁再解码蒙版，避免一个本应被拒绝的超大合成先占用额外缓存。
     // 完整峰值预算仍需目标设备 profile；这里至少保证静态上限在任何大资源加载之前生效。
@@ -261,11 +281,6 @@ export class CanvasExportService {
       isCancelled
     );
 
-    const documentRect = CanvasExportService.fitRect(
-      LOGICAL_WIDTH,
-      LOGICAL_HEIGHT,
-      baseDimensions.width / baseDimensions.height
-    );
     const renderState: CanvasRenderState = {
       layers: session.document.layers,
       settings: normalized,
@@ -871,27 +886,10 @@ export class CanvasExportService {
     let pixelMap: image.PixelMap | undefined = undefined;
     try {
       const descriptor = await CanvasExportService.readSourceDescriptor(handle.source);
-      const sourceRect = CanvasExportService.fitRect(
-        LOGICAL_WIDTH,
-        LOGICAL_HEIGHT,
-        descriptor.orientedWidth / descriptor.orientedHeight
-      );
-      const scaleForWidth = sourceRect.width * settings.width / documentRect.width / descriptor.orientedWidth;
-      const scaleForHeight = sourceRect.height * settings.height / documentRect.height / descriptor.orientedHeight;
-      const decodeScale = Math.min(1, Math.max(scaleForWidth, scaleForHeight));
-      const orientedTargetWidth = Math.max(1, Math.round(descriptor.orientedWidth * decodeScale));
-      const orientedTargetHeight = Math.max(1, Math.round(descriptor.orientedHeight * decodeScale));
-      if (!GeometryPipelineService.isNeutral(layer.geometry)) {
-        const geometryPlan = planGeometryInputRaster(orientedTargetWidth, orientedTargetHeight);
-        if (!geometryPlan.withinLimit) {
-          throw new CanvasExportError(
-            'IMAGE_TOO_LARGE',
-            `当前图层“${layer.name}”的几何处理栅格为 ${orientedTargetWidth} × ${orientedTargetHeight}，` +
-            `超过 ${Math.round(geometryPlan.maximumPixels / 1_000_000)}MP 安全上限。` +
-            `请把导出尺寸降至约 ${geometryPlan.width} × ${geometryPlan.height} 或更小后重试。`
-          );
-        }
-      }
+      const decodePlan = CanvasExportService.planLayerDecode(descriptor, settings, documentRect);
+      const sourceRect = decodePlan.sourceRect;
+      const orientedTargetWidth = decodePlan.orientedTargetWidth;
+      const orientedTargetHeight = decodePlan.orientedTargetHeight;
       const swapsAxes = descriptor.orientation >= 5 && descriptor.orientation <= 8;
       const rawTargetWidth = swapsAxes ? orientedTargetHeight : orientedTargetWidth;
       const rawTargetHeight = swapsAxes ? orientedTargetWidth : orientedTargetHeight;
@@ -929,6 +927,59 @@ export class CanvasExportService {
         }
       }
       await CanvasExportService.closeSource(handle);
+    }
+  }
+
+  private static planLayerDecode(descriptor: SourceDescriptor, settings: NormalizedExportSettings,
+    documentRect: LogicalRect): LayerDecodePlan {
+    const sourceRect = CanvasExportService.fitRect(
+      LOGICAL_WIDTH,
+      LOGICAL_HEIGHT,
+      descriptor.orientedWidth / descriptor.orientedHeight
+    );
+    const scaleForWidth = sourceRect.width * settings.width / documentRect.width / descriptor.orientedWidth;
+    const scaleForHeight = sourceRect.height * settings.height / documentRect.height / descriptor.orientedHeight;
+    const decodeScale = Math.min(1, Math.max(scaleForWidth, scaleForHeight));
+    return {
+      sourceRect,
+      orientedTargetWidth: Math.max(1, Math.round(descriptor.orientedWidth * decodeScale)),
+      orientedTargetHeight: Math.max(1, Math.round(descriptor.orientedHeight * decodeScale))
+    };
+  }
+
+  private static async assertGeometryRasterLimits(layers: EditorLayer[], settings: NormalizedExportSettings,
+    documentRect: LogicalRect): Promise<void> {
+    for (let index = 0; index < layers.length; index += 1) {
+      const layer = layers[index];
+      if (GeometryPipelineService.isNeutral(layer.geometry)) continue;
+      const handle = CanvasExportService.openSource(layer.assetUri);
+      try {
+        const descriptor = await CanvasExportService.readSourceDescriptor(handle.source);
+        const decodePlan = CanvasExportService.planLayerDecode(descriptor, settings, documentRect);
+        const geometryPlan = planGeometryInputRaster(
+          decodePlan.orientedTargetWidth,
+          decodePlan.orientedTargetHeight
+        );
+        if (!geometryPlan.withinLimit) {
+          throw new CanvasExportError(
+            'IMAGE_TOO_LARGE',
+            `当前图层“${layer.name}”的几何处理栅格为 ${decodePlan.orientedTargetWidth} × ${
+              decodePlan.orientedTargetHeight}，超过 ${
+              Math.round(geometryPlan.maximumPixels / 1_000_000)}MP 安全上限。` +
+            `请把导出尺寸降至约 ${geometryPlan.width} × ${geometryPlan.height} 或更小后重试。`
+          );
+        }
+      } catch (error) {
+        const exportError = error as CanvasExportError;
+        if (exportError.name === 'CanvasExportError' && exportError.code !== undefined) throw exportError;
+        const message = (error as Error).message;
+        throw new CanvasExportError(
+          'DECODE_FAILED',
+          `无法预检图层“${layer.name}”${message === '' ? '' : `：${message}`}`
+        );
+      } finally {
+        await CanvasExportService.closeSource(handle);
+      }
     }
   }
 
@@ -1918,6 +1969,9 @@ export class CanvasExportService {
       }
       if (layers[index].maskUri !== undefined && layers[index].maskUri === destinationUri) {
         throw new CanvasExportError('SOURCE_EQUALS_DESTINATION', '导出位置不能覆盖项目中的局部蒙版像素');
+      }
+      if (layers[index].maskGradientEdit?.baseMaskUri === destinationUri) {
+        throw new CanvasExportError('SOURCE_EQUALS_DESTINATION', '导出位置不能覆盖可编辑渐变的原始蒙版基线');
       }
       if (layers[index].lut !== undefined && layers[index].lut?.lutUri === destinationUri) {
         throw new CanvasExportError('SOURCE_EQUALS_DESTINATION', '导出位置不能覆盖项目中的 LUT 文档');

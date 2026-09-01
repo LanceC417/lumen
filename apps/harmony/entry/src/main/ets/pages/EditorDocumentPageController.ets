@@ -29,6 +29,11 @@ import {
   transformInteractiveHistogram
 } from '../services/render/InteractiveHistogramMath';
 import {
+  LandscapeEffectStrengths,
+  landscapeEffectProxyStrength,
+  landscapeEffectsFromRenderSignature
+} from '../services/render/LandscapeEffectMath';
+import {
   AdjustmentPreviewEntry,
   MAX_EDITOR_HISTORY_STEPS
 } from './IndexPageContracts';
@@ -226,10 +231,12 @@ export class EditorDocumentPageController {
     if (draftSession !== undefined) this.interactiveDraftSession = draftSession;
     bridge.preview.interactiveAdjustmentValue = value;
     let hasExactFrame = false;
+    let renderedLandscape: LandscapeEffectStrengths | undefined = undefined;
     for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
       const entry = bridge.preview.adjustmentPreviews[index];
       if (entry.layerId === selectedLayerId && entry.sourceUri === selected.assetUri) {
         hasExactFrame = true;
+        renderedLandscape = landscapeEffectsFromRenderSignature(entry.signature);
         break;
       }
     }
@@ -250,18 +257,27 @@ export class EditorDocumentPageController {
     live.saturation = effects.saturation;
     live.blur = effects.blur;
     live.colorMatrix = effects.colorMatrix;
-    live.glow = selected.glow === undefined ? 0 : selected.glow;
-    live.highlightBloom = selected.highlightBloom === undefined ? 0 : selected.highlightBloom;
-    live.gradientSmoothing = selected.gradientSmoothing === undefined ? 0 : selected.gradientSmoothing;
+    live.glow = landscapeEffectProxyStrength(
+      renderedLandscape === undefined ? 0 : renderedLandscape.glow,
+      selected.glow === undefined ? 0 : selected.glow,
+      renderedLandscape !== undefined
+    );
+    live.highlightBloom = landscapeEffectProxyStrength(
+      renderedLandscape === undefined ? 0 : renderedLandscape.highlightBloom,
+      selected.highlightBloom === undefined ? 0 : selected.highlightBloom,
+      renderedLandscape !== undefined
+    );
+    live.gradientSmoothing = landscapeEffectProxyStrength(
+      renderedLandscape === undefined ? 0 : renderedLandscape.gradientSmoothing,
+      selected.gradientSmoothing === undefined ? 0 : selected.gradientSmoothing,
+      renderedLandscape !== undefined
+    );
     live.x = selected.x;
     live.y = selected.y;
     live.scaleX = selected.scaleX;
     live.scaleY = selected.scaleY;
     live.rotation = selected.rotation;
-    if (controlId === 'glow') live.glow = value;
-    else if (controlId === 'highlight-bloom') live.highlightBloom = value;
-    else if (controlId === 'gradient-smoothing') live.gradientSmoothing = value;
-    else if (controlId === 'layer-x') live.x = value;
+    if (controlId === 'layer-x') live.x = value;
     else if (controlId === 'layer-y') live.y = value;
     else if (controlId === 'layer-scale') {
       live.scaleX = value / 100;
@@ -746,6 +762,7 @@ export class EditorDocumentPageController {
       // 真实帧可能略落后于触点。上屏时把 GPU 增量改为“已渲染值 -> 当前触点值”，
       // 防止把完整手势增量再次叠在新帧上；触点停住时会严格回到单位效果。
       const controlId = bridge.preview.interactiveAdjustmentControlId;
+      const live = bridge.preview.canvasInteractiveState;
       if (renderedLayer !== undefined && supportsEditorRealtimeGpuProxy(controlId)) {
         const renderedValue = this.interactiveControlValue(
           renderedLayer, controlId, bridge.preview.interactiveAdjustmentBaseValue
@@ -759,12 +776,33 @@ export class EditorDocumentPageController {
           bridge.preview.interactiveAdjustmentValue,
           true
         );
-        const live = bridge.preview.canvasInteractiveState;
         live.brightness = effects.brightness;
         live.contrast = effects.contrast;
         live.saturation = effects.saturation;
         live.blur = effects.blur;
         live.colorMatrix = effects.colorMatrix;
+      }
+      if (renderedLayer !== undefined) {
+        const targetLayer = EditorPreviewCoordinator.selectedDisplayLayer(
+          this.interactiveDraftSession === undefined ? bridge.getSession() : this.interactiveDraftSession
+        );
+        if (targetLayer !== undefined) {
+          live.glow = landscapeEffectProxyStrength(
+            renderedLayer.glow === undefined ? 0 : renderedLayer.glow,
+            targetLayer.glow === undefined ? 0 : targetLayer.glow,
+            true
+          );
+          live.highlightBloom = landscapeEffectProxyStrength(
+            renderedLayer.highlightBloom === undefined ? 0 : renderedLayer.highlightBloom,
+            targetLayer.highlightBloom === undefined ? 0 : targetLayer.highlightBloom,
+            true
+          );
+          live.gradientSmoothing = landscapeEffectProxyStrength(
+            renderedLayer.gradientSmoothing === undefined ? 0 : renderedLayer.gradientSmoothing,
+            targetLayer.gradientSmoothing === undefined ? 0 : targetLayer.gradientSmoothing,
+            true
+          );
+        }
       }
     }
     if (!result.usedOriginalSource && result.uri !== '') {

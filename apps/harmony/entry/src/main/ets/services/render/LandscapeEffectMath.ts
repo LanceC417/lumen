@@ -5,6 +5,38 @@ export function normalizeLandscapeEffectStrength(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
+export interface LandscapeEffectStrengths {
+  glow: number;
+  highlightBloom: number;
+  gradientSmoothing: number;
+}
+
+/** SCREEN 类画布代理只能增加效果；已有精确帧时仅表达尚未烘焙的正向差值。 */
+export function landscapeEffectProxyStrength(renderedValue: number, targetValue: number,
+  hasExactFrame: boolean): number {
+  const target = normalizeLandscapeEffectStrength(targetValue);
+  if (!hasExactFrame) return target;
+  return Math.max(0, target - normalizeLandscapeEffectStrength(renderedValue));
+}
+
+/** 精确帧签名是渲染快照本身；从中恢复三个景观参数，避免拿当前会话猜测旧帧内容。 */
+export function landscapeEffectsFromRenderSignature(signature: string): LandscapeEffectStrengths | undefined {
+  try {
+    const value = JSON.parse(signature) as Record<string, number | undefined>;
+    return {
+      glow: normalizeLandscapeEffectStrength(value.glow === undefined ? 0 : value.glow),
+      highlightBloom: normalizeLandscapeEffectStrength(
+        value.highlightBloom === undefined ? 0 : value.highlightBloom
+      ),
+      gradientSmoothing: normalizeLandscapeEffectStrength(
+        value.gradientSmoothing === undefined ? 0 : value.gradientSmoothing
+      )
+    };
+  } catch (_error) {
+    return undefined;
+  }
+}
+
 /** 所有风光邻域效果都以 1024px 长边为参考，和空间细节共享同一尺度定义。 */
 export function landscapeEffectPixelRadius(referenceRadius: number, spatialScale: number): number {
   const safeRadius = Number.isFinite(referenceRadius) ? Math.max(1, referenceRadius) : 1;

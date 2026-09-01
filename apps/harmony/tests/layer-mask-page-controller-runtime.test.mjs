@@ -15,12 +15,14 @@ class FakeLayerMaskController {
   static linearDefaults = 0;
   static linearSpecs = [];
   static combinationBases = [];
+  static gradientEdits = [];
   static radialDefaults = 0;
   static brushReferenceWidths = [];
   static reset() {
     FakeLayerMaskController.linearDefaults = 0;
     FakeLayerMaskController.linearSpecs = [];
     FakeLayerMaskController.combinationBases = [];
+    FakeLayerMaskController.gradientEdits = [];
     FakeLayerMaskController.radialDefaults = 0;
     FakeLayerMaskController.brushReferenceWidths = [];
   }
@@ -35,9 +37,10 @@ class FakeLayerMaskController {
   createLinear() { FakeLayerMaskController.linearDefaults += 1; return Promise.resolve(); }
   createRadial() { FakeLayerMaskController.radialDefaults += 1; return Promise.resolve(); }
   pasteSelected() { return Promise.resolve(); }
-  createLinearWithSpec(_bridge, spec, combinationBase) {
+  createLinearWithSpec(_bridge, spec, combinationBase, gradientEdit) {
     FakeLayerMaskController.linearSpecs.push(spec);
     FakeLayerMaskController.combinationBases.push(combinationBase);
+    FakeLayerMaskController.gradientEdits.push(gradientEdit);
     return Promise.resolve();
   }
   commitBrushStroke(_bridge, _points, referenceWidth) {
@@ -142,7 +145,30 @@ describe('蒙版主画布交互控制器', () => {
       startX: 180, startY: 120, endX: 720, endY: 420, hardness: 0.25, invert: false
     });
     assert.equal(FakeLayerMaskController.combinationBases[0], 'file:///mask.png');
+    assert.deepEqual(FakeLayerMaskController.gradientEdits[0], {
+      mode: 'linear', startX: 0.2, startY: 0.2, endX: 0.8, endY: 0.7,
+      hardness: 0.25, combineMode: 'replace', baseMaskUri: undefined
+    });
     selectedLayer.maskUri = 'file:///mask.png';
+  });
+
+  test('reopening a project restores persisted gradient handles, hardness and combination baseline', async () => {
+    const page = new Page();
+    const b = bridge();
+    selectedLayer.maskGradientEdit = {
+      mode: 'radial', startX: 0.35, startY: 0.4, endX: 0.8, endY: 0.75,
+      hardness: 0.62, combineMode: 'intersection', baseMaskUri: 'file:///original-mask.png'
+    };
+    await page.open(b, false);
+    assert.equal(b.state.layerMaskGradientMode, 'radial');
+    assert.deepEqual([
+      b.state.layerMaskGradientStartX, b.state.layerMaskGradientStartY,
+      b.state.layerMaskGradientEndX, b.state.layerMaskGradientEndY
+    ], [0.35, 0.4, 0.8, 0.75]);
+    assert.equal(b.state.layerMaskGradientHardness, 62);
+    assert.equal(b.state.layerMaskCombineMode, 'intersection');
+    assert.match(b.state.layerMaskMessage, /已恢复可编辑/);
+    selectedLayer.maskGradientEdit = undefined;
   });
 
   test('切回画笔会退出渐变手柄模式，避免同一触摸被两种工具消费', () => {

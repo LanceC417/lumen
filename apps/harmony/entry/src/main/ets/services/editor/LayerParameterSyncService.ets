@@ -265,6 +265,16 @@ export class LayerParameterSyncService {
       target.maskWidth = source.maskWidth;
       target.maskHeight = source.maskHeight;
       target.maskKind = source.maskKind;
+      target.maskGradientEdit = source.maskGradientEdit === undefined ? undefined : {
+        mode: source.maskGradientEdit.mode,
+        startX: source.maskGradientEdit.startX,
+        startY: source.maskGradientEdit.startY,
+        endX: source.maskGradientEdit.endX,
+        endY: source.maskGradientEdit.endY,
+        hardness: source.maskGradientEdit.hardness,
+        combineMode: source.maskGradientEdit.combineMode,
+        baseMaskUri: source.maskGradientEdit.baseMaskUri
+      };
     }
   }
 

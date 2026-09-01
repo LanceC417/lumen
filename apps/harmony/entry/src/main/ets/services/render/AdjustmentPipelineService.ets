@@ -60,6 +60,13 @@ export interface AdjustmentPipelineExecutionOptions {
   spatialScale?: number;
 }
 
+interface LandscapeWorkRaster {
+  data: Float32Array;
+  width: number;
+  height: number;
+  sourceScale: number;
+}
+
 /**
  * 非破坏性精调的统一像素管线。
  *
@@ -338,46 +345,32 @@ export class AdjustmentPipelineService {
     checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true,
     spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
-    const source = new Uint8Array(pixels);
-    const rowStride = width * 4;
-    const radius = landscapeEffectPixelRadius(1, spatialScale);
+    const work = await AdjustmentPipelineService.createLandscapeWorkRaster(
+      pixels, width, height, spatialScale, -1, checkpoint, yieldBetweenRows
+    );
+    const radius = AdjustmentPipelineService.landscapeWorkRadius(1, spatialScale, work.sourceScale);
+    const luminanceSpread = await AdjustmentPipelineService.createLandscapeLuminanceSpread(
+      work, radius, checkpoint, yieldBetweenRows
+    );
+    await AdjustmentPipelineService.blurLandscapeWorkRaster(
+      work, radius, checkpoint, yieldBetweenRows
+    );
+    const sample: number[] = [0, 0, 0, 0];
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
-        const offset = y * rowStride + x * 4;
-        if (source[offset + 3] === 0) continue;
-        const leftX = Math.max(0, x - radius);
-        const rightX = Math.min(width - 1, x + radius);
-        const topY = Math.max(0, y - radius);
-        const bottomY = Math.min(height - 1, y + radius);
-        const offsets: number[] = [offset, y * rowStride + leftX * 4, y * rowStride + rightX * 4,
-          topY * rowStride + x * 4, bottomY * rowStride + x * 4];
-        let minimumLum = 255;
-        let maximumLum = 0;
-        const sums: number[] = [0, 0, 0];
-        let alphaWeight = 0;
-        for (let sample = 0; sample < offsets.length; sample += 1) {
-          const sampleOffset = offsets[sample];
-          const coverage = source[sampleOffset + 3] / 255;
-          if (coverage <= 0) continue;
-          const red = source[sampleOffset];
-          const green = source[sampleOffset + 1];
-          const blue = source[sampleOffset + 2];
-          const lum = red * 0.2126 + green * 0.7152 + blue * 0.0722;
-          minimumLum = Math.min(minimumLum, lum);
-          maximumLum = Math.max(maximumLum, lum);
-          sums[0] += red * coverage;
-          sums[1] += green * coverage;
-          sums[2] += blue * coverage;
-          alphaWeight += coverage;
-        }
-        if (alphaWeight <= 0) continue;
-        const mix = gradientSmoothingWeight(maximumLum - minimumLum, strength);
+        const offset = (y * width + x) * 4;
+        if (pixels[offset + 3] === 0) continue;
+        AdjustmentPipelineService.sampleLandscapeWorkRaster(work, x, y, width, height, sample);
+        if (sample[3] <= 0) continue;
+        const spread = AdjustmentPipelineService.sampleLandscapeScalar(
+          luminanceSpread, work.width, work.height, x, y, width, height
+        );
+        const mix = gradientSmoothingWeight(spread, strength);
         if (mix <= 0) continue;
         const dither = gradientDither(x, y, strength);
         for (let channel = 0; channel < 3; channel += 1) {
-          const average = sums[channel] / alphaWeight;
           pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
-            source[offset + channel] + (average - source[offset + channel]) * mix + dither
+            pixels[offset + channel] + (sample[channel] - pixels[offset + channel]) * mix + dither
           );
         }
       }
@@ -390,38 +383,26 @@ export class AdjustmentPipelineService {
     checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true,
     spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
-    const source = new Uint8Array(pixels);
     const referenceRadius = Math.max(1, Math.min(10, Math.round(1 + strength / 12)));
-    const radius = landscapeEffectPixelRadius(referenceRadius, spatialScale);
-    const rowStride = width * 4;
+    const work = await AdjustmentPipelineService.createLandscapeWorkRaster(
+      pixels, width, height, spatialScale, strength, checkpoint, yieldBetweenRows
+    );
+    const radius = AdjustmentPipelineService.landscapeWorkRadius(
+      referenceRadius, spatialScale, work.sourceScale
+    );
+    await AdjustmentPipelineService.blurLandscapeWorkRaster(
+      work, radius, checkpoint, yieldBetweenRows
+    );
+    const sample: number[] = [0, 0, 0, 0];
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
-        const offset = y * rowStride + x * 4;
-        if (source[offset + 3] === 0) continue;
-        const leftX = Math.max(0, x - radius);
-        const rightX = Math.min(width - 1, x + radius);
-        const topY = Math.max(0, y - radius);
-        const bottomY = Math.min(height - 1, y + radius);
-        const offsets: number[] = [offset, y * rowStride + leftX * 4, y * rowStride + rightX * 4,
-          topY * rowStride + x * 4, bottomY * rowStride + x * 4];
-        const bloomChannels: number[] = [0, 0, 0];
-        let alphaWeight = 0;
-        for (let sample = 0; sample < offsets.length; sample += 1) {
-          const sampleOffset = offsets[sample];
-          const coverage = source[sampleOffset + 3] / 255;
-          if (coverage <= 0) continue;
-          const weight = highlightBloomWeight(
-            source[sampleOffset], source[sampleOffset + 1], source[sampleOffset + 2], strength
-          );
-          bloomChannels[0] += source[sampleOffset] * weight * coverage;
-          bloomChannels[1] += source[sampleOffset + 1] * weight * coverage;
-          bloomChannels[2] += source[sampleOffset + 2] * weight * coverage;
-          alphaWeight += coverage;
-        }
-        if (alphaWeight <= 0) continue;
+        const offset = (y * width + x) * 4;
+        if (pixels[offset + 3] === 0) continue;
+        AdjustmentPipelineService.sampleLandscapeWorkRaster(work, x, y, width, height, sample);
+        if (sample[3] <= 0) continue;
         for (let channel = 0; channel < 3; channel += 1) {
-          const base = source[offset + channel];
-          const blurredHighlight = Math.min(255, bloomChannels[channel] / alphaWeight);
+          const base = pixels[offset + channel];
+          const blurredHighlight = Math.min(255, sample[channel]);
           pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
             255 - ((255 - base) * (255 - blurredHighlight)) / 255
           );
@@ -436,42 +417,206 @@ export class AdjustmentPipelineService {
     checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true,
     spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
-    const source = new Uint8Array(pixels);
     const referenceRadius = Math.max(1, Math.min(8, Math.round(strength / 14)));
-    const radius = landscapeEffectPixelRadius(referenceRadius, spatialScale);
     const mix = Math.min(0.42, strength / 240);
-    const rowStride = width * 4;
+    const work = await AdjustmentPipelineService.createLandscapeWorkRaster(
+      pixels, width, height, spatialScale, -1, checkpoint, yieldBetweenRows
+    );
+    const radius = AdjustmentPipelineService.landscapeWorkRadius(
+      referenceRadius, spatialScale, work.sourceScale
+    );
+    await AdjustmentPipelineService.blurLandscapeWorkRaster(
+      work, radius, checkpoint, yieldBetweenRows
+    );
+    const sample: number[] = [0, 0, 0, 0];
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
-        const offset = y * rowStride + x * 4;
-        if (source[offset + 3] === 0) continue;
-        const left = y * rowStride + Math.max(0, x - radius) * 4;
-        const right = y * rowStride + Math.min(width - 1, x + radius) * 4;
-        const top = Math.max(0, y - radius) * rowStride + x * 4;
-        const bottom = Math.min(height - 1, y + radius) * rowStride + x * 4;
-        const offsets: number[] = [left, right, top, bottom];
-        let alphaWeight = 0;
-        const sums: number[] = [0, 0, 0];
-        for (let sample = 0; sample < offsets.length; sample += 1) {
-          const sampleOffset = offsets[sample];
-          const coverage = source[sampleOffset + 3] / 255;
-          if (coverage <= 0) continue;
-          alphaWeight += coverage;
-          sums[0] += source[sampleOffset] * coverage;
-          sums[1] += source[sampleOffset + 1] * coverage;
-          sums[2] += source[sampleOffset + 2] * coverage;
-        }
-        if (alphaWeight <= 0) continue;
+        const offset = (y * width + x) * 4;
+        if (pixels[offset + 3] === 0) continue;
+        AdjustmentPipelineService.sampleLandscapeWorkRaster(work, x, y, width, height, sample);
+        if (sample[3] <= 0) continue;
         for (let channel = 0; channel < 3; channel += 1) {
-          const blurred = sums[channel] / alphaWeight;
-          const screened = 255 - ((255 - source[offset + channel]) * (255 - blurred)) / 255;
+          const blurred = sample[channel];
+          const screened = 255 - ((255 - pixels[offset + channel]) * (255 - blurred)) / 255;
           pixels[offset + channel] = AdjustmentPipelineService.clampChannel(
-            source[offset + channel] + (screened - source[offset + channel]) * mix
+            pixels[offset + channel] + (screened - pixels[offset + channel]) * mix
           );
         }
       }
       await AdjustmentPipelineService.cooperate(y, checkpoint, yieldBetweenRows);
     }
+  }
+
+  /**
+   * 大图先以 1024px 长边建立预乘 RGBA 工作栅格，再做密集二维模糊；这使半径随输出
+   * 分辨率一致增长，同时把额外工作内存限制在约 32MiB，而不是复制一张 50MP 图像。
+   */
+  private static async createLandscapeWorkRaster(
+    pixels: Uint8Array, width: number, height: number, spatialScale: number, bloomStrength: number,
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true
+  ): Promise<LandscapeWorkRaster> {
+    const requestedScale = Number.isFinite(spatialScale) ? Math.max(1, spatialScale) : 1;
+    const workWidth = Math.max(1, Math.round(width / requestedScale));
+    const workHeight = Math.max(1, Math.round(height / requestedScale));
+    const data = new Float32Array(workWidth * workHeight * 4);
+    const sourceScale = Math.max(width / workWidth, height / workHeight);
+    for (let workY = 0; workY < workHeight; workY += 1) {
+      const top = Math.floor(workY * height / workHeight);
+      const bottom = Math.max(top + 1, Math.floor((workY + 1) * height / workHeight));
+      for (let workX = 0; workX < workWidth; workX += 1) {
+        const left = Math.floor(workX * width / workWidth);
+        const right = Math.max(left + 1, Math.floor((workX + 1) * width / workWidth));
+        let red = 0;
+        let green = 0;
+        let blue = 0;
+        let alpha = 0;
+        let count = 0;
+        for (let sourceY = top; sourceY < Math.min(height, bottom); sourceY += 1) {
+          for (let sourceX = left; sourceX < Math.min(width, right); sourceX += 1) {
+            const offset = (sourceY * width + sourceX) * 4;
+            const coverage = pixels[offset + 3] / 255;
+            count += 1;
+            if (coverage <= 0) continue;
+            const effectWeight = bloomStrength < 0 ? 1 : highlightBloomWeight(
+              pixels[offset], pixels[offset + 1], pixels[offset + 2], bloomStrength
+            );
+            red += pixels[offset] * coverage * effectWeight;
+            green += pixels[offset + 1] * coverage * effectWeight;
+            blue += pixels[offset + 2] * coverage * effectWeight;
+            alpha += coverage;
+          }
+        }
+        const target = (workY * workWidth + workX) * 4;
+        const divisor = Math.max(1, count);
+        data[target] = red / divisor;
+        data[target + 1] = green / divisor;
+        data[target + 2] = blue / divisor;
+        data[target + 3] = alpha / divisor;
+      }
+      await AdjustmentPipelineService.cooperate(workY, checkpoint, yieldBetweenRows);
+    }
+    return { data, width: workWidth, height: workHeight, sourceScale };
+  }
+
+  private static landscapeWorkRadius(referenceRadius: number, spatialScale: number,
+    sourceScale: number): number {
+    const fullRadius = landscapeEffectPixelRadius(referenceRadius, spatialScale);
+    return Math.max(1, Math.round(fullRadius / Math.max(1, sourceScale)));
+  }
+
+  /** 可分离盒式滤波使用完整二维邻域；预乘颜色与 alpha 一起滤波，透明隐藏 RGB 不参与。 */
+  private static async blurLandscapeWorkRaster(work: LandscapeWorkRaster, radius: number,
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true): Promise<void> {
+    const width = work.width;
+    const height = work.height;
+    const span = radius * 2 + 1;
+    const horizontal = new Float32Array(work.data.length);
+    for (let y = 0; y < height; y += 1) {
+      for (let channel = 0; channel < 4; channel += 1) {
+        let sum = 0;
+        for (let offset = -radius; offset <= radius; offset += 1) {
+          const sampleX = Math.max(0, Math.min(width - 1, offset));
+          sum += work.data[(y * width + sampleX) * 4 + channel];
+        }
+        for (let x = 0; x < width; x += 1) {
+          horizontal[(y * width + x) * 4 + channel] = sum / span;
+          const removeX = Math.max(0, Math.min(width - 1, x - radius));
+          const addX = Math.max(0, Math.min(width - 1, x + radius + 1));
+          sum += work.data[(y * width + addX) * 4 + channel] -
+            work.data[(y * width + removeX) * 4 + channel];
+        }
+      }
+      await AdjustmentPipelineService.cooperate(y, checkpoint, yieldBetweenRows);
+    }
+    for (let x = 0; x < width; x += 1) {
+      for (let channel = 0; channel < 4; channel += 1) {
+        let sum = 0;
+        for (let offset = -radius; offset <= radius; offset += 1) {
+          const sampleY = Math.max(0, Math.min(height - 1, offset));
+          sum += horizontal[(sampleY * width + x) * 4 + channel];
+        }
+        for (let y = 0; y < height; y += 1) {
+          work.data[(y * width + x) * 4 + channel] = sum / span;
+          const removeY = Math.max(0, Math.min(height - 1, y - radius));
+          const addY = Math.max(0, Math.min(height - 1, y + radius + 1));
+          sum += horizontal[(addY * width + x) * 4 + channel] -
+            horizontal[(removeY * width + x) * 4 + channel];
+        }
+      }
+      await AdjustmentPipelineService.cooperate(x, checkpoint, yieldBetweenRows);
+    }
+  }
+
+  private static async createLandscapeLuminanceSpread(work: LandscapeWorkRaster, radius: number,
+    checkpoint?: AdjustmentPipelineCheckpoint, yieldBetweenRows: boolean = true): Promise<Float32Array> {
+    const result = new Float32Array(work.width * work.height);
+    for (let y = 0; y < work.height; y += 1) {
+      for (let x = 0; x < work.width; x += 1) {
+        let minimum = 255;
+        let maximum = 0;
+        let visible = false;
+        for (let dy = -radius; dy <= radius; dy += 1) {
+          const sampleY = Math.max(0, Math.min(work.height - 1, y + dy));
+          for (let dx = -radius; dx <= radius; dx += 1) {
+            const sampleX = Math.max(0, Math.min(work.width - 1, x + dx));
+            const offset = (sampleY * work.width + sampleX) * 4;
+            const alpha = work.data[offset + 3];
+            if (alpha <= EPSILON) continue;
+            visible = true;
+            const luminance = (work.data[offset] * 0.2126 + work.data[offset + 1] * 0.7152 +
+              work.data[offset + 2] * 0.0722) / alpha;
+            minimum = Math.min(minimum, luminance);
+            maximum = Math.max(maximum, luminance);
+          }
+        }
+        result[y * work.width + x] = visible ? maximum - minimum : 255;
+      }
+      await AdjustmentPipelineService.cooperate(y, checkpoint, yieldBetweenRows);
+    }
+    return result;
+  }
+
+  private static sampleLandscapeWorkRaster(work: LandscapeWorkRaster, x: number, y: number,
+    sourceWidth: number, sourceHeight: number, target: number[]): void {
+    const sampleX = sourceWidth <= 1 ? 0 : x * (work.width - 1) / (sourceWidth - 1);
+    const sampleY = sourceHeight <= 1 ? 0 : y * (work.height - 1) / (sourceHeight - 1);
+    const left = Math.floor(sampleX);
+    const top = Math.floor(sampleY);
+    const right = Math.min(work.width - 1, left + 1);
+    const bottom = Math.min(work.height - 1, top + 1);
+    const xMix = sampleX - left;
+    const yMix = sampleY - top;
+    for (let channel = 0; channel < 4; channel += 1) {
+      const topValue = work.data[(top * work.width + left) * 4 + channel] * (1 - xMix) +
+        work.data[(top * work.width + right) * 4 + channel] * xMix;
+      const bottomValue = work.data[(bottom * work.width + left) * 4 + channel] * (1 - xMix) +
+        work.data[(bottom * work.width + right) * 4 + channel] * xMix;
+      target[channel] = topValue * (1 - yMix) + bottomValue * yMix;
+    }
+    if (target[3] > EPSILON) {
+      target[0] /= target[3];
+      target[1] /= target[3];
+      target[2] /= target[3];
+    } else {
+      target[0] = 0;
+      target[1] = 0;
+      target[2] = 0;
+    }
+  }
+
+  private static sampleLandscapeScalar(values: Float32Array, width: number, height: number,
+    x: number, y: number, sourceWidth: number, sourceHeight: number): number {
+    const sampleX = sourceWidth <= 1 ? 0 : x * (width - 1) / (sourceWidth - 1);
+    const sampleY = sourceHeight <= 1 ? 0 : y * (height - 1) / (sourceHeight - 1);
+    const left = Math.floor(sampleX);
+    const top = Math.floor(sampleY);
+    const right = Math.min(width - 1, left + 1);
+    const bottom = Math.min(height - 1, top + 1);
+    const xMix = sampleX - left;
+    const yMix = sampleY - top;
+    const topValue = values[top * width + left] * (1 - xMix) + values[top * width + right] * xMix;
+    const bottomValue = values[bottom * width + left] * (1 - xMix) + values[bottom * width + right] * xMix;
+    return topValue * (1 - yMix) + bottomValue * yMix;
   }
 
   private static async cooperate(row: number, checkpoint?: AdjustmentPipelineCheckpoint,

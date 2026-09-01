@@ -1531,7 +1531,8 @@ struct Index {
       onPanUpdate: (event: GestureEvent): void => this.editorCanvasInteractionController.updatePan(bridge, event),
       onPanEnd: (): void => this.editorCanvasInteractionController.finishPan(bridge),
       onPanCancel: (): void => this.editorCanvasInteractionController.cancelPan(bridge),
-      onPinchStart: (): void => this.editorCanvasInteractionController.startPinch(bridge),
+      onPinchStart: (event: GestureEvent, translateCenter: boolean): void =>
+        this.editorCanvasInteractionController.startPinch(bridge, event, translateCenter),
       onPinchUpdate: (event: GestureEvent): void => this.editorCanvasInteractionController.updatePinch(bridge, event),
       onPinchEnd: (): void => this.editorCanvasInteractionController.finishPinch(bridge),
       onDoubleTap: (): void => this.editorCanvasInteractionController.reset(bridge),
@@ -2216,6 +2217,7 @@ struct Index {
       documentWidth: this.editorSession.document.width, documentHeight: this.editorSession.document.height,
       previewUri: this.getExportPreviewUri() === '' ? '' : EditorPageQuery.displayImageUri(this.getExportPreviewUri()),
       hasRenderableImage: EditorPageQuery.hasRenderableImage(this.editorSession),
+      hasGeometryAdjustment: EditorPageQuery.hasVisibleGeometryAdjustment(this.editorSession),
       exporting: this.exportState.isExporting,
       progress: this.exportState.exportProgress,
       progressMessage: this.exportState.exportProgressMessage,
