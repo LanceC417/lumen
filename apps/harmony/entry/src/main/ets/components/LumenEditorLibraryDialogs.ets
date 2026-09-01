@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { AdjustmentPreset } from '../models/AdjustmentPreset';
 import { CubeLutDescriptor } from '../models/CubeLut';
@@ -12,6 +13,7 @@ export type LumenParameterSyncCategoryId =
 /** 精调预设库的纯交互视图；文件导入、导出和仓库写入仍由页面控制器完成。 */
 @Component
 export struct LumenAdjustmentPresetDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 560;
   @Prop modalHeight: number = 660;
@@ -31,7 +33,7 @@ export struct LumenAdjustmentPresetDialog {
 
   @Builder
   private rowAction(label: string, danger: boolean, emphasized: boolean, action: () => void) {
-    Button(label).height(32).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(32).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(danger ? this.tokens().danger
         : (emphasized ? this.tokens().accentText : this.tokens().textSecondary))
       .borderRadius(9).backgroundColor(danger ? this.tokens().dangerBg
@@ -44,9 +46,9 @@ export struct LumenAdjustmentPresetDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('滤镜与预设').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('滤镜与预设', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('内置滤镜与个人预设共用非破坏参数，不包含裁剪、位置或蒙版。')
+            Text(lumenText('内置滤镜与个人预设共用非破坏参数，不包含裁剪、位置或蒙版。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -56,7 +58,7 @@ export struct LumenAdjustmentPresetDialog {
         .border({ width: { bottom: 1 }, color: this.tokens().divider })
 
         Column({ space: 10 }) {
-          TextInput({ placeholder: '输入新预设名称', text: this.nameDraft }).width('100%').height(40)
+          TextInput({ placeholder: lumenText('输入新预设名称', this.language), text: this.nameDraft }).width('100%').height(40)
             .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
             .backgroundColor(this.tokens().control).borderRadius(LUMEN_METRICS.radiusSm)
             .onChange((value: string) => this.onNameDraftChange(value))
@@ -73,18 +75,19 @@ export struct LumenAdjustmentPresetDialog {
         Scroll() {
           Column({ space: 8 }) {
             if (this.presets.length === 0) {
-              Text('还没有预设。调整照片后，在上方保存当前参数。').width('100%')
+              Text(lumenText('还没有预设。调整照片后，在上方保存当前参数。', this.language)).width('100%')
                 .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary)
                 .padding({ top: 24, bottom: 24 }).textAlign(TextAlign.Center)
             }
             ForEach(this.presets, (preset: AdjustmentPreset) => {
               Row({ space: 8 }) {
                 Column({ space: 2 }) {
-                  Text(preset.name).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+                  Text(preset.builtIn === true ? lumenText(preset.name, this.language) : preset.name)
+                    .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
                     .fontColor(this.tokens().textPrimary).maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(preset.builtIn === true ? 'Lumen 内置滤镜' :
-                    new Date(preset.updatedAt).toLocaleDateString()).fontSize(LUMEN_METRICS.fontXs)
+                  Text(lumenText(preset.builtIn === true ? 'Lumen 内置滤镜' :
+                    new Date(preset.updatedAt).toLocaleDateString(), this.language)).fontSize(LUMEN_METRICS.fontXs)
                     .fontColor(this.tokens().textTertiary)
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 this.rowAction('应用', false, true, () => this.onApply(preset.id))
@@ -99,7 +102,7 @@ export struct LumenAdjustmentPresetDialog {
           }.width('100%').alignItems(HorizontalAlign.Start).padding(20)
         }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
         if (this.message !== '') {
-          Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+          Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
             .fontColor(this.tokens().textSecondary).padding({ left: 20, right: 20, top: 10, bottom: 14 })
         }
       }
@@ -113,6 +116,7 @@ export struct LumenAdjustmentPresetDialog {
 /** 3D LUT 本地库；只展示描述符并回传导入或应用意图。 */
 @Component
 export struct LumenLutLibraryDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 580;
   @Prop luts: CubeLutDescriptor[] = [];
@@ -133,9 +137,9 @@ export struct LumenLutLibraryDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('3D LUT').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('3D LUT', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('导入标准 .cube 文件；预览与全分辨率导出使用同一套三线性渲染。')
+            Text(lumenText('导入标准 .cube 文件；预览与全分辨率导出使用同一套三线性渲染。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -151,8 +155,8 @@ export struct LumenLutLibraryDialog {
           if (this.luts.length === 0) {
             Column({ space: 8 }) {
               LumenIcon({ name: 'magic', iconSize: 28, color: this.tokens().icon })
-              Text('本地还没有 LUT').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
-              Text('导入后会保存在本机，并可用于任意项目。')
+              Text(lumenText('本地还没有 LUT', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+              Text(lumenText('导入后会保存在本机，并可用于任意项目。', this.language))
                 .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             }.justifyContent(FlexAlign.Center).width('100%').height(180)
           } else {
@@ -175,11 +179,11 @@ export struct LumenLutLibraryDialog {
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                     }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                     if (this.selectedLutId === lut.id) {
-                      Text('当前').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accentText)
+                      Text(lumenText('当前', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accentText)
                         .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(8)
                         .backgroundColor(this.tokens().accent)
                     } else {
-                      Button('应用').height(32).fontSize(LUMEN_METRICS.fontXs)
+                      Button(lumenText('应用', this.language)).height(32).fontSize(LUMEN_METRICS.fontXs)
                         .fontColor(this.tokens().textPrimary).borderRadius(10)
                         .backgroundColor(this.tokens().control).onClick(() => this.onApply(lut))
                     }
@@ -191,7 +195,7 @@ export struct LumenLutLibraryDialog {
             }.width('100%').height(300).scrollable(ScrollDirection.Vertical).scrollBar(BarState.Auto)
           }
           if (this.message !== '') {
-            Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.message.includes('失败') || this.message.includes('无效')
                 ? this.tokens().danger : this.tokens().textSecondary).maxLines(3)
           }
@@ -206,6 +210,7 @@ export struct LumenLutLibraryDialog {
 /** 同组参数同步选择器；类别含义集中在此处，页面只应用最终选择。 */
 @Component
 export struct LumenParameterSyncDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 600;
   @Prop sourceLayerName: string = '';
@@ -223,7 +228,7 @@ export struct LumenParameterSyncDialog {
 
   @Builder
   private category(label: string, id: LumenParameterSyncCategoryId, selected: boolean) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textSecondary).borderRadius(10)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .margin({ right: 7, bottom: 7 }).onClick(() => this.onToggleCategory(id))
@@ -236,9 +241,10 @@ export struct LumenParameterSyncDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('同步同组参数').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('同步同组参数', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text(`以“${this.sourceLayerName}”为源，同步到同一组内的可编辑照片。`)
+            Text(`${lumenText('参数来源', this.language)}: ${this.sourceLayerName}\n${
+              lumenText('同步到同一组内的可编辑照片。', this.language)}`)
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -247,7 +253,7 @@ export struct LumenParameterSyncDialog {
         .width('100%').padding({ left: 20, right: 20, top: 16, bottom: 14 })
         .border({ width: { bottom: 1 }, color: this.tokens().divider })
         Column({ space: 12 }) {
-          Text('同步范围').width('100%').fontSize(LUMEN_METRICS.fontSm)
+          Text(lumenText('同步范围', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
             .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
           Flex({ wrap: FlexWrap.Wrap }) {
             this.category('曝光', 'exposure', this.selection.exposure)
@@ -264,7 +270,7 @@ export struct LumenParameterSyncDialog {
             this.category('蒙版', 'localAdjustments', this.selection.localAdjustments)
           }.width('100%')
           if (this.selection.crop || this.selection.localAdjustments) {
-            Text('裁剪和蒙版通常需要逐张确认；当前已主动勾选，应用后仍可单独调整。')
+            Text(lumenText('裁剪和蒙版通常需要逐张确认；当前已主动勾选，应用后仍可单独调整。', this.language))
               .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().warning)
               .padding(10).borderRadius(10).backgroundColor(this.tokens().warningBg)
           }
@@ -273,7 +279,7 @@ export struct LumenParameterSyncDialog {
             action: (): void => this.onApply()
           })
           if (this.message !== '') {
-            Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.message.includes('失败') || this.message.includes('没有找到')
                 ? this.tokens().danger : this.tokens().textSecondary).maxLines(3)
           }

@@ -123,7 +123,7 @@ describe('工作流诊断图层不能抢走精调选择', () => {
     const panel = readFileSync(new URL(
       '../entry/src/main/ets/components/LumenEditorAdjustmentPanel.ets', import.meta.url
     ), 'utf8');
-    assert.match(panel, /if \(this\.locked\)\s*\{\s*Text\('当前图层已锁定，请在「图层」中选择可编辑图层或解锁。'\)/);
+    assert.match(panel, /if \(this\.locked\)\s*\{\s*Text\(lumenText\('当前图层已锁定，请在「图层」中选择可编辑图层或解锁。', this\.language\)\)/);
     assert.match(panel, /Slider\(\{ value: this\.displayedSliderValue[\s\S]{0,180}\.enabled\(!this\.locked\)/);
   });
 });

@@ -24,8 +24,8 @@ describe('crash recovery product contract', () => {
 
   test('首页恢复卡片提供恢复和忽略，且不改写项目正文', () => {
     assert.match(home, /上次编辑未正常结束/);
-    assert.match(home, /Button\('恢复'\)/);
-    assert.match(home, /Button\('忽略'\)/);
+    assert.match(home, /Button\(lumenText\('恢复', this\.language\)\)[\s\S]{0,260}onClick\(\(\) => this\.onRecover\(\)\)/);
+    assert.match(home, /Button\(lumenText\('忽略', this\.language\)\)[\s\S]{0,260}onClick\(\(\) => this\.onIgnoreRecovery\(\)\)/);
     assert.doesNotMatch(service, /ProjectRepositoryService|saveProject/);
   });
 

@@ -43,6 +43,7 @@ export class EditorHistoryController {
 
   /** 项目恢复与工作流交付使用同一入口，游标一定会被夹在有效范围内。 */
   replaceAll(snapshots: EditorSession[], cursor: number, currentSession?: EditorSession): void {
+    const removedCount = Math.max(0, snapshots.length - this.maximumSteps);
     const copied: EditorSession[] = [];
     for (let index = 0; index < snapshots.length; index += 1) {
       copied.push(EditorSessionService.cloneSession(snapshots[index]));
@@ -60,7 +61,9 @@ export class EditorHistoryController {
       return;
     }
     this.snapshotsValue = copied;
-    this.cursorValue = Math.max(0, Math.min(cursor, copied.length - 1));
+    // 丢弃头部历史后，游标必须同步平移；非整数/非有限游标不能成为数组的字符串属性。
+    const adjustedCursor = Number.isInteger(cursor) ? cursor - removedCount : 0;
+    this.cursorValue = Math.max(0, Math.min(adjustedCursor, copied.length - 1));
     if (currentSession !== undefined) {
       this.snapshotsValue[this.cursorValue] = EditorSessionService.cloneSession(currentSession);
     }
@@ -83,7 +86,7 @@ export class EditorHistoryController {
   }
 
   restoreAt(index: number): EditorHistoryRestore | undefined {
-    if (index < 0 || index >= this.snapshotsValue.length) {
+    if (!Number.isInteger(index) || index < 0 || index >= this.snapshotsValue.length) {
       return undefined;
     }
     this.cursorValue = index;

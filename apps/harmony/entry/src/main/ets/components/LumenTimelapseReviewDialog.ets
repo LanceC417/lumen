@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
 import {
@@ -14,6 +15,7 @@ import {
  */
 @Component
 export struct LumenTimelapseReviewDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 980;
   @Prop modalHeight: number = 720;
@@ -79,7 +81,7 @@ export struct LumenTimelapseReviewDialog {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
@@ -94,9 +96,9 @@ export struct LumenTimelapseReviewDialog {
       Column() {
         Row() {
           Column({ space: 4 }) {
-            Text('延时序列检查').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('延时序列检查', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('亮度、清晰度和配准判断均来自本次序列；逐帧改选会建立新版本。')
+            Text(lumenText('亮度、清晰度和配准判断均来自本次序列；逐帧改选会建立新版本。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
           }
           .alignItems(HorizontalAlign.Start)
@@ -115,22 +117,22 @@ export struct LumenTimelapseReviewDialog {
             if (this.manifest !== undefined) {
               Row({ space: 16 }) {
                 Column({ space: 3 }) {
-                  Text(`${this.includedCount()} / ${this.manifest!.sourceFrameCount}`)
+                  Text(lumenText(`${this.includedCount()} / ${this.manifest!.sourceFrameCount}`, this.language))
                     .fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
                     .fontColor(this.tokens().textPrimary)
-                  Text('当前输出帧').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+                  Text(lumenText('当前输出帧', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
                 }.alignItems(HorizontalAlign.Start)
                 Column({ space: 3 }) {
-                  Text(`${this.manifest!.framesPerSecond} fps`).fontSize(LUMEN_METRICS.fontLg)
+                  Text(lumenText(`${this.manifest!.framesPerSecond} fps`, this.language)).fontSize(LUMEN_METRICS.fontLg)
                     .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-                  Text(`${this.manifest!.width} × ${this.manifest!.height}`)
+                  Text(lumenText(`${this.manifest!.width} × ${this.manifest!.height}`, this.language))
                     .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
                 }.alignItems(HorizontalAlign.Start)
                 Column({ space: 3 }) {
-                  Text(`${Math.round(this.manifest!.safeCrop.retainedAreaRatio * 100)}%`)
+                  Text(lumenText(`${Math.round(this.manifest!.safeCrop.retainedAreaRatio * 100)}%`, this.language))
                     .fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
                     .fontColor(this.tokens().textPrimary)
-                  Text('稳定安全裁切面积').fontSize(LUMEN_METRICS.fontXs)
+                  Text(lumenText('稳定安全裁切面积', this.language)).fontSize(LUMEN_METRICS.fontXs)
                     .fontColor(this.tokens().textTertiary)
                 }.alignItems(HorizontalAlign.Start)
               }
@@ -138,10 +140,10 @@ export struct LumenTimelapseReviewDialog {
 
               Column({ space: 8 }) {
                 Row() {
-                  Text('亮度趋势').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+                  Text(lumenText('亮度趋势', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
                     .fontColor(this.tokens().textPrimary)
                   Blank()
-                  Text('灰：实测 · 蓝：稳健趋势').fontSize(LUMEN_METRICS.fontXs)
+                  Text(lumenText('灰：实测 · 蓝：稳健趋势', this.language)).fontSize(LUMEN_METRICS.fontXs)
                     .fontColor(this.tokens().textTertiary)
                 }.width('100%')
                 Scroll() {
@@ -170,14 +172,14 @@ export struct LumenTimelapseReviewDialog {
                         .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary).maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if (frame.badFrame) {
-                        Text('需检查').fontSize(10).fontColor(this.tokens().danger)
+                        Text(lumenText('需检查', this.language)).fontSize(10).fontColor(this.tokens().danger)
                           .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(6)
                           .backgroundColor(this.tokens().dangerBg)
                       }
                     }.width('100%')
-                    Text(`${this.reasonLabel(frame)} · 曝光偏差 ${frame.exposureDeltaEv.toFixed(2)} EV · ` +
+                    Text(lumenText(`${this.reasonLabel(frame)} · 曝光偏差 ${frame.exposureDeltaEv.toFixed(2)} EV · ` +
                       `清晰度 ${Math.round(frame.relativeSharpness * 100)}% · ` +
-                      `配准 ${Math.round(frame.alignmentConfidence * 100)}%`)
+                      `配准 ${Math.round(frame.alignmentConfidence * 100)}%`, this.language))
                       .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
                   }
                   .layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -193,7 +195,7 @@ export struct LumenTimelapseReviewDialog {
             }.width('100%')
 
             if (this.message !== '') {
-              Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+              Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.message.includes('失败') || this.message.includes('至少')
                   ? this.tokens().danger : this.tokens().textSecondary).maxLines(3)
             }
@@ -203,7 +205,7 @@ export struct LumenTimelapseReviewDialog {
         .width('100%').layoutWeight(1).scrollBar(BarState.Auto)
 
         Row({ space: LUMEN_METRICS.spaceSm }) {
-          Text(`当前保留 ${this.includedCount()} 帧；原任务、原视频/序列和分析清单不会被覆盖。`)
+          Text(lumenText(`当前保留 ${this.includedCount()} 帧；原任务、原视频/序列和分析清单不会被覆盖。`, this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             .layoutWeight(1).maxLines(2)
           LumenPrimaryButton({

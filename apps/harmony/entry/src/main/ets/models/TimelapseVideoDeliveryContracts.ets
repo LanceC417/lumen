@@ -14,7 +14,7 @@ export type TimelapseVideoDeliveryErrorCode =
   'DESTINATION_VALIDATION_FAILED' |
   'SHARE_FAILED';
 
-export type TimelapseVideoDeliveryCleanupStatus = '已删除' | '已清空' | '无法清理';
+export type TimelapseVideoDeliveryCleanupStatus = '未改动' | '已删除' | '已清空' | '无法清理';
 
 /**
  * 交付方法只在系统明确回报成功时返回“完成”。

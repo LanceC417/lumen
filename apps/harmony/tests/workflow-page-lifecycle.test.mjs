@@ -73,8 +73,8 @@ describe('工作流页面生命周期与异步反馈', () => {
 
   test('仅有实际接管计划的图层显示手动接管，其他合成仍保留重开配方', () => {
     const canvas = readFileSync(new URL('../entry/src/main/ets/components/LumenEditorCanvasLayer.ets', import.meta.url), 'utf8');
-    assert.match(canvas, /if \(this\.canManualTakeover\)\s*\{\s*MenuItem\(\{ content: '进入手动接管'/);
-    assert.match(canvas, /content: '重新打开合成配方'/);
+    assert.match(canvas, /if \(this\.canManualTakeover\)\s*\{\s*MenuItem\(\{ content: lumenText\('进入手动接管', this\.language\) \}\)\.onClick\(\(\) => this\.onManualTakeover\(\)\)/);
+    assert.match(canvas, /content: lumenText\('重新打开合成配方', this\.language\) \}\)\.onClick\(\(\) => this\.onReopenRecipe\(\)\)/);
     assert.match(source('Index'), /workflowTakeoverPageController\.plan\(this\.workflowTakeoverPageBridge\(\)\) !== undefined/);
   });
 });

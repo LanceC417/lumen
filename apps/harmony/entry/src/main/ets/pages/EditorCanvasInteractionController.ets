@@ -4,6 +4,7 @@ import {
 } from '../services/editor/EditorDesktopInputController';
 import { EditorDesktopModifierState } from '../services/editor/EditorKeyboardController';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
+import { desktopEditorInputEnabled } from '../services/editor/EditorInputPolicy';
 import { zoomDesktopViewportAroundPointer } from '../services/editor/DesktopInputMath';
 import { EditorPageQuery } from './EditorPageQuery';
 import { EditorChromePageState } from './IndexPageState';
@@ -44,9 +45,6 @@ export class EditorCanvasInteractionController {
   private layerLastPanOffsetY: number = 0;
   private layerGestureChanged: boolean = false;
   private layerSnapHint: string = '';
-  private readonly penPanStepLimitPx: number = 24;
-  private readonly penPanScaleTouch: number = 1;
-  private readonly penPanScaleStylus: number = 0.5;
 
   modifiers(): EditorDesktopModifierState {
     return this.desktopInput.modifiers();
@@ -150,16 +148,13 @@ export class EditorCanvasInteractionController {
     this.transientViewportOffsetY = offsets[1];
   }
 
-  updateInputMode(chrome: EditorChromePageState, event: GestureEvent | TouchEvent): void {
-    chrome.activePanInputType = event.sourceTool === SourceTool.Pen ? 'stylus' : 'touch';
+  updateInputMode(chrome: EditorChromePageState, _event: GestureEvent | TouchEvent): void {
+    // 当前没有笔专用模式，手写笔产生的普通触点与手指保持一致。
+    chrome.activePanInputType = 'touch';
   }
 
-  private calculatePanStep(rawDelta: number, useStylusScale: boolean): number {
-    const scaledDelta = rawDelta * (useStylusScale ? this.penPanScaleStylus : this.penPanScaleTouch);
-    if (!useStylusScale) return scaledDelta;
-    const absDelta = Math.abs(scaledDelta);
-    if (absDelta <= this.penPanStepLimitPx) return scaledDelta;
-    return (scaledDelta > 0 ? 1 : -1) * this.penPanStepLimitPx;
+  private calculatePanStep(rawDelta: number): number {
+    return rawDelta;
   }
 
   resetPanOffsets(chrome: EditorChromePageState): void {
@@ -246,6 +241,7 @@ export class EditorCanvasInteractionController {
   }
 
   handleAxis(bridge: EditorCanvasInteractionBridge, event: AxisEvent): void {
+    if (!desktopEditorInputEnabled()) return;
     const motion = this.desktopInput.resolveAxis(event, bridge.shortcutBlocked());
     if (motion === undefined) return;
     if (Math.abs(motion.zoomFactor - 1) > 0.0001) {
@@ -259,6 +255,7 @@ export class EditorCanvasInteractionController {
   }
 
   handleMouse(bridge: EditorCanvasInteractionBridge, event: MouseEvent): void {
+    if (!desktopEditorInputEnabled()) return;
     const resolution = this.desktopInput.resolveMouse(event);
     if (resolution.action === 'show-hint') {
       bridge.chrome.desktopInputHintVisible = true;
@@ -278,6 +275,7 @@ export class EditorCanvasInteractionController {
   }
 
   selectFromDesktopContext(bridge: EditorCanvasInteractionBridge, layerId: string, event: MouseEvent): void {
+    if (!desktopEditorInputEnabled()) return;
     if (event.action !== MouseAction.Press || event.button !== MouseButton.Right ||
       bridge.isLayerSelected(layerId)) return;
     const selectedSession = EditorSessionService.updateSelectedLayer(bridge.getSession(), layerId);
@@ -288,7 +286,7 @@ export class EditorCanvasInteractionController {
   startLayerMove(bridge: EditorCanvasInteractionBridge, layer: EditorLayer, event: GestureEvent): void {
     if (layer.locked) return;
     this.updateInputMode(bridge.chrome, event);
-    bridge.chrome.layerMoveBlockedByStylus = bridge.chrome.activePanInputType === 'stylus';
+    bridge.chrome.layerMoveBlockedByStylus = false;
     this.layerMoveBlockedByDesktopPan = this.desktopInput.layerMoveBlocked();
     this.layerLastPanOffsetX = 0;
     this.layerLastPanOffsetY = 0;
@@ -301,9 +299,7 @@ export class EditorCanvasInteractionController {
       bridge.updateSession(selectedSession, false);
       bridge.syncDraft(selectedSession);
     }
-    if (bridge.chrome.layerMoveBlockedByStylus) {
-      bridge.chrome.editorStatusMessage = '手写笔已保留给局部编辑；请用手指移动图层';
-    } else if (this.layerMoveBlockedByDesktopPan) {
+    if (this.layerMoveBlockedByDesktopPan) {
       bridge.chrome.editorStatusMessage = '正在平移画布';
     }
   }
@@ -311,9 +307,8 @@ export class EditorCanvasInteractionController {
   updateLayerMove(bridge: EditorCanvasInteractionBridge, layer: EditorLayer, event: GestureEvent): void {
     if (layer.locked || bridge.chrome.layerMoveBlockedByStylus || this.layerMoveBlockedByDesktopPan) return;
     const session = bridge.getSession();
-    const useStylusScale = bridge.chrome.activePanInputType === 'stylus';
-    const deltaX = this.calculatePanStep(event.offsetX - this.layerLastPanOffsetX, useStylusScale);
-    const deltaY = this.calculatePanStep(event.offsetY - this.layerLastPanOffsetY, useStylusScale);
+    const deltaX = this.calculatePanStep(event.offsetX - this.layerLastPanOffsetX);
+    const deltaY = this.calculatePanStep(event.offsetY - this.layerLastPanOffsetY);
     const viewportZoom = Math.max(0.1, bridge.fitScale() * session.viewport.zoom);
     const move = EditorSessionService.moveSelectedLayersWithSnap(
       session,
@@ -375,9 +370,8 @@ export class EditorCanvasInteractionController {
 
   /** 单指拖动只更新视口，不写项目历史、不移动照片图层，也不触发像素重算。 */
   updatePan(bridge: EditorCanvasInteractionBridge, event: GestureEvent): void {
-    const isStylusPan = bridge.chrome.activePanInputType === 'stylus';
-    const deltaX = this.calculatePanStep(event.offsetX - bridge.chrome.editorLastPanOffsetX, isStylusPan);
-    const deltaY = this.calculatePanStep(event.offsetY - bridge.chrome.editorLastPanOffsetY, isStylusPan);
+    const deltaX = this.calculatePanStep(event.offsetX - bridge.chrome.editorLastPanOffsetX);
+    const deltaY = this.calculatePanStep(event.offsetY - bridge.chrome.editorLastPanOffsetY);
     const zoom = this.transientViewportZoom;
     const scaledDeltaX = zoom <= 0 ? deltaX : deltaX / zoom;
     const scaledDeltaY = zoom <= 0 ? deltaY : deltaY / zoom;

@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import {
   TimelapseBadFramePolicy,
   TimelapseKeyframe
@@ -27,6 +28,7 @@ const EMPTY_KEYFRAME: TimelapseKeyframe = {
  */
 @Component
 export struct LumenTimelapseRecipeControls {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop fps: number = 25;
   @Prop deflickerStrength: number = 80;
@@ -70,7 +72,7 @@ export struct LumenTimelapseRecipeControls {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => action())
@@ -81,9 +83,9 @@ export struct LumenTimelapseRecipeControls {
     action: (value: number) => void, step: number = 1) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(step < 1 ? value.toFixed(1) : `${Math.round(value)}`)
+        Text(lumenText(step < 1 ? value.toFixed(1) : `${Math.round(value)}`, this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step }).width('100%')
@@ -99,7 +101,7 @@ export struct LumenTimelapseRecipeControls {
         (value: number) => this.onNumberChange('deflicker', Math.round(value)))
       this.slider('稳定强度', this.stabilizationStrength, 0, 100,
         (value: number) => this.onNumberChange('stabilization', Math.round(value)))
-      Text('序列分析').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('序列分析', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary).width('100%')
       this.slider('中央测光范围 · %', this.luminanceRoiPercent, 10, 100,
         (value: number) => this.onNumberChange('roi', Math.round(value)))
@@ -109,9 +111,9 @@ export struct LumenTimelapseRecipeControls {
         this.choice('保留并记录', this.badFramePolicy === 'keep',
           () => this.onBadFramePolicyChange('keep'))
       }.width('100%')
-      Text(this.safeCropEstimate()).fontSize(LUMEN_METRICS.fontXs)
+      Text(lumenText(this.safeCropEstimate(), this.language)).fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.tokens().textTertiary).width('100%')
-      Text('调色关键帧').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('调色关键帧', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary).width('100%')
       Scroll() {
         Row({ space: 8 }) {
@@ -127,7 +129,7 @@ export struct LumenTimelapseRecipeControls {
         (value: number) => this.onGradeChange('temperature', Math.round(value)))
       this.slider('色调', this.selectedKeyframe().tint, -100, 100,
         (value: number) => this.onGradeChange('tint', Math.round(value)))
-      Button(this.advancedExpanded ? '收起局部与明暗' : '局部与明暗 · 6 项')
+      Button(lumenText(this.advancedExpanded ? '收起局部与明暗' : '局部与明暗 · 6 项', this.language))
         .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
         .borderRadius(LUMEN_METRICS.radiusSm).backgroundColor(this.tokens().control)
         .onClick(() => { this.advancedExpanded = !this.advancedExpanded; })
@@ -148,25 +150,25 @@ export struct LumenTimelapseRecipeControls {
       this.slider('新增位置 · %', this.newKeyframePosition, 1, 99,
         (value: number) => this.onNumberChange('new-position', Math.round(value)))
       Row({ space: 8 }) {
-        Button('添加关键帧').height(38).fontSize(LUMEN_METRICS.fontSm)
+        Button(lumenText('添加关键帧', this.language)).height(38).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().accentText).backgroundColor(this.tokens().accent)
           .borderRadius(LUMEN_METRICS.radiusSm).enabled(this.keyframes.length < 24)
           .onClick(() => this.onAddKeyframe())
         if (this.selectedKeyframe().position > 0.0001 && this.selectedKeyframe().position < 0.9999) {
-          Button('删除当前').height(38).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText('删除当前', this.language)).height(38).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.onRemoveKeyframe())
         }
       }.width('100%')
-      Text('输出').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('输出', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary).width('100%')
       Row({ space: 8 }) {
         this.choice('H.264 MP4', this.outputFormat === 'mp4', () => this.onOutputFormatChange('mp4'))
         this.choice('PNG 序列', this.outputFormat === 'image-sequence',
           () => this.onOutputFormatChange('image-sequence'))
       }.width('100%')
-      Text(this.outputFormat === 'mp4' ? '完成去闪与稳定后，在本机编码为标准 H.264 MP4。'
-        : '保留每一帧无损 PNG 与帧清单，便于继续精细处理。')
+      Text(lumenText(this.outputFormat === 'mp4' ? '完成去闪与稳定后，在本机编码为标准 H.264 MP4。'
+        : '保留每一帧无损 PNG 与帧清单，便于继续精细处理。', this.language))
         .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

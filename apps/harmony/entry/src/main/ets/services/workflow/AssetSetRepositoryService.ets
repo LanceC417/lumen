@@ -20,6 +20,7 @@ import { AssetGroupingRecommendationService } from './AssetGroupingRecommendatio
 import { RawDevelopmentResult } from '../raw/RawDevelopmentContracts';
 import { RawDevelopmentService } from '../raw/RawDevelopmentService';
 import { rawReleaseReady } from '../raw/RawFormatPolicy';
+import { BoundedFileCopyService } from '../import/BoundedFileCopyService';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
 import {
   findWorkflowDimensionMismatch,
@@ -59,6 +60,7 @@ interface AssetDimensions {
  * 应用沙箱。AssetSet 只在每个文件真实可读、大小可校验且符合工作流合同后有效。
  */
 export class AssetSetRepositoryService {
+  private static reservedImportBytes: number = 0;
   static async pickAndCreate(context: common.Context, workflowKind: LandscapeWorkflowKind,
     requestedName?: string): Promise<AssetSet | undefined> {
     // 新一轮选择只回收超过保留期的崩溃遗留审阅；近期草稿允许跨重启继续。
@@ -505,17 +507,22 @@ export class AssetSetRepositoryService {
     let developedPath = '';
     let sourceFile: fileIo.File | undefined = undefined;
     let destinationFile: fileIo.File | undefined = undefined;
+    let reservedBytes = 0;
     try {
       sourceFile = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
       const sourceStat = fileIo.statSync(sourceFile.fd);
-      if (sourceStat.size <= 0) {
+      if (!Number.isSafeInteger(sourceStat.size) || sourceStat.size <= 0) {
         throw new Error('文件内容为空');
       }
+      BoundedFileCopyService.assertStorageBudget(context.filesDir, sourceStat.size,
+        AssetSetRepositoryService.reservedImportBytes);
+      reservedBytes = sourceStat.size;
+      AssetSetRepositoryService.reservedImportBytes += reservedBytes;
       destinationFile = fileIo.openSync(
         localPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
       );
-      fileIo.copyFileSync(sourceFile.fd, destinationFile.fd, 0);
+      await BoundedFileCopyService.copyExactBytes(sourceFile.fd, destinationFile.fd, sourceStat.size);
       fileIo.fsyncSync(destinationFile.fd);
       fileIo.closeSync(destinationFile);
       destinationFile = undefined;
@@ -599,6 +606,8 @@ export class AssetSetRepositoryService {
           ? `当前设备不能可靠解码该 RAW，已在素材审阅前阻止任务。${RawDevelopmentService.formatError(error as Error)}`
           : `确认文件仍可访问并检查设备剩余空间。${AssetSetRepositoryService.formatError(error as Error)}`
       ));
+    } finally {
+      AssetSetRepositoryService.reservedImportBytes -= reservedBytes;
     }
     return asset;
   }

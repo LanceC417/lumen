@@ -16,7 +16,7 @@ import type {
   VerifiedPurchaseGrantInput,
   VerifiedPurchaseRecord
 } from "./backendStateRepository";
-import { createInitialRemoteConfig } from "./backendStateRepository";
+import { createInitialRemoteConfig, RemoteConfigConflictError } from "./backendStateRepository";
 
 const FAILURE_EVENT_NAMES = [
   "raw_import_failed",
@@ -91,6 +91,7 @@ const MIGRATION_STATEMENTS: readonly string[] = [
     ON lumen_feedback (status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS lumen_feedback_type_created_idx
     ON lumen_feedback (type, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS lumen_feedback_created_idx ON lumen_feedback (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS lumen_analytics_events (
     id BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL,
@@ -106,6 +107,7 @@ const MIGRATION_STATEMENTS: readonly string[] = [
     ON lumen_analytics_events (stage, occurred_at DESC)`,
   `CREATE INDEX IF NOT EXISTS lumen_events_workflow_time_idx
     ON lumen_analytics_events (workflow_kind, occurred_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS lumen_events_time_idx ON lumen_analytics_events (occurred_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS lumen_remote_config (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     config JSONB NOT NULL
@@ -139,6 +141,9 @@ const MIGRATION_STATEMENTS: readonly string[] = [
   )`,
   `CREATE TABLE IF NOT EXISTS lumen_purchase_user_locks (
     user_id TEXT PRIMARY KEY
+  )`,
+  `CREATE TABLE IF NOT EXISTS lumen_entitlement_device_locks (
+    device_id TEXT PRIMARY KEY
   )`,
   `CREATE INDEX IF NOT EXISTS lumen_purchase_user_idx
     ON lumen_verified_purchases (user_id, verified_at DESC)`,
@@ -195,20 +200,16 @@ export class PostgresBackendRepository implements BackendRepository {
     if (query.type !== undefined) addCondition(conditions, values, "type", query.type);
     const keyword = query.keyword?.trim().toLocaleLowerCase() ?? "";
     if (keyword !== "") {
-      // `%` 与 `_` 不作为管理端通配符开放，避免一个字符把全部隐私反馈扫出。
-      const literalKeyword = keyword.replace(/[%_]/g, "");
-      if (literalKeyword === "") {
-        conditions.push("FALSE");
-      } else {
-        values.push(`%${literalKeyword}%`);
-        const parameter = `$${values.length}`;
-        conditions.push(`(id ILIKE ${parameter}
-          OR record->>'title' ILIKE ${parameter}
-          OR record->>'description' ILIKE ${parameter}
-          OR record->>'contact' ILIKE ${parameter}
-          OR record->>'note' ILIKE ${parameter}
-          OR record->>'handledBy' ILIKE ${parameter})`);
-      }
+      // 保留搜索字符本身并转义 LIKE 元字符；删除字符会把 100% 错查为 100。
+      const literalKeyword = keyword.replace(/[\\%_]/g, '\\$&');
+      values.push(`%${literalKeyword}%`);
+      const parameter = `$${values.length}`;
+      conditions.push(`(id ILIKE ${parameter}
+        OR record->>'title' ILIKE ${parameter}
+        OR record->>'description' ILIKE ${parameter}
+        OR record->>'contact' ILIKE ${parameter}
+        OR record->>'note' ILIKE ${parameter}
+        OR record->>'handledBy' ILIKE ${parameter})`);
     }
     values.push(clampLimit(query.limit, 50, 200));
     const result = await this.pool.query<JsonRecordRow<FeedbackRecord>>(
@@ -393,8 +394,14 @@ export class PostgresBackendRepository implements BackendRepository {
     return config;
   }
 
-  async updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord): Promise<RemoteConfig> {
+  async updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord, expectedVersion: number): Promise<RemoteConfig> {
     return this.transaction(async (client) => {
+      const current = await client.query<JsonRecordRow<RemoteConfig>>(
+        'SELECT config AS record FROM lumen_remote_config WHERE singleton = TRUE FOR UPDATE'
+      );
+      if (current.rows[0]?.record.version !== expectedVersion || config.version <= expectedVersion) {
+        throw new RemoteConfigConflictError();
+      }
       await client.query(
         "UPDATE lumen_remote_config SET config = $1::jsonb WHERE singleton = TRUE",
         [JSON.stringify(config)]
@@ -430,6 +437,7 @@ export class PostgresBackendRepository implements BackendRepository {
     audit: AdminAuditRecord
   ): Promise<EntitlementGrantRecord> {
     return this.transaction(async (client) => {
+      await lockEntitlementDevice(client, input.deviceId);
       const key = identityKey(input.deviceId, input.userId, input.anonymousDeviceId);
       const current = await selectEntitlementForUpdate(client, key);
       const next: EntitlementGrantRecord = {
@@ -462,6 +470,7 @@ export class PostgresBackendRepository implements BackendRepository {
         "SELECT user_id FROM lumen_purchase_user_locks WHERE user_id = $1 FOR UPDATE",
         [input.userId]
       );
+      await lockEntitlementDevice(client, input.deviceId);
       // 先在当前事务中声明订单；并发请求会在主键冲突后读取同一行并核对账号/商品。
       await client.query(
         `INSERT INTO lumen_verified_purchases
@@ -498,12 +507,14 @@ export class PostgresBackendRepository implements BackendRepository {
         && current.plan === input.plan && current.expiresAt === input.expiresAt) {
         return current;
       }
-      if (current === undefined) {
+      {
+        // 过期设备重新激活也会增加活跃设备数，不能因数据库已有旧记录而跳过上限。
         const deviceCount = await client.query<EventCountRow>(
           `SELECT COUNT(DISTINCT device_id)::INTEGER AS matched_count
            FROM lumen_entitlement_grants
-           WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > $2)`,
-          [input.userId, now]
+           WHERE user_id = $1 AND plan <> 'free' AND device_id <> $3
+             AND (expires_at IS NULL OR expires_at > $2)`,
+          [input.userId, now, input.deviceId]
         );
         if ((deviceCount.rows[0]?.matched_count ?? 0) >= MAX_PURCHASE_DEVICES_PER_USER) {
           throw new Error("PURCHASE_DEVICE_LIMIT");
@@ -540,6 +551,7 @@ export class PostgresBackendRepository implements BackendRepository {
     audit: AdminAuditRecord
   ): Promise<EntitlementGrantRecord> {
     return this.transaction(async (client) => {
+      await lockEntitlementDevice(client, deviceId);
       const existing = await client.query<EntitlementRow>(
         "SELECT * FROM lumen_entitlement_grants WHERE device_id = $1 FOR UPDATE",
         [deviceId]
@@ -573,6 +585,7 @@ export class PostgresBackendRepository implements BackendRepository {
 
   private async transaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    let discardConnection = false;
     try {
       await client.query("BEGIN");
       const result = await operation(client);
@@ -582,11 +595,12 @@ export class PostgresBackendRepository implements BackendRepository {
       try {
         await client.query("ROLLBACK");
       } catch (_rollbackError) {
-        // 连接故障时保留最初的业务/数据库异常，池会负责淘汰不可用连接。
+        // 无法回滚的连接状态不可信，必须显式淘汰，不能交给下一次请求继续使用。
+        discardConnection = true;
       }
       throw error;
     } finally {
-      client.release();
+      client.release(discardConnection);
     }
   }
 }
@@ -614,6 +628,13 @@ function identityKey(deviceId: string, userId?: string, anonymousDeviceId?: stri
   return createHash("sha256")
     .update(JSON.stringify([deviceId, userId ?? null, anonymousDeviceId ?? null]))
     .digest("hex");
+}
+
+/** 先占据稳定设备锁，再读取权益行；不存在的权益行自身无法用 FOR UPDATE 加锁。 */
+async function lockEntitlementDevice(client: PoolClient, deviceId: string): Promise<void> {
+  await client.query('INSERT INTO lumen_entitlement_device_locks (device_id) VALUES ($1) ON CONFLICT (device_id) DO NOTHING',
+    [deviceId]);
+  await client.query('SELECT device_id FROM lumen_entitlement_device_locks WHERE device_id = $1 FOR UPDATE', [deviceId]);
 }
 
 async function selectFeedbackForUpdate(

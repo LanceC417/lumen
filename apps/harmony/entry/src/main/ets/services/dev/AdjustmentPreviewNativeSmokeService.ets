@@ -10,6 +10,8 @@ import { ImportService } from '../import/ImportService';
 import { AdjustmentPreviewService } from '../render/AdjustmentPreviewService';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
 import { NativeAdjustmentRenderService } from '../render/NativeAdjustmentRenderService';
+import { CanvasExportService } from '../render/CanvasExportService';
+import { PhotographicSpatialProcessor, photographicSpatialScale } from '../render/PhotographicSpatialMath';
 import {
   AdjustmentGlobalToneInput, applyAdjustmentGlobalTone, createAdjustmentGlobalToneKernel,
   createLinearToSrgbLut, createSrgbToLinearByteLut, sampleAdjustmentCurveLut, srgbToLinearChannel
@@ -27,12 +29,15 @@ const WIDTH: number = 1440;
 const HEIGHT: number = 960;
 const COLUMNS: number = 4;
 const ROWS: number = 3;
+const DETAIL_WIDTH: number = 320;
+const DETAIL_HEIGHT: number = 240;
 
 interface PreviewSampleFrame {
   width: number;
   height: number;
   samples: number[];
   usedOriginalSource: boolean;
+  pixels?: Uint8Array;
 }
 
 interface PreviewParityEvidence {
@@ -59,6 +64,32 @@ interface PreviewSmokeSummary {
   results: PreviewParityEvidence[];
   toneMath: ToneMathEvidence[];
   curveResults: CurveParityEvidence[];
+  detailResults: DetailParityEvidence[];
+}
+
+interface DetailParityEvidence {
+  name: string;
+  spatialModelVersion: number;
+  hslModelVersion: number;
+  nativeSpatialVerified: boolean;
+  maximumNativeTsDelta: number;
+  hslExecution: string;
+  interactiveWidth: number;
+  settledWidth: number;
+  exportWidth: number;
+  previewChangedPixels: number;
+  exportChangedPixels: number;
+  maximumPreviewSourceDelta: number;
+  maximumExportSourceDelta: number;
+  maximumInteractiveSettledDelta: number;
+  maximumPreviewExportDelta: number;
+  exportBytes: number;
+  elapsedMs: number;
+}
+
+interface PixelDifference {
+  maximumRgbDelta: number;
+  changedPixels: number;
 }
 
 interface CurveParityEvidence {
@@ -99,10 +130,10 @@ export class AdjustmentPreviewNativeSmokeService {
     const directory = `${root}/${runId}`;
     fileIo.mkdirSync(directory);
     const summary: PreviewSmokeSummary = {
-      runId, scope: 'native-photographic-v2/legacy-v1-math, contrast and v2-master-curve render parity; not UI gesture or compositor flash validation',
+      runId, scope: 'native-photographic-v2/legacy-v1-math, contrast/master-curve, spatial-v2/HSL-v2 synthetic-320x240 preview/export; not camera quality, UI gesture or compositor flash validation',
       colorProfile: 'sRGB',
       status: 'failed', error: '', sourceWidth: WIDTH, sourceHeight: HEIGHT,
-      sourceUnchanged: false, results: [], toneMath: [], curveResults: []
+      sourceUnchanged: false, results: [], toneMath: [], curveResults: [], detailResults: []
     };
     hilog.info(LOG_DOMAIN, LOG_TAG, 'BEGIN %{public}s', directory);
     try {
@@ -110,7 +141,7 @@ export class AdjustmentPreviewNativeSmokeService {
       await WorkflowPngService.writePng(path, AdjustmentPreviewNativeSmokeService.createFixture(), WIDTH, HEIGHT, 'sRGB');
       const originalBytes = WorkflowExecutionRuntimeService.readExactBytes(path, 0, fileIo.statSync(path).size);
       const originalFrame = await AdjustmentPreviewNativeSmokeService.readFrame(path, true);
-      const asset = await ImportService.createManagedAsset(path, '[开发验证] 对比度预览色块.png');
+      const asset = await ImportService.createManagedAsset(path, '示例 · 调整色块.png');
       const session = EditorSessionService.createSessionFromAsset(asset);
       const sessionBefore = JSON.stringify(session);
       const testLayer = session.document.layers.find((item: EditorLayer): boolean => item.id === session.selectedLayerId);
@@ -128,6 +159,7 @@ export class AdjustmentPreviewNativeSmokeService {
         hilog.info(LOG_DOMAIN, LOG_TAG, 'FRAME %{public}s', JSON.stringify(evidence));
       }
       summary.curveResults = await AdjustmentPreviewNativeSmokeService.verifyCurveFrames(context, testLayer, originalFrame);
+      summary.detailResults = await AdjustmentPreviewNativeSmokeService.verifyDetailFrames(context, directory);
       const afterBytes = WorkflowExecutionRuntimeService.readExactBytes(path, 0, fileIo.statSync(path).size);
       summary.sourceUnchanged = AdjustmentPreviewNativeSmokeService.equalBytes(originalBytes, afterBytes) &&
         JSON.stringify(session) === sessionBefore;
@@ -144,6 +176,147 @@ export class AdjustmentPreviewNativeSmokeService {
       fileIo.closeSync(file);
     }
     hilog.info(LOG_DOMAIN, LOG_TAG, 'DONE %{public}s summary=%{public}s', JSON.stringify(summary), `${directory}/summary.json`);
+  }
+
+  /** 同尺寸小图隔离缩放变量；CanvasExportService 真实编码后再读回，不拿预览文件冒充导出。 */
+  private static async verifyDetailFrames(context: common.Context, directory: string): Promise<DetailParityEvidence[]> {
+    const path = `${directory}/detail-patches.png`;
+    await WorkflowPngService.writePng(path, AdjustmentPreviewNativeSmokeService.detailFixture(), DETAIL_WIDTH, DETAIL_HEIGHT, 'sRGB');
+    const sourceBytes = WorkflowExecutionRuntimeService.readExactBytes(path, 0, fileIo.statSync(path).size);
+    const original = await AdjustmentPreviewNativeSmokeService.readFrame(path, true, true);
+    const asset = await ImportService.createManagedAsset(path, '示例 · 细节与色彩.png');
+    const session = EditorSessionService.createSessionFromAsset(asset);
+    const before = JSON.stringify(session);
+    const cases = AdjustmentPreviewNativeSmokeService.detailCases();
+    const results: DetailParityEvidence[] = [];
+    for (let index = 0; index < cases.length; index += 1) {
+      const started = Date.now();
+      const item = cases[index];
+      const edited = EditorSessionService.cloneSession(session);
+      const layer = edited.document.layers.find((entry: EditorLayer): boolean => entry.id === edited.selectedLayerId);
+      if (layer === undefined) throw new Error('细节与色彩示例图层不存在');
+      layer.adjustments = item.adjustments;
+      const a = item.adjustments;
+      const hasSpatial = a.texture !== 0 || a.clarity !== 0 || a.sharpening !== 0 || a.noiseReduction !== 0;
+      const maximumNativeTsDelta = hasSpatial ? AdjustmentPreviewNativeSmokeService.verifySpatialMath(a) : -1;
+      const interactive = await AdjustmentPreviewNativeSmokeService.renderFrame(context, layer, true, 201 + index * 2, DETAIL_WIDTH, true);
+      const settled = await AdjustmentPreviewNativeSmokeService.renderFrame(context, layer, false, 202 + index * 2, DETAIL_WIDTH, true);
+      const exportPath = `${directory}/${item.name}.png`;
+      const output = await CanvasExportService.renderCanvas(edited, exportPath, {
+        format: 'PNG', quality: 100, width: DETAIL_WIDTH, height: DETAIL_HEIGHT,
+        colorProfile: 'sRGB', metadataPolicy: '移除全部信息', transparentBackground: true, outputSharpening: 0
+      });
+      const exported = await AdjustmentPreviewNativeSmokeService.readFrame(exportPath, false, true);
+      const previewChange = AdjustmentPreviewNativeSmokeService.pixelDifference(original, settled);
+      const exportChange = AdjustmentPreviewNativeSmokeService.pixelDifference(original, exported);
+      const previewParity = AdjustmentPreviewNativeSmokeService.pixelDifference(interactive, settled);
+      const exportParity = AdjustmentPreviewNativeSmokeService.pixelDifference(settled, exported);
+      if (interactive.usedOriginalSource || settled.usedOriginalSource || previewChange.changedPixels === 0 ||
+        exportChange.changedPixels === 0 || output.bytesWritten <= 0 || output.usedDirectSourcePath) {
+        throw new Error(`${item.name}: 非中性调整没有实际预览或导出效果`);
+      }
+      if (previewParity.maximumRgbDelta > 1) throw new Error(`${item.name}: 同尺寸拖动与松手像素不一致`);
+      // 此夹具没有缩放、变换或透明遮罩；画布合成须保持像素中心，不能引入半像素偏移。
+      if (exportParity.maximumRgbDelta > 1) throw new Error(`${item.name}: 同尺寸预览与导出像素不一致`);
+      const result: DetailParityEvidence = {
+        name: item.name, spatialModelVersion: a.spatialModelVersion === 2 ? 2 : 1,
+        hslModelVersion: a.hslModelVersion === 2 ? 2 : 1, nativeSpatialVerified: hasSpatial,
+        maximumNativeTsDelta, hslExecution: item.name.includes('hsl') ? 'typescript-v2' : 'inactive',
+        interactiveWidth: interactive.width, settledWidth: settled.width, exportWidth: exported.width,
+        previewChangedPixels: previewChange.changedPixels, exportChangedPixels: exportChange.changedPixels,
+        maximumPreviewSourceDelta: previewChange.maximumRgbDelta, maximumExportSourceDelta: exportChange.maximumRgbDelta,
+        maximumInteractiveSettledDelta: previewParity.maximumRgbDelta, maximumPreviewExportDelta: exportParity.maximumRgbDelta,
+        exportBytes: output.bytesWritten, elapsedMs: Date.now() - started
+      };
+      results.push(result);
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'DETAIL %{public}s', JSON.stringify(result));
+    }
+    const afterBytes = WorkflowExecutionRuntimeService.readExactBytes(path, 0, fileIo.statSync(path).size);
+    if (JSON.stringify(session) !== before || !AdjustmentPreviewNativeSmokeService.equalBytes(sourceBytes, afterBytes)) {
+      throw new Error('细节与色彩验证改写了原始会话或示例原图');
+    }
+    return results;
+  }
+
+  private static detailCases(): ToneMathCase[] {
+    const cases: ToneMathCase[] = [];
+    const create = (name: string): LayerAdjustments => {
+      const adjustments = AdjustmentPipelineService.defaultAdjustments();
+      adjustments.spatialModelVersion = 2;
+      adjustments.hslModelVersion = 2;
+      cases.push({ name, adjustments, brightness: 0 });
+      return adjustments;
+    };
+    create('spatial-texture').texture = 80;
+    create('spatial-clarity').clarity = 80;
+    create('spatial-sharpening').sharpening = 80;
+    create('spatial-noise-reduction').noiseReduction = 100;
+    const combined = create('spatial-combined');
+    combined.texture = 45; combined.clarity = 35; combined.sharpening = 35; combined.noiseReduction = 50;
+    create('hsl-hue').hsl.blue.hue = 35;
+    create('hsl-saturation').hsl.blue.saturation = -60;
+    create('hsl-luminance').hsl.blue.luminance = 35;
+    const all = create('spatial-hsl-combined');
+    all.texture = 45; all.clarity = 35; all.sharpening = 35; all.noiseReduction = 50;
+    all.hsl.blue.hue = 20; all.hsl.blue.saturation = 40; all.hsl.blue.luminance = 20;
+    return cases;
+  }
+
+  private static verifySpatialMath(adjustments: LayerAdjustments): number {
+    const pixels = AdjustmentPreviewNativeSmokeService.detailFixture();
+    const expected = new Uint8Array(pixels);
+    const scale = photographicSpatialScale(DETAIL_WIDTH, DETAIL_HEIGHT);
+    const reference = new PhotographicSpatialProcessor(expected, DETAIL_WIDTH, DETAIL_HEIGHT, adjustments, scale);
+    while (!reference.renderNextRows(8)) { /* 仅 320×240 有界夹具；不在此执行用户照片。 */ }
+    const handle = NativeAdjustmentRenderService.createSpatial(pixels, DETAIL_WIDTH, DETAIL_HEIGHT, adjustments, scale);
+    try {
+      while (!NativeAdjustmentRenderService.renderSpatialRows(handle, 8)) { /* 真实平台 NAPI，不用替身。 */ }
+    } finally {
+      NativeAdjustmentRenderService.disposeSpatial(handle);
+    }
+    let maximum = 0;
+    for (let index = 0; index < pixels.length; index += 1) {
+      if (index % 4 === 3 && pixels[index] !== expected[index]) throw new Error('Native 空间滤镜改变 alpha');
+      maximum = Math.max(maximum, Math.abs(pixels[index] - expected[index]));
+    }
+    if (maximum > 1) throw new Error(`Native 空间滤镜与 TS 参考不一致，最大差 ${maximum}`);
+    return maximum;
+  }
+
+  private static pixelDifference(left: PreviewSampleFrame, right: PreviewSampleFrame): PixelDifference {
+    const a = left.pixels;
+    const b = right.pixels;
+    if (a === undefined || b === undefined || left.width !== DETAIL_WIDTH || left.height !== DETAIL_HEIGHT ||
+      left.width !== right.width || left.height !== right.height || a.length !== DETAIL_WIDTH * DETAIL_HEIGHT * 4 ||
+      a.length !== b.length) throw new Error('细节验证缺少真实同尺寸像素');
+    let maximumRgbDelta = 0;
+    let changedPixels = 0;
+    for (let offset = 0; offset < a.length; offset += 4) {
+      if (a[offset + 3] !== 255 || b[offset + 3] !== 255) throw new Error('细节或导出改变不透明 alpha');
+      let delta = 0;
+      for (let channel = 0; channel < 3; channel += 1) delta = Math.max(delta, Math.abs(a[offset + channel] - b[offset + channel]));
+      if (delta > 0) changedPixels += 1;
+      maximumRgbDelta = Math.max(maximumRgbDelta, delta);
+    }
+    return { maximumRgbDelta, changedPixels };
+  }
+
+  private static detailFixture(): Uint8Array {
+    const colors: number[][] = [[32, 32, 32], [88, 88, 88], [144, 144, 144], [208, 208, 208],
+      [180, 64, 48], [48, 168, 72], [48, 72, 184], [208, 176, 48],
+      [40, 144, 152], [168, 56, 152], [176, 120, 88], [40, 64, 88]];
+    const pixels = new Uint8Array(DETAIL_WIDTH * DETAIL_HEIGHT * 4);
+    for (let y = 0; y < DETAIL_HEIGHT; y += 1) {
+      for (let x = 0; x < DETAIL_WIDTH; x += 1) {
+        const color = colors[Math.floor(y * ROWS / DETAIL_HEIGHT) * COLUMNS + Math.floor(x * COLUMNS / DETAIL_WIDTH)];
+        const detail = 10 * Math.sin(x * Math.PI / 2) + 15 * Math.sin(y * Math.PI / 10) +
+          18 * Math.sin((x + y) * Math.PI / 40) + ((x * 17 + y * 31) % 13) - 6;
+        const offset = (y * DETAIL_WIDTH + x) * 4;
+        for (let channel = 0; channel < 3; channel += 1) pixels[offset + channel] = Math.max(0, Math.min(255, Math.round(color[channel] + detail)));
+        pixels[offset + 3] = 255;
+      }
+    }
+    return pixels;
   }
 
   private static async verifyCurveFrames(context: common.Context, sourceLayer: EditorLayer,
@@ -359,7 +532,7 @@ export class AdjustmentPreviewNativeSmokeService {
   }
 
   private static async renderFrame(context: common.Context, layer: EditorLayer, interactive: boolean,
-    version: number): Promise<PreviewSampleFrame> {
+    version: number, sourceWidth: number = WIDTH, includePixels: boolean = false): Promise<PreviewSampleFrame> {
     const profile = resolveAdjustmentRenderProfile('pad', interactive ? 'interactive' : 'settled');
     const result = await AdjustmentPreviewService.render(context, layer, profile.longestEdge,
       AdjustmentPreviewService.createToken(version), {
@@ -371,9 +544,9 @@ export class AdjustmentPreviewNativeSmokeService {
         throw new Error('精调输出没有实际像素帧，不能以原图替代自检');
       }
       const frame = result.pixelMap === undefined
-        ? await AdjustmentPreviewNativeSmokeService.readFrame(result.uri, result.usedOriginalSource)
-        : await AdjustmentPreviewNativeSmokeService.samplePixelMap(result.pixelMap, result.usedOriginalSource);
-      if (!result.usedOriginalSource && frame.width !== Math.min(WIDTH, profile.longestEdge)) {
+        ? await AdjustmentPreviewNativeSmokeService.readFrame(result.uri, result.usedOriginalSource, includePixels)
+        : await AdjustmentPreviewNativeSmokeService.samplePixelMap(result.pixelMap, result.usedOriginalSource, includePixels);
+      if (!result.usedOriginalSource && frame.width !== Math.min(sourceWidth, profile.longestEdge)) {
         throw new Error('未按真实交互/松手策略生成预览尺寸');
       }
       return frame;
@@ -387,28 +560,39 @@ export class AdjustmentPreviewNativeSmokeService {
     }
   }
 
-  private static async readFrame(path: string, usedOriginalSource: boolean): Promise<PreviewSampleFrame> {
+  private static async readFrame(path: string, usedOriginalSource: boolean, includePixels: boolean = false): Promise<PreviewSampleFrame> {
     const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
-    const source = image.createImageSource(file.fd);
+    let source: image.ImageSource | undefined = undefined;
     let pixelMap: image.PixelMap | undefined = undefined;
     try {
+      // 解码器构造也可能失败；从 FD 取得后立即进入同一清理边界。
+      source = image.createImageSource(file.fd);
       pixelMap = await source.createPixelMap({ desiredPixelFormat: image.PixelMapFormat.RGBA_8888, editable: false });
-      return await AdjustmentPreviewNativeSmokeService.samplePixelMap(pixelMap, usedOriginalSource);
+      return await AdjustmentPreviewNativeSmokeService.samplePixelMap(pixelMap, usedOriginalSource, includePixels);
     } finally {
-      if (pixelMap !== undefined) await pixelMap.release();
-      await source.release();
-      fileIo.closeSync(file);
+      // 任意一个平台 release 抛错，其他资源也必须继续释放；异常最终交给 run 的失败摘要。
+      try {
+        if (pixelMap !== undefined) await pixelMap.release();
+      } finally {
+        try {
+          if (source !== undefined) await source.release();
+        } finally {
+          fileIo.closeSync(file);
+        }
+      }
     }
   }
 
   /** Verify both decoded source/PNG profiles and direct native frames without retagging their color space. */
-  private static async samplePixelMap(pixelMap: image.PixelMap, usedOriginalSource: boolean): Promise<PreviewSampleFrame> {
+  private static async samplePixelMap(pixelMap: image.PixelMap, usedOriginalSource: boolean,
+    includePixels: boolean = false): Promise<PreviewSampleFrame> {
     ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
     const info = await pixelMap.getImageInfo();
     const bytes = new ArrayBuffer(info.size.width * info.size.height * 4);
     await pixelMap.readPixelsToBuffer(bytes);
     return {
       width: info.size.width, height: info.size.height, usedOriginalSource,
+      pixels: includePixels ? new Uint8Array(bytes) : undefined,
       samples: AdjustmentPreviewNativeSmokeService.sampleCenters(new Uint8Array(bytes), info.size.width, info.size.height)
     };
   }

@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import {
   CropFrame,
   CropFrameHandle,
@@ -13,6 +14,7 @@ import {
  */
 @Component
 export struct LumenEditorCropOverlay {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop leftMargin: number = 0;
   @Prop topMargin: number = 0;
   @Prop rightMargin: number = 0;

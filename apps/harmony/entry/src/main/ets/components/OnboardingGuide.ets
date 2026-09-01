@@ -1,8 +1,10 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenIcon } from './LumenIcon';
 
 @Component
 export struct OnboardingGuide {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   onFinish: () => void = () => {};
   @State private page: number = 0;
@@ -12,15 +14,15 @@ export struct OnboardingGuide {
   }
 
   private pageTitle(): string {
-    if (this.page === 0) return '画布优先，控件按需出现';
-    if (this.page === 1) return '手指负责导航，笔负责精修';
+    if (this.page === 0) return '照片居中，工具随手可及';
+    if (this.page === 1) return '用触控完成浏览与精修';
     return '按拍摄题材进入专项模式';
   }
 
   private pageSubtitle(): string {
-    if (this.page === 0) return '横屏 3:2 工作区会尽量把像素留给照片，而不是留给工具栏。';
-    if (this.page === 1) return '常用动作直接发生在画布上，桌面端同时保留键鼠精确操作。';
-    return '缩星、堆栈、全景和延时把所需步骤放在一起，自动完成可以安全省略的环节。';
+    if (this.page === 0) return '从图库或文件打开照片，项目自动保存在本机，原片不会被覆盖。';
+    if (this.page === 1) return '拖动滑块调整画面，轻点参数数值可以精确输入。';
+    return '风光专项集中多张照片的检查、合成与精调；仅可用功能能够开始处理。';
   }
 
   @Builder
@@ -35,11 +37,11 @@ export struct OnboardingGuide {
       .backgroundColor(this.tokens().layerRowActive)
 
       Column({ space: 3 }) {
-        Text(title)
+        Text(lumenText(title, this.language))
           .fontSize(LUMEN_METRICS.fontMd)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
-        Text(detail)
+        Text(lumenText(detail, this.language))
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textSecondary)
           .maxLines(2)
@@ -57,13 +59,13 @@ export struct OnboardingGuide {
   private pageContent() {
     Column({ space: 10 }) {
       if (this.page === 0) {
-        this.guideItem('menu', '顶部默认隐藏', '单击画布空白处或下滑可唤出；需要专注照片时再次收起。')
-        this.guideItem('slider', '工具按组展开', '底部只常驻“专项、调色、局部、几何、组织”，点按后出现对应二级工具。')
-        this.guideItem('reset', '快速回到全图', '两指缩放和平移画布；双击空白处恢复适合屏幕。')
+        this.guideItem('menu', '常用操作保持可见', '顶部提供返回、撤销、重做、保存和导出，随时可以继续操作。')
+        this.guideItem('slider', '四个编辑模式', '底部切换“调整、局部、图层、裁切”，右侧显示当前模式的工具。')
+        this.guideItem('reset', '快速回到全图', '双指缩放、单指平移画面；点击顶部复位按钮回到完整画面。')
       } else if (this.page === 1) {
-        this.guideItem('move', '直接拖动画面元素', '单指拖动选中图层，两指缩放；靠近画布中心、边缘或其他图层会自动吸附。')
-        this.guideItem('pen', '手写笔留给局部工具', '修复、蒙版和选区使用手写笔；另一只手仍可用手指移动与缩放画布。')
-        this.guideItem('layers', '桌面端支持多选', '按住 Shift 连续选择，Cmd/Ctrl 点按增减选择；在“组织”中对齐或均匀分布。')
+        this.guideItem('slider', '拖动与精确输入', '滑块拖动时预览效果，松开后保留调整；点击数值输入准确参数。')
+        this.guideItem('pen', '局部工具直接涂抹', '在局部面板打开蒙版、修复或选区，然后直接在照片上涂抹。')
+        this.guideItem('layers', '先选图层再调整', '在图层面板选择要编辑的照片；锁定图层需解锁后才能修改。')
       } else {
         this.guideItem('magic', '先选择题材', '缩星、HDR、景深、降噪堆栈、全景和延时各自提供一条精简流程。')
         this.guideItem('folder', '先检查素材再执行', '数量、格式、尺寸或源文件可读性不满足时会提示修正，并暂停开始处理。')
@@ -83,25 +85,25 @@ export struct OnboardingGuide {
       Column() {
         Row() {
           Column({ space: 4 }) {
-            Text('欢迎使用 Lumen')
+            Text(lumenText('欢迎使用 Lumen', this.language))
               .fontSize(LUMEN_METRICS.fontXs)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().iconActive)
-            Text(this.pageTitle())
+            Text(lumenText(this.pageTitle(), this.language))
               .fontSize(24)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.tokens().textPrimary)
           }
           .alignItems(HorizontalAlign.Start)
           Blank()
-          Text(`${this.page + 1} / 3`)
+          Text(lumenText(`${this.page + 1} / 3`, this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
         }
         .width('100%')
         .padding({ left: 24, right: 24, top: 22, bottom: 12 })
 
-        Text(this.pageSubtitle())
+        Text(lumenText(this.pageSubtitle(), this.language))
           .width('100%')
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textSecondary)
@@ -116,7 +118,7 @@ export struct OnboardingGuide {
         .padding({ left: 24, right: 24 })
 
         Row({ space: 10 }) {
-          Button('跳过')
+          Button(lumenText('跳过', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
@@ -125,7 +127,7 @@ export struct OnboardingGuide {
             .onClick(() => this.onFinish())
           Blank()
           if (this.page > 0) {
-            Button('上一步')
+            Button(lumenText('上一步', this.language))
               .height(40)
               .fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textSecondary)
@@ -135,7 +137,7 @@ export struct OnboardingGuide {
                 this.page -= 1;
               })
           }
-          Button(this.page === 2 ? '开始使用' : '下一步')
+          Button(lumenText(this.page === 2 ? '开始使用' : '下一步', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontWeight(FontWeight.Medium)

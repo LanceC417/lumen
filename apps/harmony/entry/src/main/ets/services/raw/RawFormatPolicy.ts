@@ -15,6 +15,9 @@ export const RAW_DNG_MIME_TYPES: readonly string[] = [
 export const RAW_FILE_SUFFIX_FILTER: string =
   '相机 RAW|dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
 
+export const RAW_UNAVAILABLE_MESSAGE: string =
+  'RAW 显影暂未开放。相机兼容性与色彩准确性还未验证完成，请先将原片显影为 JPEG 或 PNG 后打开。';
+
 export interface RawCameraReleaseEvidence {
   normalizedMake: string;
   normalizedModel: string;
@@ -46,4 +49,19 @@ export function isReleaseCamera(normalizedMake: string, normalizedModel: string)
       evidence.deviceMatrixId.trim() !== '') return true;
   }
   return false;
+}
+
+/** 只返回已有完整证据的副本，设置页不得借用上游候选机型列表冒充本产品验收。 */
+export function rawReleaseCameraEvidence(): RawCameraReleaseEvidence[] {
+  const result: RawCameraReleaseEvidence[] = [];
+  for (let index = 0; index < RELEASE_CAMERA_EVIDENCE.length; index += 1) {
+    const evidence = RELEASE_CAMERA_EVIDENCE[index];
+    if (evidence.normalizedMake.trim() === '' || evidence.normalizedModel.trim() === '' ||
+      evidence.sampleSetId.trim() === '' || evidence.colorBaselineId.trim() === '' ||
+      evidence.deviceMatrixId.trim() === '') continue;
+    result.push({ normalizedMake: evidence.normalizedMake, normalizedModel: evidence.normalizedModel,
+      sampleSetId: evidence.sampleSetId, colorBaselineId: evidence.colorBaselineId,
+      deviceMatrixId: evidence.deviceMatrixId });
+  }
+  return result;
 }

@@ -46,6 +46,13 @@ test("default admin fallback rate-limits newly added routes", () => {
   assert.equal(decision?.remaining, 59);
 });
 
+test('automatically registered HEAD routes share the GET request limit', () => {
+  const guard = new PublicRequestGuard([{ method: 'GET', path: '/config', maximumRequests: 2, windowMs: 10_000 }]);
+  assert.equal(guard.consume('HEAD', '/config', 'client')?.remaining, 1);
+  assert.equal(guard.consume('GET', '/config', 'client')?.remaining, 0);
+  assert.equal(guard.consume('HEAD', '/config', 'client')?.allowed, false);
+});
+
 test("wildcard admin rules share one counter across resource identifiers", () => {
   const guard = new PublicRequestGuard([{
     method: "GET",

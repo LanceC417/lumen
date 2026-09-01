@@ -85,6 +85,10 @@ test('workflow asset preflight math 模块行为保持稳定', () => {
   assert.equal(isManagedRawOutputDirectory('/data/app/files', '/data/app/files/lumen-workflows/assets/set-1'), true);
   assert.equal(isManagedRawOutputDirectory('/data/app/files/', '/data/app/files/lumen-raw-developed/'), true);
   assert.equal(isManagedRawOutputDirectory('/data/app/files', '/data/app/files'), false);
+  for (const alias of ['/data/app/files/.', '/data/app/files/./', '/data/app//files//./.']) {
+    assert.equal(isManagedRawOutputDirectory('/data/app/files', alias), false, alias);
+  }
+  assert.equal(isManagedRawOutputDirectory('/data/app/files', '/data/app/files/./raw/.'), true);
   assert.equal(isManagedRawOutputDirectory('/data/app/files', '/data/app/files-other/output'), false);
   assert.equal(isManagedRawOutputDirectory('/data/app/files', '/data/app/files/work/../outside'), false);
   assert.equal(isManagedRawOutputDirectory('/data/app/files', ''), false);

@@ -99,6 +99,9 @@ export class EditorPreviewCoordinator {
         temperature: layer.temperature,
         tint: layer.tint,
         saturation: layer.saturation,
+        glow: layer.glow,
+        highlightBloom: layer.highlightBloom,
+        gradientSmoothing: layer.gradientSmoothing,
         adjustments: layer.adjustments,
         geometry: layer.geometry,
         lut: layer.lut,
@@ -112,6 +115,17 @@ export class EditorPreviewCoordinator {
       // 精确帧只由图层源和渲染参数决定，不能因此把刚完成的裁切帧误判为过期。
       return `${layer.id}-${layer.assetUri}-${layer.displayAssetUri === undefined ? '' : layer.displayAssetUri}`;
     }
+  }
+
+  private static canvasRenderSignature(session: EditorSession): string {
+    // 正文保存会递增 documentVersion；它、选区和项目名称均不改变画布像素，不能抢占在途合成。
+    return JSON.stringify({
+      projectId: session.document.projectId,
+      width: session.document.width,
+      height: session.document.height,
+      colorProfile: session.document.colorProfile,
+      layers: session.document.layers
+    });
   }
 
   static hasStructuredLayers(session: EditorSession): boolean {
@@ -150,6 +164,8 @@ export class EditorPreviewCoordinator {
       CanvasCompositePreviewService.cancel(this.canvasToken);
       this.canvasToken = undefined;
     }
+    // 取消后同一文档仍允许重试，签名只去重有效的在途或已发布结果。
+    this.canvasSignature = '';
     bridge.onCanvasStale();
     bridge.onCanvasStateChanged(phase, phase === 'cancelled' ? '已取消合成预览，可随时重试' : '');
   }
@@ -164,7 +180,7 @@ export class EditorPreviewCoordinator {
       this.cancelCanvas(bridge);
       return;
     }
-    const signature = EditorPreviewCoordinator.documentSignature(session);
+    const signature = EditorPreviewCoordinator.canvasRenderSignature(session);
     if (!force && signature === this.canvasSignature) return;
     this.canvasSignature = signature;
     bridge.onCanvasStale();
@@ -340,6 +356,7 @@ export class EditorPreviewCoordinator {
     if (EditorPreviewCoordinator.hasVisibleRaw(snapshot)) {
       if (this.canvasToken === token) {
         bridge.onCanvasStateChanged('failed', '当前项目包含尚未兼容的 RAW 图层，请使用 JPEG 或 PNG 照片');
+        this.canvasSignature = '';
         this.canvasToken = undefined;
       }
       return;
@@ -348,6 +365,7 @@ export class EditorPreviewCoordinator {
     if (hostContext === undefined) {
       if (this.canvasToken === token) {
         bridge.onCanvasStateChanged('failed', '无法访问应用文件，请返回首页后重试');
+        this.canvasSignature = '';
         this.canvasToken = undefined;
       }
       return;
@@ -356,11 +374,16 @@ export class EditorPreviewCoordinator {
       bridge.onCanvasStateChanged('renderingPreview', '正在生成合成预览');
       const targetWidth = bridge.getDeviceType() === 'pad' ? 540 : 900;
       const result = await CanvasCompositePreviewService.render(hostContext, snapshot, targetWidth, token);
-      if (token.cancelled || this.canvasToken !== token || result.version !== this.canvasVersion) return;
+      if (token.cancelled || this.canvasToken !== token || result.version !== this.canvasVersion) {
+        CanvasCompositePreviewService.discardUnpublishedPreview(result);
+        return;
+      }
       bridge.onCanvasPublished(result.uri);
+      CanvasCompositePreviewService.retainPublishedPreview(hostContext, result.uri);
       bridge.onCanvasStateChanged('ready', '');
     } catch (error) {
       const previewError = error as CanvasCompositePreviewError;
+      if (this.canvasToken === token) this.canvasSignature = '';
       if (previewError.code === 'CANCELLED' || previewError.code === 'STALE_REQUEST') return;
       if (EditorPreviewCoordinator.hasStructuredLayers(snapshot) && this.canvasToken === token) {
         const message = EditorPreviewCoordinator.canvasFailureMessage(previewError.message);

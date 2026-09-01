@@ -4,6 +4,7 @@ import {
   LumenLayerMaskParameterId
 } from '../components/LumenLayerMaskDialog';
 import { EditorLayer, EditorSession } from '../models/EditorSession';
+import { editorBrushPressure } from '../services/editor/EditorInputPolicy';
 import { MaskBrushPoint, MaskSize } from '../models/LayerMaskContracts';
 import { EditorSessionService } from '../services/editor/EditorSessionService';
 import {
@@ -250,7 +251,7 @@ export class LayerMaskPageController {
     const size: MaskSize = LayerMaskController.maskSize(
       EditorPageQuery.selectedMaskLayer(session), this.preferredMaskSize(bridge)
     );
-    const pressure = touch.pressure === undefined || touch.pressure <= 0 ? 1 : Math.min(1, touch.pressure);
+    const pressure = editorBrushPressure(touch.pressure);
     const point: MaskBrushPoint = {
       x: Math.max(0, Math.min(size.width - 1, touch.x / this.previewWidth(bridge) * size.width)),
       y: Math.max(0, Math.min(size.height - 1, touch.y / this.previewHeight(bridge) * size.height)),

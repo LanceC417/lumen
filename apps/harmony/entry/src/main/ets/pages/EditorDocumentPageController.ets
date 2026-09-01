@@ -71,6 +71,7 @@ export class EditorDocumentPageController {
   // 光学参数拖动时只保留 latest-only 草稿，不把每个触点发布成 ArkUI 文档状态。
   // 预览协调器从这里读取最新草稿；松手后真正的 EditorSession 才成为唯一事实源。
   private interactiveDraftSession: EditorSession | undefined = undefined;
+  private interactiveRevision: number = 0;
 
   dispose(bridge?: EditorDocumentPageBridge): void {
     if (this.autoSaveTimer >= 0) {
@@ -168,9 +169,15 @@ export class EditorDocumentPageController {
       this.previewCoordinator.cancelAllAdjustments();
       this.releaseAllAdjustmentPreviews(bridge);
       this.neutralHistogramCache.clear();
-      this.interactiveDraftSession = undefined;
+      this.clearInteractiveAdjustment(bridge);
+      this.cancelScheduledHistogram();
+      this.histogramVersion += 1;
+      this.clearWarningOverlays(bridge);
+      this.clearHistogramData(bridge);
+      bridge.preview.histogramBusy = false;
     }
     bridge.setSession(nextSession);
+    if (selectedSourceChanged && !projectChanged) this.cancelInteractiveAdjustment(bridge);
     bridge.chrome.projectSavePhase = nextSession.dirty ? 'dirty' : 'saved';
     // 双指缩放和平移只更新查看状态，不能重建历史、重置自动保存或启动像素任务。
     if (viewportOnly) return;
@@ -234,6 +241,7 @@ export class EditorDocumentPageController {
     );
     const live = bridge.preview.canvasInteractiveState;
     live.layerId = selectedLayerId;
+    live.draftLayer = draftSession === undefined ? undefined : selected;
     live.brightness = effects.brightness;
     live.contrast = effects.contrast;
     live.saturation = effects.saturation;
@@ -258,12 +266,41 @@ export class EditorDocumentPageController {
     } else if (controlId === 'layer-rotation') live.rotation = value;
     live.active = true;
     if (!rasterDraft) this.scheduleInteractiveHistogram(bridge);
-    if (draftSession !== undefined) this.requestInteractivePreview(bridge);
+    if (draftSession !== undefined) {
+      if (rasterDraft) this.requestInteractivePreview(bridge);
+      if (this.hasStructuredLayers(session)) this.requestCanvasPreview(bridge, session);
+    }
+  }
+
+  /** 切层/切色段是取消而非提交：旧像素任务与独立草稿都不能带入新的控件上下文。 */
+  cancelInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
+    if (!bridge.preview.interactiveAdjustmentActive) return;
+    const layerId = bridge.preview.interactiveAdjustmentLayerId;
+    this.previewCoordinator.cancelAdjustment(layerId);
+    // 整画布旧文件可能已在发布草稿时被回收；不能保留已取消的成片并等待一次可能失败的恢复。
+    if (this.interactiveDraftSession !== undefined && this.hasStructuredLayers(bridge.getSession())) {
+      bridge.preview.canvasCompositePreviewUri = '';
+    }
+    this.clearInteractiveAdjustment(bridge);
+    this.publishAdjustmentPreviewRemoval(bridge, layerId, false);
+    this.requestAdjustmentPreview(bridge, 0);
+    this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
   }
 
   /** 松手后保留最后完整帧，直到同一像素管线的新帧就绪，避免闪回原图或切换色调算法。 */
   settleInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
     if (!bridge.preview.interactiveAdjustmentActive) return;
+    const revision = this.interactiveRevision;
+    if (bridge.preview.interactiveAdjustmentControlId === 'layer-opacity' ||
+      bridge.preview.interactiveAdjustmentControlId === 'layer-crop') {
+      bridge.preview.interactiveAdjustmentSettling = true;
+      setTimeout(() => {
+        if (revision !== this.interactiveRevision) return;
+        this.clearInteractiveAdjustment(bridge);
+        this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
+      }, 0);
+      return;
+    }
     const needsFastRasterFrame = this.interactiveDraftSession !== undefined;
     const selected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
     if (selected !== undefined && !EditorPreviewCoordinator.needsRasterPreview(selected) &&
@@ -277,10 +314,13 @@ export class EditorDocumentPageController {
     // ArkUI 会在当前输入事件结束后发布新的 @State 会话。把最终任务放到下一事件周期，
     // 避免 End 回调同栈读取到旧图层并重复生成上一帧；Coordinator 会继续合并重复请求。
     setTimeout(() => {
-      if (bridge.preview.interactiveAdjustmentActive &&
+      if (revision === this.interactiveRevision && bridge.preview.interactiveAdjustmentActive &&
         bridge.preview.interactiveAdjustmentSettling) {
         // 当前输入事件结束后 @State 会话才稳定可见；此时再释放交互草稿并启动最终帧。
         this.interactiveDraftSession = undefined;
+        if (this.hasStructuredLayers(bridge.getSession())) {
+          this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
+        }
         if (needsFastRasterFrame) {
           // 色调和光学不能使用编码空间的 GPU 近似。松手时先用已提交会话生成一张
           // 低分辨率真实帧，再静默精确化；避免快速拖动直接等待最终帧而像“没有生效”。
@@ -340,6 +380,7 @@ export class EditorDocumentPageController {
   }
 
   private clearInteractiveAdjustment(bridge: EditorDocumentPageBridge): void {
+    this.interactiveRevision += 1;
     if (this.interactiveHistogramTimer >= 0) clearTimeout(this.interactiveHistogramTimer);
     if (this.interactiveSettleTimer >= 0) clearTimeout(this.interactiveSettleTimer);
     this.interactiveHistogramTimer = -1;
@@ -355,6 +396,7 @@ export class EditorDocumentPageController {
     const live = bridge.preview.canvasInteractiveState;
     live.active = false;
     live.layerId = '';
+    live.draftLayer = undefined;
     live.brightness = 1;
     live.contrast = 1;
     live.saturation = 1;
@@ -535,6 +577,9 @@ export class EditorDocumentPageController {
     updateWarnings: boolean = true): void {
     const selected = EditorPreviewCoordinator.selectedDisplayLayer(session);
     if (selected === undefined || selected.type === 'RAW') {
+      // 新页面没有可采样照片时也必须推进版本，禁止旧照片异步结果重新写回。
+      this.histogramVersion += 1;
+      this.cancelScheduledHistogram();
       this.clearWarningOverlays(bridge);
       this.clearHistogramData(bridge);
       bridge.preview.histogramBusy = false;
@@ -559,12 +604,12 @@ export class EditorDocumentPageController {
     bridge.preview.histogramBusy = true;
     const context = updateWarnings ? bridge.getContext() : undefined;
     void EditorHistogramService.create(uri, context, layer).then((result) => {
-      if (neutralKey !== '') this.rememberNeutralHistogram(neutralKey, result);
       if (version !== this.histogramVersion) {
         this.replaceWarningOverlay(result.shadowWarningUri, '');
         this.replaceWarningOverlay(result.highlightWarningUri, '');
         return;
       }
+      if (neutralKey !== '') this.rememberNeutralHistogram(neutralKey, result);
       if (updateWarnings) {
         this.replaceWarningOverlay(bridge.preview.histogramShadowWarningUri, result.shadowWarningUri);
         this.replaceWarningOverlay(bridge.preview.histogramHighlightWarningUri, result.highlightWarningUri);

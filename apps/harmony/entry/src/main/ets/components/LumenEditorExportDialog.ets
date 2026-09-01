@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LumenIcon } from './LumenIcon';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { CanvasExportFormat } from '../models/CanvasExportContracts';
@@ -29,6 +30,7 @@ export function createLumenEditorExportDraft(format: CanvasExportFormat, quality
  */
 @Component
 export struct LumenEditorExportDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 620;
   @Prop projectName: string = '';
@@ -103,9 +105,9 @@ export struct LumenEditorExportDialog {
   @Builder
   private info(label: string, value: string) {
     Row({ space: LUMEN_METRICS.spaceSm }) {
-      Text(label).width(72).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary)
+      Text(lumenText(label, this.language)).width(72).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(value).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+      Text(label === '文件名' ? value : lumenText(value, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
     }.width('100%').constraintSize({ minHeight: 30 }).alignItems(VerticalAlign.Center)
   }
@@ -118,7 +120,7 @@ export struct LumenEditorExportDialog {
       } else if (this.hasRenderableImage) {
         Column({ space: 6 }) {
           LoadingProgress().width(22).height(22).color(this.tokens().accent)
-          Text('正在生成预览').fontSize(10).fontColor(this.tokens().textTertiary)
+          Text(lumenText('正在生成预览', this.language)).fontSize(10).fontColor(this.tokens().textTertiary)
         }
       } else {
         LumenIcon({ name: 'layers', iconSize: 30, color: this.tokens().icon })
@@ -130,32 +132,32 @@ export struct LumenEditorExportDialog {
   @Builder
   private settings() {
     Column({ space: 12 }) {
-      Text('文件格式').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
+      Text(lumenText('文件格式', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       Row({ space: 8 }) {
-        Button('JPEG').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+        Button(lumenText('JPEG', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.draft.format === 'JPEG' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.draft.format === 'JPEG' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('JPEG'))
-        Button('PNG').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+        Button(lumenText('PNG', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.draft.format === 'PNG' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.draft.format === 'PNG' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('PNG'))
-        Button('TIFF · 16 位容器').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+        Button(lumenText('TIFF · 16 位容器', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.draft.format === 'TIFF' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.draft.format === 'TIFF' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setFormat('TIFF'))
       }.width('100%')
-      Text('输出尺寸').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
+      Text(lumenText('输出尺寸', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       Row({ space: 8 }) {
-        Button('原始').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('原始', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.sizeMode === 'original' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.sizeMode === 'original' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setSizeMode('original'))
-        Button('长边 2048').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('长边 2048', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.sizeMode === 'long-edge' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.sizeMode === 'long-edge' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setSizeMode('long-edge'))
-        Button('自定义').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('自定义', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.sizeMode === 'custom' ? this.tokens().accentText : this.tokens().textPrimary)
           .backgroundColor(this.sizeMode === 'custom' ? this.tokens().accent : this.tokens().control)
           .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.setSizeMode('custom'))
@@ -163,7 +165,7 @@ export struct LumenEditorExportDialog {
       if (this.sizeMode === 'custom') {
         Row({ space: 8 }) {
         Column({ space: 3 }) {
-          Text('宽').fontSize(10).fontColor(this.tokens().textTertiary).width('100%')
+          Text(lumenText('宽', this.language)).fontSize(10).fontColor(this.tokens().textTertiary).width('100%')
           TextInput({ text: this.draft.widthText, placeholder: '0' }).height(48).type(InputType.Number)
             .maxLength(5)
             .fontSize(LUMEN_METRICS.fontXs).backgroundColor(this.tokens().control)
@@ -175,7 +177,7 @@ export struct LumenEditorExportDialog {
             })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Column({ space: 3 }) {
-          Text('高').fontSize(10).fontColor(this.tokens().textTertiary).width('100%')
+          Text(lumenText('高', this.language)).fontSize(10).fontColor(this.tokens().textTertiary).width('100%')
           TextInput({ text: this.draft.heightText, placeholder: '0' }).height(48).type(InputType.Number)
             .maxLength(5)
             .fontSize(LUMEN_METRICS.fontXs).backgroundColor(this.tokens().control)
@@ -197,7 +199,7 @@ export struct LumenEditorExportDialog {
             })
         }.width('100%')
       } else if (this.draft.format === 'PNG') {
-        Button(this.draft.transparentBackground ? '透明背景 · 开' : '透明背景 · 关').width('100%').height(48)
+        Button(lumenText(this.draft.transparentBackground ? '透明背景 · 开' : '透明背景 · 关', this.language)).width('100%').height(48)
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
           .borderRadius(LUMEN_METRICS.radiusSm)
           .backgroundColor(this.draft.transparentBackground ? this.tokens().controlActive : this.tokens().control)
@@ -211,12 +213,12 @@ export struct LumenEditorExportDialog {
           })
       }.width('100%')
       this.info('位深', this.draft.format === 'TIFF' ? '16 位容器 · 当前有效精度 8 位' : '8 位/通道')
-      Text('输出色彩空间').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
+      Text(lumenText('输出色彩空间', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       this.info('Profile', 'sRGB（导出后复检）')
       this.info('文件名', `${this.outputBaseName()}.${this.draft.format === 'PNG' ? 'png' :
-        (this.draft.format === 'TIFF' ? 'tif' : 'jpg')}（可在系统窗口修改）`)
+        (this.draft.format === 'TIFF' ? 'tif' : 'jpg')} ${lumenText('（可在系统窗口修改）', this.language)}`)
       this.info('保存位置', '点击导出后由系统文件窗口选择')
-      Button(this.draft.keepMetadata ? '拍摄信息 · 保留' : '拍摄信息 · 移除').width('100%').height(48)
+      Button(lumenText(this.draft.keepMetadata ? '拍摄信息 · 保留' : '拍摄信息 · 移除', this.language)).width('100%').height(48)
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
         .borderRadius(LUMEN_METRICS.radiusSm).backgroundColor(this.tokens().control)
         .onClick(() => { const next = this.copyDraft(this.draft); next.keepMetadata = !next.keepMetadata; this.draft = next; })
@@ -229,9 +231,9 @@ export struct LumenEditorExportDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('导出设置').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('导出设置', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text(`全部可见图层 · ${this.documentSizeText}`).fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(`全部可见图层 · ${this.documentSizeText}`, this.language)).fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -246,19 +248,19 @@ export struct LumenEditorExportDialog {
             Column({ space: 5 }) {
               Progress({ value: this.progress, total: 100, type: ProgressType.Linear })
                 .width(190).color(this.tokens().accent)
-              Text(this.cancelRequested ? '正在安全取消…' :
-                (this.progressMessage === '' ? '正在准备导出…' : this.progressMessage))
+              Text(lumenText(this.cancelRequested ? '正在安全取消…' :
+                (this.progressMessage === '' ? '正在准备导出…' : this.progressMessage), this.language))
                 .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(1)
             }.alignItems(HorizontalAlign.Start)
           }
           Blank()
-          Button(this.exporting ? (this.cancelRequested ? '正在取消' : '取消导出') : '取消')
+          Button(lumenText(this.exporting ? (this.cancelRequested ? '正在取消' : '取消导出') : '取消', this.language))
             .height(48).padding({ left: 16, right: 16 }).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.cancelRequested)
             .onClick(() => { if (this.exporting) this.onCancelExport(); else this.onClose(); })
           if (!this.exporting) {
-            Button('选择位置并导出').height(48).padding({ left: 18, right: 18 })
+            Button(lumenText('选择位置并导出', this.language)).height(48).padding({ left: 18, right: 18 })
               .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium).fontColor(this.tokens().accentText)
               .backgroundColor(this.tokens().accent).borderRadius(LUMEN_METRICS.radiusSm)
               .enabled(this.hasRenderableImage)

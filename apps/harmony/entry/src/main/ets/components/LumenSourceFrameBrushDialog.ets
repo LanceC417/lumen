@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LumenIcon } from './LumenIcon';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { SourceFrameBrushSource } from '../models/SourceFrameBrushContracts';
@@ -7,6 +8,7 @@ export type LumenSourceFrameBrushNumberId = 'radius' | 'hardness' | 'flow';
 /** HDR/景深来源帧逐像素刷的纯视图；配准数据和像素提交不进入组件。 */
 @Component
 export struct LumenSourceFrameBrushDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 1040;
   @Prop previewWidth: number = 700;
@@ -48,7 +50,7 @@ export struct LumenSourceFrameBrushDialog {
 
   @Builder
   private ghost(label: string, action: () => void) {
-    Button(label).height(36).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(36).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(10).onClick(() => action())
   }
@@ -58,9 +60,9 @@ export struct LumenSourceFrameBrushDialog {
     minimum: number, maximum: number) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(`${Math.round(value)}`).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
+        Text(lumenText(`${Math.round(value)}`, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step: 1 }).width('100%')
         .selectedColor(this.tokens().accent).onChange((nextValue: number) => this.onNumberChange(id, nextValue))
@@ -88,7 +90,7 @@ export struct LumenSourceFrameBrushDialog {
           Column({ space: 10 }) {
             Progress({ value: this.progress, total: 100, type: ProgressType.Linear })
               .width(260).height(4).color(this.tokens().accent)
-            Text(`${this.phase === '' ? '处理中' : this.phase} · ${this.progress}%`)
+            Text(lumenText(`${this.phase === '' ? '处理中' : this.phase} · ${this.progress}%`, this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
           }.justifyContent(FlexAlign.Center).width(this.previewWidth).height(this.previewHeight)
             .backgroundColor('#66000000')
@@ -96,14 +98,14 @@ export struct LumenSourceFrameBrushDialog {
       }.width(this.previewWidth).height(this.previewHeight).borderRadius(12).clip(true)
         .backgroundColor('#111418').border({ width: 1, color: this.tokens().borderStrong })
       Row() {
-        Text(`暂存 ${this.strokeCount} 笔 · 尚未写入项目`).fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(`暂存 ${this.strokeCount} 笔 · 尚未写入项目`, this.language)).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.strokeCount > 0 ? this.tokens().accent : this.tokens().textTertiary)
         Blank()
-        Text(`${this.imageWidth} × ${this.imageHeight}`).fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(`${this.imageWidth} × ${this.imageHeight}`, this.language)).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textTertiary)
       }.width('100%')
       if (this.message !== '') {
-        Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.message.includes('失败') || this.message.includes('无法') ||
             this.message.includes('阻止') || this.message.includes('变化')
             ? this.tokens().danger : this.tokens().textSecondary).maxLines(2)
@@ -115,7 +117,7 @@ export struct LumenSourceFrameBrushDialog {
   private controls() {
     Scroll() {
       Column({ space: 12 }) {
-        Text('指定来源帧').width('100%').fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText('指定来源帧', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
         Column({ space: 6 }) {
           ForEach(this.sources, (source: SourceFrameBrushSource) => {
@@ -129,7 +131,7 @@ export struct LumenSourceFrameBrushDialog {
                   .fontColor(this.tokens().textPrimary).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 if (source.isReference) {
-                  Text('合成参考帧').fontSize(10).fontColor(this.tokens().accent)
+                  Text(lumenText('合成参考帧', this.language)).fontSize(10).fontColor(this.tokens().accent)
                 }
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.width('100%').height(source.isReference ? 48 : 42).padding({ left: 10, right: 10 })
@@ -140,24 +142,24 @@ export struct LumenSourceFrameBrushDialog {
           }, (source: SourceFrameBrushSource) => `${source.assetId}-${this.selectedAssetId}`)
         }.width('100%')
         Divider().color(this.tokens().divider)
-        Text('画笔').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('画笔', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         this.slider('直径', 'radius', this.brushRadius * 2, 4, 500)
         this.slider('硬度', 'hardness', this.brushHardness, 0, 100)
         this.slider('流量', 'flow', this.brushFlow, 1, 100)
-        Button(this.useSelection ? '活动选区限制 · 开' : '活动选区限制 · 关').width('100%').height(36)
+        Button(lumenText(this.useSelection ? '活动选区限制 · 开' : '活动选区限制 · 关', this.language)).width('100%').height(36)
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.useSelection ? this.tokens().accentText : this.tokens().textSecondary)
           .backgroundColor(this.useSelection ? this.tokens().accent : this.tokens().control)
           .borderRadius(10).onClick(() => this.onUseSelectionChange(!this.useSelection))
-        Text('每次落笔都会保存可撤销的暂存结果；取消不会改动原图，提交后才更新结果图层。')
+        Text(lumenText('每次落笔都会保存可撤销的暂存结果；取消不会改动原图，提交后才更新结果图层。', this.language))
           .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(5)
         Divider().color(this.tokens().divider)
         Row({ space: 8 }) {
           this.ghost('撤销一笔', () => this.onUndo())
           this.ghost('取消全部', () => this.onClose())
         }.width('100%')
-        Button(this.strokeCount === 0 ? '先在照片上涂抹' : `提交 ${this.strokeCount} 笔到项目`)
+        Button(lumenText(this.strokeCount === 0 ? '先在照片上涂抹' : `提交 ${this.strokeCount} 笔到项目`, this.language))
           .width('100%').height(40).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accentText)
           .backgroundColor(this.tokens().accent).borderRadius(10).enabled(!this.busy && this.strokeCount > 0)
           .onClick(() => this.onCommit())
@@ -171,9 +173,9 @@ export struct LumenSourceFrameBrushDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('来源帧逐像素刷').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('来源帧逐像素刷', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('HDR / 景深结果原始像素坐标 · 手指与 M-Pencil 压感 · 调色、几何和图层蒙版保持不变')
+            Text(lumenText('在 HDR / 景深成片上涂抹，选择该区域采用的来源照片；已有调色、几何与蒙版保持不变。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
           }.alignItems(HorizontalAlign.Start)
           Blank()

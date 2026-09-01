@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { FeedbackAttachmentUpload, FeedbackType } from '../contracts/LumenContracts';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
@@ -24,6 +25,7 @@ const FEEDBACK_TYPE_OPTIONS: FeedbackTypeOption[] = [
  */
 @Component
 export struct LumenFeedbackDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 540;
   @Prop feedbackType: FeedbackType = 'bug';
@@ -77,7 +79,7 @@ export struct LumenFeedbackDialog {
   private typeOptions() {
     Flex({ wrap: FlexWrap.Wrap }) {
       ForEach(FEEDBACK_TYPE_OPTIONS, (item: FeedbackTypeOption) => {
-        Button(item.label)
+        Button(lumenText(item.label, this.language))
           .height(32)
           .padding({ left: LUMEN_METRICS.spaceMd, right: LUMEN_METRICS.spaceMd })
           .fontSize(LUMEN_METRICS.fontSm)
@@ -103,12 +105,12 @@ export struct LumenFeedbackDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('产品反馈')
+            Text(lumenText('产品反馈', this.language))
               .fontSize(LUMEN_METRICS.fontXl)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
             if (this.submitMessage !== '') {
-              Text(this.submitMessage)
+              Text(lumenText(this.submitMessage, this.language))
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.submitMessage.includes('失败') || this.submitMessage.includes('无法')
                   ? this.tokens().danger : this.tokens().textTertiary)
@@ -118,7 +120,7 @@ export struct LumenFeedbackDialog {
           }
           .alignItems(HorizontalAlign.Start)
           Blank()
-          Button('关闭')
+          Button(lumenText('关闭', this.language))
             .height(36)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textSecondary)
@@ -132,21 +134,21 @@ export struct LumenFeedbackDialog {
 
         Column({ space: LUMEN_METRICS.spaceMd }) {
           this.typeOptions()
-          TextInput({ placeholder: '反馈标题', text: this.titleText })
+          TextInput({ placeholder: lumenText('反馈标题', this.language), text: this.titleText })
             .height(42)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary)
             .backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusSm)
             .onChange((value: string) => this.onTitleChange(value))
-          TextArea({ placeholder: '请描述遇到的问题或产品建议', text: this.descriptionText })
+          TextArea({ placeholder: lumenText('请描述遇到的问题或产品建议', this.language), text: this.descriptionText })
             .height(104)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary)
             .backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusSm)
             .onChange((value: string) => this.onDescriptionChange(value))
-          TextInput({ placeholder: '联系方式（可选）', text: this.contactText })
+          TextInput({ placeholder: lumenText('联系方式（可选）', this.language), text: this.contactText })
             .height(42)
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary)
@@ -155,14 +157,14 @@ export struct LumenFeedbackDialog {
             .onChange((value: string) => this.onContactChange(value))
 
           Row({ space: 8 }) {
-            Button(this.includeDiagnostics ? '✓ 附加诊断摘要' : '附加诊断摘要')
+            Button(lumenText(this.includeDiagnostics ? '✓ 附加诊断摘要' : '附加诊断摘要', this.language))
               .height(34)
               .fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.includeDiagnostics ? this.tokens().accentText : this.tokens().textSecondary)
               .backgroundColor(this.includeDiagnostics ? this.tokens().accent : this.tokens().control)
               .borderRadius(LUMEN_METRICS.radiusSm)
               .onClick(() => this.onToggleDiagnostics())
-            Button(this.attachmentBusy ? '处理中' : '截取当前界面')
+            Button(lumenText(this.attachmentBusy ? '处理中' : '截取当前界面', this.language))
               .height(34)
               .fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textSecondary)
@@ -170,7 +172,7 @@ export struct LumenFeedbackDialog {
               .borderRadius(LUMEN_METRICS.radiusSm)
               .enabled(!this.attachmentBusy)
               .onClick(() => this.onCaptureScreenshot())
-            Button('选择图片')
+            Button(lumenText('选择图片', this.language))
               .height(34)
               .fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textSecondary)
@@ -186,19 +188,19 @@ export struct LumenFeedbackDialog {
               ForEach(this.attachments, (attachment: FeedbackAttachmentUpload) => {
                 Row({ space: 8 }) {
                   Column({ space: 2 }) {
-                    Text(`${this.attachmentKindLabel(attachment)} · ${attachment.fileName}`)
+                    Text(`${lumenText(this.attachmentKindLabel(attachment), this.language)} · ${attachment.fileName}`)
                       .width('100%')
                       .fontSize(LUMEN_METRICS.fontXs)
                       .fontColor(this.tokens().textSecondary)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(this.byteSize(attachment.byteLength))
+                    Text(lumenText(this.byteSize(attachment.byteLength), this.language))
                       .fontSize(LUMEN_METRICS.fontXs)
                       .fontColor(this.tokens().textTertiary)
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
-                  Button('删除')
+                  Button(lumenText('删除', this.language))
                     .height(30)
                     .fontSize(LUMEN_METRICS.fontXs)
                     .fontColor(this.tokens().danger)
@@ -218,11 +220,11 @@ export struct LumenFeedbackDialog {
 
           if (this.pendingCount > 0) {
             Row({ space: 8 }) {
-              Text(`${this.pendingCount} 条反馈保存在本机，联网后会自动重发`)
+              Text(lumenText(`${this.pendingCount} 条反馈保存在本机，联网后会自动重发`, this.language))
                 .layoutWeight(1)
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.tokens().textTertiary)
-              Button(this.outboxBusy ? '重发中' : '立即重发')
+              Button(lumenText(this.outboxBusy ? '重发中' : '立即重发', this.language))
                 .height(32)
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.tokens().textPrimary)
@@ -239,14 +241,14 @@ export struct LumenFeedbackDialog {
 
         Row({ space: LUMEN_METRICS.spaceSm }) {
           Blank()
-          Button('取消')
+          Button(lumenText('取消', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().textPrimary)
             .backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusMd)
             .onClick(() => this.onClose())
-          Button('提交反馈')
+          Button(lumenText('提交反馈', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().accentText)

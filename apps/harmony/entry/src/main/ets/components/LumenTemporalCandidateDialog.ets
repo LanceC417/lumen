@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenIcon } from './LumenIcon';
 import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
@@ -15,6 +16,7 @@ import {
  */
 @Component
 export struct LumenTemporalCandidateDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 900;
   @Prop modalHeight: number = 640;
@@ -41,7 +43,7 @@ export struct LumenTemporalCandidateDialog {
 
   @Builder
   private decisionButton(label: string, selected: boolean, action: () => void) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .layoutWeight(1)
       .height(34)
       .fontSize(LUMEN_METRICS.fontXs)
@@ -63,11 +65,11 @@ export struct LumenTemporalCandidateDialog {
       Column() {
         Row() {
           Column({ space: 4 }) {
-            Text(this.isGalaxyWorkflow() ? '星空轨迹候选' : '运动区域候选')
+            Text(lumenText(this.isGalaxyWorkflow() ? '星空轨迹候选' : '运动区域候选', this.language))
               .fontSize(LUMEN_METRICS.fontXl)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('逐项选择后会建立独立新版本；原任务、原结果和来源素材保持不变。')
+            Text(lumenText('逐项选择后会建立独立新版本；原任务、原结果和来源素材保持不变。', this.language))
               .fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textTertiary)
               .maxLines(2)
@@ -96,7 +98,7 @@ export struct LumenTemporalCandidateDialog {
             }
 
             if (this.manifest !== undefined) {
-              Text(this.manifest!.analysisNote)
+              Text(lumenText(this.manifest!.analysisNote, this.language))
                 .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
                 .maxLines(3)
             }
@@ -104,9 +106,9 @@ export struct LumenTemporalCandidateDialog {
             if (this.candidates.length === 0) {
               Column({ space: 8 }) {
                 LumenIcon({ name: 'mask', iconSize: 28, color: this.tokens().icon })
-                Text('没有需要逐项处理的候选')
+                Text(lumenText('没有需要逐项处理的候选', this.language))
                   .fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
-                Text('当前序列没有达到灵敏度阈值的候选；可返回调整灵敏度后重新分析。')
+                Text(lumenText('当前序列没有达到灵敏度阈值的候选；可返回调整灵敏度后重新分析。', this.language))
                   .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
               }
               .width('100%').padding(28).borderRadius(12).backgroundColor(this.tokens().panelMuted)
@@ -116,15 +118,15 @@ export struct LumenTemporalCandidateDialog {
                   Column({ space: 8 }) {
                     Row() {
                       Column({ space: 3 }) {
-                        Text(item.label).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+                        Text(lumenText(item.label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
                           .fontColor(this.tokens().textPrimary)
-                        Text(`来源帧 ${item.sourceFrameIndex + 1} · 置信度 ${Math.round(item.confidence * 100)}% · ` +
+                        Text(lumenText(`来源帧 ${item.sourceFrameIndex + 1} · 置信度 ${Math.round(item.confidence * 100)}% · ` +
                           `范围 ${Math.round(item.normalizedBounds.width * 100)}% × ` +
-                          `${Math.round(item.normalizedBounds.height * 100)}%`)
+                          `${Math.round(item.normalizedBounds.height * 100)}%`, this.language))
                           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(1)
                       }
                       .layoutWeight(1).alignItems(HorizontalAlign.Start)
-                      Text(`${index + 1} / ${this.candidates.length}`)
+                      Text(lumenText(`${index + 1} / ${this.candidates.length}`, this.language))
                         .fontSize(10).fontColor(this.tokens().textDisabled)
                     }
                     .width('100%')
@@ -148,7 +150,7 @@ export struct LumenTemporalCandidateDialog {
             }
 
             if (this.message !== '') {
-              Text(this.message)
+              Text(lumenText(this.message, this.language))
                 .width('100%').fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.message.includes('失败') || this.message.includes('无法')
                   ? this.tokens().danger : this.tokens().textSecondary)
@@ -160,9 +162,9 @@ export struct LumenTemporalCandidateDialog {
         .width('100%').layoutWeight(1).scrollBar(BarState.Auto)
 
         Row({ space: LUMEN_METRICS.spaceSm }) {
-          Text(this.isGalaxyWorkflow()
+          Text(lumenText(this.isGalaxyWorkflow()
             ? '删除：主结果去除 · 保留：来源帧覆盖 · 单独输出：透明 PNG'
-            : '删除：多帧中值背景 · 保留：候选主导来源帧')
+            : '删除：多帧中值背景 · 保留：候选主导来源帧', this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             .layoutWeight(1).maxLines(2)
           LumenPrimaryButton({

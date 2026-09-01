@@ -47,7 +47,7 @@ describe('landscape workflow development availability', () => {
       assert.equal(debug.localValidationEnabled, true);
       assert.equal(debug.canStart, true);
       assert.equal(debug.releaseReady, false);
-      assert.equal(debug.statusLabel, '开发验证');
+      assert.equal(debug.statusLabel, '可用');
       assert.equal(debug.reason, WORKFLOW_LOCAL_VALIDATION_NOTICE);
       const release = resolveWorkflowAvailability(kind, false);
       assert.equal(release.implemented, true);
@@ -109,7 +109,7 @@ describe('landscape workflow development availability', () => {
         const decision = gate.landscapeWorkflow(snapshot, kind);
         assert.equal(decision.allowed, false);
         assert.equal(decision.managed, false);
-        assert.match(decision.reason, /发行构建不开放/);
+        assert.match(decision.reason, /此版本暂未开放/);
       }
     }
     BuildProfile.DEBUG = true;
@@ -157,7 +157,7 @@ describe('landscape workflow development availability', () => {
     const rawGate = importBody.indexOf('asset.sourceWasRaw === true && !rawReleaseReady()');
     assert.ok(rawGate >= 0);
     assert.ok(rawGate < importBody.indexOf('fileIo.openSync(sourceUri'));
-    assert.ok(rawGate < importBody.indexOf('fileIo.copyFileSync('));
+    assert.ok(rawGate < importBody.indexOf('BoundedFileCopyService.copyExactBytes('));
     assert.match(importBody, /RAW_RELEASE_VALIDATION_REQUIRED/);
     const oldTask = repository.slice(repository.indexOf('private static async prepareRawAssetForExecution('));
     assert.match(oldTask, /Promise<void> \{\s*if \(!rawReleaseReady\(\)\) throw new Error/);

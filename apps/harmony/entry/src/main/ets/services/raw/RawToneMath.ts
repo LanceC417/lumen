@@ -127,17 +127,25 @@ export function halfToFloat(value: number): number {
 }
 
 export function floatToHalf(value: number): number {
-  const signBit = value < 0 ? 0x8000 : 0;
+  const signBit = value < 0 || 1 / value === -Infinity ? 0x8000 : 0;
   const absolute = Math.min(65504, Math.abs(Number.isFinite(value) ? value : 0));
   if (absolute === 0) return signBit;
   if (absolute < Math.pow(2, -14)) {
-    return signBit | Math.min(0x03ff, Math.round(absolute / Math.pow(2, -24)));
+    // 次正规数按固定 2^-24 间距取偶舍入；1024 必须进位成最小正规数，不能钳回 1023。
+    return signBit | roundHalfToEven(absolute / Math.pow(2, -24));
   }
-  let exponent = Math.floor(Math.log(absolute) / Math.LN2);
-  let fraction = Math.round((absolute / Math.pow(2, exponent) - 1) * 1024);
+  let exponent = Math.floor(Math.log2(absolute));
+  let fraction = roundHalfToEven((absolute / Math.pow(2, exponent) - 1) * 1024);
   if (fraction >= 1024) {
     exponent += 1;
     fraction = 0;
   }
   return signBit | (Math.min(30, exponent + 15) << 10) | (fraction & 0x03ff);
+}
+
+/** 有限工作像素使用 binary16 的 nearest-even；仍保留本管线既有的有限饱和/非数清零策略。 */
+function roundHalfToEven(value: number): number {
+  const lower = Math.floor(value);
+  const remainder = value - lower;
+  return remainder > 0.5 || (remainder === 0.5 && lower % 2 !== 0) ? lower + 1 : lower;
 }

@@ -8,6 +8,7 @@ import { RawDevelopmentCancelToken, RawDevelopmentError } from './RawDevelopment
 import {
   hasNativeRawWriteBudget,
   isManagedNativeRawCacheName,
+  NATIVE_RAW_MAXIMUM_EXPECTED_OUTPUT_BYTES,
   NATIVE_RAW_MAXIMUM_CONCURRENT_OUTPUTS
 } from './NativeRawCacheMath';
 
@@ -109,7 +110,8 @@ export class NativeRawEngineService {
       }
       const freeBytes = statfs.getFreeSizeSync(cacheDir);
       const totalBytes = statfs.getTotalSizeSync(cacheDir);
-      if (!hasNativeRawWriteBudget(freeBytes, totalBytes)) {
+      const reservedBytes = NativeRawEngineService.activeOutputPaths.length * NATIVE_RAW_MAXIMUM_EXPECTED_OUTPUT_BYTES;
+      if (!hasNativeRawWriteBudget(freeBytes - reservedBytes, totalBytes)) {
         throw new RawDevelopmentError(
           'IMAGE_TOO_LARGE',
           '剩余存储空间不足以安全生成 Native RAW 中间文件，请清理空间后重试'
@@ -119,7 +121,8 @@ export class NativeRawEngineService {
       const timestamp = Date.now();
       let outputPath = `${directory}/${safeKey}-${timestamp}.tif`;
       let suffix = 1;
-      while (fileIo.accessSync(outputPath)) {
+      // 异步 native 写入前文件尚不存在，但已预约的同毫秒路径同样不能重用。
+      while (fileIo.accessSync(outputPath) || NativeRawEngineService.activeOutputPaths.indexOf(outputPath) >= 0) {
         outputPath = `${directory}/${safeKey}-${timestamp}-${suffix}.tif`;
         suffix += 1;
       }
@@ -139,7 +142,7 @@ export class NativeRawEngineService {
   }
 
   static deleteTemporaryOutput(path: string): void {
-    if (path === '') {
+    if (path === '' || NativeRawEngineService.activeOutputPaths.indexOf(path) < 0) {
       return;
     }
     try {

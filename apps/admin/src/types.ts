@@ -8,7 +8,8 @@ export type AdminAuditAction =
   | "feedback.attachment.delete"
   | "config.update"
   | "entitlement.grant"
-  | "entitlement.reset";
+  | "entitlement.reset"
+  | "purchase.verify";
 
 export interface AdminAuditRecord {
   id: string;

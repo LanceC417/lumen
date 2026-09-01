@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenIcon } from './LumenIcon';
 
@@ -28,6 +29,7 @@ interface LumenCommandPresentation {
  */
 @Component
 export struct LumenEditorCommandPalette {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 480;
   @Prop inspectorVisible: boolean = true;
@@ -37,22 +39,23 @@ export struct LumenEditorCommandPalette {
 
   private commands(): LumenCommandPresentation[] {
     return [
-      { id: 'import', label: '打开照片', shortcut: 'Ctrl/⌘ O', keywords: '打开 jpeg png 文件' },
-      { id: 'save', label: '保存项目', shortcut: 'Ctrl/⌘ S', keywords: '保存 工程' },
-      { id: 'export', label: '导出照片', shortcut: 'Ctrl/⌘ E', keywords: '导出 jpeg png' },
-      { id: 'fit-canvas', label: '适合画布', shortcut: 'Ctrl/⌘ 0', keywords: '缩放 重置' },
+      { id: 'import', label: '打开照片', shortcut: '', keywords: '打开 jpeg png 文件 open import files' },
+      { id: 'save', label: '保存项目', shortcut: '', keywords: '保存 save project' },
+      { id: 'export', label: '导出照片', shortcut: '', keywords: '导出 jpeg png export' },
+      { id: 'fit-canvas', label: '适合画布', shortcut: '', keywords: '缩放 重置 fit zoom reset' },
       {
         id: 'toggle-inspector',
         label: this.inspectorVisible ? '隐藏检查器' : '显示检查器',
-        shortcut: 'Tab',
-        keywords: '侧栏 面板'
+        shortcut: '',
+        keywords: '侧栏 面板 panel inspector'
       }
     ];
   }
 
   private matches(command: LumenCommandPresentation): boolean {
     const normalized = this.query.trim().toLowerCase();
-    return normalized === '' || command.label.toLowerCase().indexOf(normalized) >= 0 ||
+    return normalized === '' || lumenText(command.label, this.language).toLowerCase().indexOf(normalized) >= 0 ||
+      command.label.toLowerCase().indexOf(normalized) >= 0 ||
       command.keywords.toLowerCase().indexOf(normalized) >= 0;
   }
 
@@ -72,11 +75,11 @@ export struct LumenEditorCommandPalette {
     if (this.matches(command)) {
       Button({ type: ButtonType.Normal, stateEffect: true }) {
         Row() {
-          Text(command.label)
+          Text(lumenText(command.label, this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(resolveLumenTheme(this.isDarkMode).textPrimary)
           Blank()
-          Text(command.shortcut)
+          Text(lumenText(command.shortcut, this.language))
             .fontSize(LUMEN_METRICS.fontXs)
             .fontColor(resolveLumenTheme(this.isDarkMode).textTertiary)
         }
@@ -102,7 +105,7 @@ export struct LumenEditorCommandPalette {
       Column({ space: 8 }) {
         Row({ space: 8 }) {
           LumenIcon({ name: 'spot', iconSize: 18, color: resolveLumenTheme(this.isDarkMode).icon })
-          TextInput({ placeholder: '搜索操作', text: this.query })
+          TextInput({ placeholder: lumenText('搜索操作', this.language), text: this.query })
             .layoutWeight(1)
             .height(40)
             .fontSize(LUMEN_METRICS.fontSm)
@@ -128,7 +131,7 @@ export struct LumenEditorCommandPalette {
         .height(360)
         .scrollBar(BarState.Auto)
 
-        Text('Ctrl/⌘ K 关闭')
+        Text(lumenText('轻点面板外部关闭', this.language))
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(resolveLumenTheme(this.isDarkMode).textTertiary)
           .width('100%')

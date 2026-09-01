@@ -1,3 +1,5 @@
+import { EditorLayer } from './EditorSession';
+
 /**
  * 画布高频调节的可观察 GPU 状态。
  *
@@ -8,6 +10,8 @@
 export class EditorCanvasInteractiveState {
   active: boolean = false;
   layerId: string = '';
+  // 透明度与图层边框使用正式 setter 的结果，避免视图另算一套尺寸/锚点。
+  draftLayer: EditorLayer | undefined = undefined;
   brightness: number = 1;
   contrast: number = 1;
   saturation: number = 1;

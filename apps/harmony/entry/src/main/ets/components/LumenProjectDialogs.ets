@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
 /**
@@ -5,6 +6,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
  */
 @Component
 export struct LumenLeaveProjectDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 520;
   onContinue: () => void = () => {};
@@ -20,18 +22,18 @@ export struct LumenLeaveProjectDialog {
       Column().width('100%').height('100%').backgroundColor(this.tokens().shadow)
       Column({ space: 18 }) {
         Column({ space: 6 }) {
-          Text('保存当前修改？')
+          Text(lumenText('保存当前修改？', this.language))
             .fontSize(LUMEN_METRICS.fontXl)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
-          Text('返回项目页前，可以先保存本次调整。')
+          Text(lumenText('返回项目页前，可以先保存本次调整。', this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         Row({ space: LUMEN_METRICS.spaceSm }) {
-          Button('继续编辑')
+          Button(lumenText('继续编辑', this.language))
             .height(48)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().textPrimary)
@@ -39,14 +41,14 @@ export struct LumenLeaveProjectDialog {
             .borderRadius(LUMEN_METRICS.radiusMd)
             .onClick(() => this.onContinue())
           Blank()
-          Button('不保存')
+          Button(lumenText('不保存', this.language))
             .height(48)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().danger)
             .backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusMd)
             .onClick(() => this.onDiscard())
-          Button('保存并返回')
+          Button(lumenText('保存并返回', this.language))
             .height(48)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().accentText)
@@ -70,6 +72,7 @@ export struct LumenLeaveProjectDialog {
 /** 深空工作台尚未交付时只说明产品路线，不创建假的处理任务。 */
 @Component
 export struct LumenDeepSpaceInfoDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 560;
   onClose: () => void = () => {};
@@ -87,24 +90,24 @@ export struct LumenDeepSpaceInfoDialog {
         .onClick(() => this.onClose())
       Column({ space: 16 }) {
         Column({ space: 6 }) {
-          Text('深空摄影路线')
+          Text(lumenText('深空摄影路线', this.language))
             .fontSize(LUMEN_METRICS.fontXl)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
-          Text('深空需要校准帧、星点配准、拒绝图和高位深积分，是独立专业工作台。')
+          Text(lumenText('深空需要校准帧、星点配准、拒绝图和高位深积分，是独立专业工作台。', this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textSecondary)
             .maxLines(3)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        Text('路线包含 Light / Dark / Flat / Bias 分类、FITS 与相机 RAW、星点评分、积分、Drizzle、背景梯度和窄带组合。当前版本仅提供路线说明，不会创建处理任务。')
+        Text(lumenText('路线包含 Light / Dark / Flat / Bias 分类、FITS 与相机 RAW、星点评分、积分、Drizzle、背景梯度和窄带组合。当前版本仅提供路线说明，不会创建处理任务。', this.language))
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textTertiary)
           .lineHeight(22)
         Row() {
           Blank()
-          Button('知道了')
+          Button(lumenText('知道了', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().accentText)
@@ -128,6 +131,7 @@ export struct LumenDeepSpaceInfoDialog {
 /** 删除确认只负责防误触；级联清理、引用计数和失败提示留在项目服务。 */
 @Component
 export struct LumenDeleteProjectDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 460;
   @Prop busy: boolean = false;
@@ -143,14 +147,14 @@ export struct LumenDeleteProjectDialog {
       Column().width('100%').height('100%').backgroundColor(this.tokens().shadow)
       Column({ space: 18 }) {
         Column({ space: 6 }) {
-          Text('删除这个项目？')
+          Text(lumenText('删除这个项目？', this.language))
             .fontSize(LUMEN_METRICS.fontXl)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
-          Text('项目、撤销历史、专属任务、素材副本与输出会一并清理；仍被其他项目引用的文件会保留。')
+          Text(lumenText('项目、撤销历史、专属任务、素材副本与输出会一并清理；仍被其他项目引用的文件会保留。', this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
-          Text('只删除 Lumen 项目，不删除您选择的原始照片；确认后 8 秒内可撤销。')
+          Text(lumenText('只删除 Lumen 项目，不删除您选择的原始照片；确认后 8 秒内可撤销。', this.language))
             .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
         }
@@ -158,7 +162,7 @@ export struct LumenDeleteProjectDialog {
         .alignItems(HorizontalAlign.Start)
         Row({ space: LUMEN_METRICS.spaceSm }) {
           Blank()
-          Button('取消')
+          Button(lumenText('取消', this.language))
             .height(48)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().textPrimary)
@@ -166,7 +170,7 @@ export struct LumenDeleteProjectDialog {
             .borderRadius(LUMEN_METRICS.radiusMd)
             .enabled(!this.busy)
             .onClick(() => this.onCancel())
-          Button(this.busy ? '正在删除' : '删除')
+          Button(lumenText(this.busy ? '正在删除' : '删除', this.language))
             .height(48)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(Color.White)

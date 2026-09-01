@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { WorkflowDiagnostic } from '../models/LandscapeWorkflow';
 import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
@@ -11,6 +12,7 @@ import { LumenWorkflowStageBar } from './LumenWorkflowStageBar';
  */
 @Component
 export struct LumenWorkflowRunDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 1160;
   @Prop modalHeight: number = 740;
@@ -52,6 +54,15 @@ export struct LumenWorkflowRunDialog {
   onEditRecipe: () => void = () => {};
 
   private tokens(): LumenThemeTokens { return resolveLumenTheme(this.isDarkMode); }
+
+  private localizedMenuItems(): MenuElement[] {
+    const items: MenuElement[] = [];
+    for (const item of this.menuItems) {
+      const value = item.value;
+      items.push({ value: typeof value === 'string' ? lumenText(value, this.language) : value, action: item.action });
+    }
+    return items;
+  }
 
   private progressPercent(): number {
     return Number.isFinite(this.progress) ? Math.round(Math.max(0, Math.min(1, this.progress)) * 100) : 0;
@@ -95,9 +106,9 @@ export struct LumenWorkflowRunDialog {
         Text(item.asset.displayName).width('100%').fontSize(LUMEN_METRICS.fontXs)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(item.asset.included ? '参与处理' : '未参与').fontSize(10)
+        Text(lumenText(item.asset.included ? '参与处理' : '未参与', this.language)).fontSize(10)
           .fontColor(item.asset.included ? this.tokens().success : this.tokens().textTertiary)
-        Text(item.qualityLabel).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
+        Text(lumenText(item.qualityLabel, this.language)).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.width('100%').padding(10).borderRadius(10)
@@ -111,16 +122,16 @@ export struct LumenWorkflowRunDialog {
   @Builder
   private assetPane() {
     Column({ space: 12 }) {
-      Text(`素材组 · ${this.assets.length} 张`).width('100%').fontSize(LUMEN_METRICS.fontSm)
+      Text(lumenText(`素材组 · ${this.assets.length} 张`, this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
         .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-      Text('点击查看来源，不改变完成时配方').width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
+      Text(lumenText('点击查看来源，不改变完成时配方', this.language)).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
       Scroll() {
         Column({ space: 8 }) {
           ForEach(this.assets, (item: LumenWorkflowReviewPresentation) => {
             this.assetRow(item)
           }, (item: LumenWorkflowReviewPresentation): string => item.asset.assetId)
           if (this.assets.length === 0) {
-            Text('当前未读取到素材列表，任务状态与已生成产物仍会保留。')
+            Text(lumenText('当前未读取到素材列表，任务状态与已生成产物仍会保留。', this.language))
               .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).lineHeight(18)
           }
         }.width('100%')
@@ -131,7 +142,7 @@ export struct LumenWorkflowRunDialog {
 
   @Builder
   private previewChoice(mode: string, label: string) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.previewMode === mode ? this.tokens().accent : this.tokens().textTertiary)
       .backgroundColor(this.previewMode === mode ? this.tokens().warningBg : this.tokens().control)
       .borderRadius(8).onClick(() => { this.previewMode = mode; })
@@ -142,34 +153,34 @@ export struct LumenWorkflowRunDialog {
     Column({ space: 14 }) {
       if (this.previewMode === 'source' && this.sourceItem() !== undefined) {
         LumenIcon({ name: 'layers', iconSize: 42, color: this.tokens().textTertiary })
-        Text('该素材暂时无法预览').fontSize(20).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-        Text('可切回处理结果，或选择其他来源素材。').fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText('该素材暂时无法预览', this.language)).fontSize(20).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+        Text(lumenText('可切回处理结果，或选择其他来源素材。', this.language)).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textTertiary).textAlign(TextAlign.Center)
       } else if (this.running || this.transitioning) {
         LoadingProgress().width(38).height(38).color(this.tokens().accent)
-        Text(this.transitioning ? '正在收尾当前操作' : '正在本机处理').fontSize(21)
+        Text(lumenText(this.transitioning ? '正在收尾当前操作' : '正在本机处理', this.language)).fontSize(21)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-        Text(this.stageLabel).fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
-        Text('处理结果将在实际写入后显示。\n可查看左侧来源素材，或返回首页等待。')
+        Text(lumenText(this.stageLabel, this.language)).fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary)
+        Text(lumenText('处理结果将在实际写入后显示。\n可查看左侧来源素材，或返回首页等待。', this.language))
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).lineHeight(21)
           .textAlign(TextAlign.Center)
       } else if (this.succeeded && this.hasVideo) {
         LumenIcon({ name: 'redo', iconSize: 42, color: this.tokens().accent })
-        Text('延时视频已生成').fontSize(21).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-        Text('已生成的 MP4 可保存到文件；当前工作台不提供视频播放。')
+        Text(lumenText('延时视频已生成', this.language)).fontSize(21).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+        Text(lumenText('已生成的 MP4 可保存到文件；当前工作台不提供视频播放。', this.language))
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).lineHeight(21)
           .textAlign(TextAlign.Center)
       } else if (this.succeeded && this.hasSequence) {
         LumenIcon({ name: 'layers', iconSize: 42, color: this.tokens().accent })
-        Text('图像序列已生成').fontSize(21).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-        Text('可保存全部 PNG 帧，并在序列复核中检查坏帧和亮度曲线。')
+        Text(lumenText('图像序列已生成', this.language)).fontSize(21).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
+        Text(lumenText('可保存全部 PNG 帧，并在序列复核中检查坏帧和亮度曲线。', this.language))
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).lineHeight(21)
           .textAlign(TextAlign.Center)
       } else {
         LumenIcon({ name: 'layers', iconSize: 42, color: this.tokens().textTertiary })
-        Text(this.previewMode === 'source' ? '该素材暂时无法预览' : '暂无可显示的成片')
+        Text(lumenText(this.previewMode === 'source' ? '该素材暂时无法预览' : '暂无可显示的成片', this.language))
           .fontSize(20).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-        Text('查看右侧任务信息；已有来源与配方不会被这次状态变化覆盖。')
+        Text(lumenText('查看右侧任务信息；已有来源与配方不会被这次状态变化覆盖。', this.language))
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).lineHeight(21)
           .textAlign(TextAlign.Center)
       }
@@ -182,7 +193,7 @@ export struct LumenWorkflowRunDialog {
       .onError(() => { this.failedPreviewUri = uri; })
       .onComplete(() => { if (this.failedPreviewUri === uri) this.failedPreviewUri = ''; })
     if (this.failedPreviewUri === uri) {
-      Text('这张图片的预览无法载入。可查看其他来源或返回任务列表，已保存的任务不会被修改。')
+      Text(lumenText('这张图片的预览无法载入。可查看其他来源或返回任务列表，已保存的任务不会被修改。', this.language))
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary).padding(18)
         .backgroundColor(this.tokens().panelMuted).borderRadius(10)
     }
@@ -191,7 +202,7 @@ export struct LumenWorkflowRunDialog {
   @Builder
   private previewPane() {
     Column({ space: 12 }) {
-      Text(this.previewLabel()).width('100%').fontSize(LUMEN_METRICS.fontXs)
+      Text(lumenText(this.previewLabel(), this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.tokens().textSecondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       Stack() {
         if (this.previewUri() !== '') {
@@ -213,13 +224,13 @@ export struct LumenWorkflowRunDialog {
   @Builder
   private diagnosticCard(item: WorkflowDiagnostic) {
     Column({ space: 7 }) {
-      Text(item.severity === 'error' ? '需要处理' : item.severity === 'warning' ? '检查提示' : '处理信息')
+      Text(lumenText(item.severity === 'error' ? '需要处理' : item.severity === 'warning' ? '检查提示' : '处理信息', this.language))
         .fontSize(10).fontColor(item.severity === 'error' ? this.tokens().danger :
           item.severity === 'warning' ? this.tokens().warning : this.tokens().textTertiary)
-      Text(item.message).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText(item.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary)
       if (item.recoverySuggestion !== '') {
-        Text(item.recoverySuggestion).width('100%').fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(item.recoverySuggestion, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textSecondary).lineHeight(19)
       }
     }.width('100%').padding(13).alignItems(HorizontalAlign.Start).borderRadius(10)
@@ -232,16 +243,16 @@ export struct LumenWorkflowRunDialog {
   private inspectorPane() {
     Scroll() {
       Column({ space: 14 }) {
-        Text(this.succeeded ? '结果复核' : '任务状态').width('100%').fontSize(LUMEN_METRICS.fontMd)
+        Text(lumenText(this.succeeded ? '结果复核' : '任务状态', this.language)).width('100%').fontSize(LUMEN_METRICS.fontMd)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
         Column({ space: 7 }) {
-          Text(this.statusLabel).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+          Text(lumenText(this.statusLabel, this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
             .fontColor(this.succeeded ? this.tokens().success : this.tokens().accent)
           if (this.stageLabel !== '') {
-            Text(this.stageLabel).width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+            Text(lumenText(this.stageLabel, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
           }
           if (this.message !== '') {
-            Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textTertiary).lineHeight(19)
           }
         }.width('100%').padding(13).borderRadius(10).backgroundColor(this.tokens().panelMuted)
@@ -250,7 +261,7 @@ export struct LumenWorkflowRunDialog {
             this.diagnosticCard(item)
           }, (item: WorkflowDiagnostic): string => item.id)
         } else {
-          Text(this.running ? '当前阶段尚未产生诊断信息。' : '本次任务未提供额外诊断；请结合原图检查实际成片。')
+          Text(lumenText(this.running ? '当前阶段尚未产生诊断信息。' : '本次任务未提供额外诊断；请结合原图检查实际成片。', this.language))
             .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).lineHeight(19)
         }
         if (this.succeeded) {
@@ -263,14 +274,14 @@ export struct LumenWorkflowRunDialog {
               isEnabled: !this.deliveryBusy, action: this.onTimelapseReview })
           }
           if (this.hasImage) {
-            Text('继续精调会打开原项目中的结果图层。诊断图默认隐藏，导出前请保持隐藏。')
+            Text(lumenText('继续精调会打开原项目中的结果图层。诊断图默认隐藏，导出前请保持隐藏。', this.language))
               .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).lineHeight(19)
           }
         }
         if (!this.running && !this.transitioning && !(this.canCancel && !this.canResume)) {
           LumenGhostButton({ isDarkMode: this.isDarkMode, label: '调整配方后重新计算',
             isEnabled: !this.deliveryBusy, action: this.onEditRecipe })
-          Text('重新计算将建立独立任务，保留本次结果。').width('100%').fontSize(10)
+          Text(lumenText('重新计算将建立独立任务，保留本次结果。', this.language)).width('100%').fontSize(10)
             .fontColor(this.tokens().textTertiary).lineHeight(18)
         }
       }.width('100%').padding(18).alignItems(HorizontalAlign.Start)
@@ -279,7 +290,7 @@ export struct LumenWorkflowRunDialog {
 
   @Builder
   private compactTab(id: string, label: string) {
-    Button(label).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.compactSection === id ? this.tokens().accent : this.tokens().textSecondary)
       .backgroundColor(this.compactSection === id ? this.tokens().warningBg : this.tokens().control)
       .borderRadius(8).onClick(() => { this.compactSection = id; })
@@ -326,16 +337,16 @@ export struct LumenWorkflowRunDialog {
         Column({ space: 12 }) {
           Row({ space: 12 }) {
             Column({ space: 4 }) {
-              Text(this.title).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+              Text(lumenText(this.title, this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
                 .fontColor(this.tokens().textPrimary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.statusLabel).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+              Text(lumenText(this.statusLabel, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             if (this.menuItems.length > 0 && !this.running && !this.transitioning &&
               !(this.canCancel && !this.canResume) && !this.deliveryBusy) {
-              Button('•••').width(36).height(36).padding(0).fontColor(this.tokens().textSecondary)
+              Button(lumenText('•••', this.language)).width(36).height(36).padding(0).fontColor(this.tokens().textSecondary)
                 .backgroundColor(this.tokens().control).borderRadius(8)
-                .accessibilityText('更多任务操作').enabled(!this.deliveryBusy)
-                .bindMenu(this.menuItems, { placement: Placement.BottomRight })
+                .accessibilityText(lumenText('更多任务操作', this.language)).enabled(!this.deliveryBusy)
+                .bindMenu(this.localizedMenuItems(), { placement: Placement.BottomRight })
             }
             LumenGhostButton({ isDarkMode: this.isDarkMode, label: this.running || this.transitioning ? '后台继续' : '关闭',
               action: this.onClose })
@@ -366,10 +377,10 @@ export struct LumenWorkflowRunDialog {
         }
         Column({ space: 10 }) {
           Row({ space: 12 }) {
-            Text(this.stageLabel === '' ? this.statusLabel : this.stageLabel).layoutWeight(1)
+            Text(lumenText(this.stageLabel === '' ? this.statusLabel : this.stageLabel, this.language)).layoutWeight(1)
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(`${this.progressPercent()}%`).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accent)
+            Text(lumenText(`${this.progressPercent()}%`, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accent)
           }.width('100%')
           Progress({ value: this.progressPercent(), total: 100, type: ProgressType.Linear })
             .width('100%').height(3).color(this.tokens().accent)

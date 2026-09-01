@@ -1,4 +1,5 @@
 import { taskpool } from '@kit.ArkTS';
+import { blendRgbaMultiBand, estimateMultiBandBlendPeakBytes, MultiBandBlendOptions } from './MultiBandBlendMath';
 import {
   AlignmentEstimate,
   AlignmentLumaImage,
@@ -103,6 +104,55 @@ function workflowStackStripeWorker(
     throw new Error('LUMEN_WORKFLOW_TASKPOOL_CANCELLED');
   }
   return output.buffer;
+}
+
+@Concurrent
+function workflowPanoramaBlendWorker(
+  previousBuffer: ArrayBuffer,
+  incomingBuffer: ArrayBuffer,
+  maskBuffer: ArrayBuffer,
+  width: number,
+  height: number,
+  optionsJson: string
+): ArrayBuffer {
+  const previous = new Uint8Array(previousBuffer);
+  const incoming = new Uint8Array(incomingBuffer);
+  const mask = new Uint8Array(maskBuffer);
+  const options = JSON.parse(optionsJson) as MultiBandBlendOptions;
+  const blended = blendRgbaMultiBand(previous, incoming, mask, width, height, options, {
+    checkpoint: (): void => {
+      if (taskpool.Task.isCanceled()) throw new Error('LUMEN_WORKFLOW_TASKPOOL_CANCELLED');
+    }
+  });
+  // 三个输入的所有权已转到当前线程；透明域恢复必须在这里完成，不能回主线程读 detached 输入。
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    if (pixel % 1024 === 0 && taskpool.Task.isCanceled()) {
+      throw new Error('LUMEN_WORKFLOW_TASKPOOL_CANCELLED');
+    }
+    const offset = pixel * 4;
+    const hadPrevious = previous[offset + 3] > 0;
+    const hasIncoming = incoming[offset + 3] > 0;
+    if (!hadPrevious && hasIncoming) {
+      blended[offset] = incoming[offset];
+      blended[offset + 1] = incoming[offset + 1];
+      blended[offset + 2] = incoming[offset + 2];
+      blended[offset + 3] = 255;
+    } else if (hadPrevious && !hasIncoming) {
+      blended[offset] = previous[offset];
+      blended[offset + 1] = previous[offset + 1];
+      blended[offset + 2] = previous[offset + 2];
+      blended[offset + 3] = 255;
+    } else if (hadPrevious && hasIncoming) {
+      blended[offset + 3] = 255;
+    } else {
+      blended[offset] = 0;
+      blended[offset + 1] = 0;
+      blended[offset + 2] = 0;
+      blended[offset + 3] = 0;
+    }
+  }
+  if (taskpool.Task.isCanceled()) throw new Error('LUMEN_WORKFLOW_TASKPOOL_CANCELLED');
+  return blended.buffer;
 }
 
 /**
@@ -237,6 +287,60 @@ export class WorkflowTaskPoolService {
       if (activeToken.activeTask === task) {
         activeToken.activeTask = undefined;
       }
+    }
+  }
+
+  /**
+   * 消费本次条带独占的三个紧凑缓冲区。提交后不论成功或取消，调用者均不得再读取输入。
+   * 显式转移而非克隆，维持既有金字塔内存预算；共享视图/别名必须在提交前拒绝。
+   */
+  static async blendPanoramaStripeOwned(
+    previous: Uint8Array,
+    incoming: Uint8Array,
+    mask: Uint8Array,
+    width: number,
+    height: number,
+    options: MultiBandBlendOptions,
+    token?: WorkflowTaskPoolCancelToken
+  ): Promise<Uint8Array> {
+    const pixelCount = width * height;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
+      !Number.isSafeInteger(pixelCount) || previous.length !== pixelCount * 4 ||
+      incoming.length !== pixelCount * 4 || mask.length !== pixelCount ||
+      previous.byteOffset !== 0 || incoming.byteOffset !== 0 || mask.byteOffset !== 0 ||
+      previous.byteLength !== previous.buffer.byteLength || incoming.byteLength !== incoming.buffer.byteLength ||
+      mask.byteLength !== mask.buffer.byteLength || previous.buffer === incoming.buffer ||
+      previous.buffer === mask.buffer || incoming.buffer === mask.buffer) {
+      throw new WorkflowTaskPoolError('WORKFLOW_PANORAMA_INPUT_INVALID', '全景条带必须使用尺寸一致且独占的紧凑缓冲区', false);
+    }
+    if (!Number.isInteger(options.levels) || options.levels < 2 || options.levels > 8 ||
+      !Number.isSafeInteger(options.maximumPixels) || options.maximumPixels < pixelCount ||
+      (options.maximumBytes !== undefined && (!Number.isFinite(options.maximumBytes) ||
+        estimateMultiBandBlendPeakBytes(width, height, options.levels) > options.maximumBytes))) {
+      throw new WorkflowTaskPoolError('WORKFLOW_PANORAMA_BUDGET_INVALID', '全景多带条带超过像素或内存预算', false);
+    }
+    const activeToken = token === undefined ? WorkflowTaskPoolService.createCancelToken() : token;
+    WorkflowTaskPoolService.assertAvailable(activeToken);
+    try {
+      const task = new taskpool.Task(
+        'lumen-workflow-panorama-blend', workflowPanoramaBlendWorker,
+        previous.buffer, incoming.buffer, mask.buffer, width, height, JSON.stringify(options)
+      );
+      task.setTransferList([previous.buffer, incoming.buffer, mask.buffer]);
+      activeToken.activeTask = task;
+      const payload = await taskpool.execute(task, taskpool.Priority.HIGH) as ArrayBuffer;
+      WorkflowTaskPoolService.assertNotCancelled(activeToken);
+      if (!(payload instanceof ArrayBuffer) || payload.byteLength !== pixelCount * 4) {
+        throw new WorkflowTaskPoolError(
+          'WORKFLOW_TASKPOOL_RESULT_INVALID', '全景工作线程返回了错误长度的像素缓冲区', false
+        );
+      }
+      return new Uint8Array(payload);
+    } catch (error) {
+      if (error instanceof WorkflowTaskPoolError) throw error;
+      throw WorkflowTaskPoolService.normalizeError(error as Error, activeToken, '全景多带融合');
+    } finally {
+      activeToken.activeTask = undefined;
     }
   }
 

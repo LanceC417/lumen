@@ -101,8 +101,8 @@ export function workflowStackIntentLabel(intent: string): string {
 
 export function workflowProjectionLabel(projection: string): string {
   if (projection === 'perspective') return '透视';
-  if (projection === 'cylindrical') return '柱面';
-  if (projection === 'spherical') return '球面';
+  if (projection === 'cylindrical') return '柱面（近似）';
+  if (projection === 'spherical') return '球面（近似）';
   return '自动';
 }
 

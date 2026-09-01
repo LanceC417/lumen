@@ -31,10 +31,44 @@ interface WorkflowOutputDeletionSummary {
   retainedCount: number;
 }
 
+/** 删除日志已经生效后的失败；页面必须按正文状态处理，不能一律保留旧编辑会话。 */
+export class ProjectWorkflowDeletionError extends Error {
+  projectId: string;
+  projectState: 'deleted' | 'retained' | 'unknown';
+
+  constructor(projectId: string, projectState: 'deleted' | 'retained' | 'unknown', detail: string) {
+    const summary = projectState === 'deleted' ? '项目已删除，关联清理待重试'
+      : projectState === 'retained' ? '项目正文仍保留，删除请求待重试' : '删除状态暂时无法确认，删除请求待重试';
+    super(`${summary}：${detail}`);
+    this.name = 'ProjectWorkflowDeletionError';
+    this.projectId = projectId;
+    this.projectState = projectState;
+  }
+}
+
 /** 项目主体、任务记录、素材集、输出和交付回执的可恢复级联边界。 */
 export class ProjectWorkflowLifecycleService {
   private static inFlight: Map<string, Promise<ProjectWorkflowDeletionResult>> =
     new Map<string, Promise<ProjectWorkflowDeletionResult>>();
+  private static deletedProjectIds: Set<string> = new Set<string>();
+
+  static isProjectSaveBlocked(context: common.Context, projectId: string): boolean {
+    // 日志完成后可能仍有旧异步快照返回；本进程墓碑继续阻止它重建相同 ID。
+    return ProjectWorkflowLifecycleService.deletedProjectIds.has(projectId) ||
+      ProjectWorkflowLifecycleService.hasPendingDeletion(context, projectId);
+  }
+
+  /** 包含等待交付屏障的事务和跨进程日志；损坏日志也不能被新保存悄悄覆盖。 */
+  static hasPendingDeletion(context: common.Context, projectId: string): boolean {
+    ProjectWorkflowLifecycleService.assertSafeId(projectId, '项目');
+    if (ProjectWorkflowLifecycleService.inFlight.has(projectId)) return true;
+    try {
+      return fileIo.accessSync(ProjectWorkflowLifecycleService.journalPath(context, projectId));
+    } catch (error) {
+      // 日志状态未知时中止保存；错误必须交给页面反馈，不能按“不在删除中”继续写入。
+      throw new Error(`无法读取项目删除状态：${ProjectWorkflowLifecycleService.errorMessage(error as Error)}`);
+    }
+  }
 
   static async deleteProjectCascade(context: common.Context,
     projectId: string): Promise<ProjectWorkflowDeletionResult> {
@@ -105,7 +139,7 @@ export class ProjectWorkflowLifecycleService {
         journal = ProjectWorkflowLifecycleService.createJournal(snapshot);
         ProjectWorkflowLifecycleService.writeJournal(context, journal);
       }
-      return ProjectWorkflowLifecycleService.performDeletion(context, journal);
+      return await ProjectWorkflowLifecycleService.performDeletion(context, journal);
     } finally {
       WorkflowResultDeliveryService.endProjectDeletion(projectId);
     }
@@ -113,13 +147,31 @@ export class ProjectWorkflowLifecycleService {
 
   private static async performDeletion(context: common.Context,
     journal: ProjectWorkflowDeletionJournal): Promise<ProjectWorkflowDeletionResult> {
-    const projectExisted = ProjectRepositoryService.loadProjectSnapshot(context, journal.projectId) !== undefined;
-    // 历史先删除，避免目标项目自己的撤销快照阻止它的专属资产被回收。
-    ProjectHistoryRepositoryService.delete(context, journal.projectId);
-    if (projectExisted && !ProjectRepositoryService.deleteProject(context, journal.projectId)) {
-      throw new Error('项目主体删除失败');
+    try {
+      const projectExisted = ProjectRepositoryService.projectExists(context, journal.projectId);
+      // 历史先删除，避免目标项目自己的撤销快照阻止它的专属资产被回收。
+      ProjectHistoryRepositoryService.delete(context, journal.projectId);
+      if (projectExisted && !ProjectRepositoryService.deleteProject(context, journal.projectId)) {
+        throw new Error('项目主体删除失败');
+      }
+      ProjectWorkflowLifecycleService.deletedProjectIds.add(journal.projectId);
+      return await ProjectWorkflowLifecycleService.cleanupDeletedProject(context, journal, projectExisted);
+    } catch (error) {
+      let projectState: 'deleted' | 'retained' | 'unknown' = 'unknown';
+      try {
+        // unlink 之后索引更新也可能抛错，必须重新确认正文，不能只看 deleteProject 返回值。
+        projectState = ProjectRepositoryService.projectExists(context, journal.projectId) ? 'retained' : 'deleted';
+      } catch (_statusError) {
+        // 存储不可访问时不猜测；日志继续阻止保存，用户会话仍保留。
+      }
+      if (projectState === 'deleted') ProjectWorkflowLifecycleService.deletedProjectIds.add(journal.projectId);
+      throw new ProjectWorkflowDeletionError(journal.projectId, projectState,
+        ProjectWorkflowLifecycleService.errorMessage(error as Error));
     }
+  }
 
+  private static async cleanupDeletedProject(context: common.Context,
+    journal: ProjectWorkflowDeletionJournal, projectExisted: boolean): Promise<ProjectWorkflowDeletionResult> {
     WorkflowJobService.deleteRecordFiles(context, journal.taskIds, journal.jobIds);
     WorkflowResultDeliveryService.deleteReceiptsForJobs(context, journal.jobIds);
 

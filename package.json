@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "HarmonyOS PC/Pad native professional image editor monorepo.",
+  "description": "HarmonyOS tablet native image editor monorepo.",
   "packageManager": "pnpm@11.2.2",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
@@ -11,7 +11,8 @@
     "architecture:check": "node tools/check-architecture.mjs",
     "docs:check": "node tools/check-doc-links.mjs",
     "test:harmony": "node --test apps/harmony/tests/*.test.mjs",
-    "test": "pnpm test:harmony && pnpm --filter @lumen/backend test",
+    "test:tools": "node --test tools/tests/*.test.mjs",
+    "test": "node tools/run-test-suites.mjs",
     "check": "pnpm architecture:check && pnpm docs:check && pnpm typecheck && pnpm test",
     "security:check": "bash tools/check-no-secrets.sh",
     "licenses:check": "node tools/check-third-party-notices.mjs",

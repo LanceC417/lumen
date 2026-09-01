@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { RemoteConfig, RemoteConfigResponse, RemoteConfigUpdateRequest } from "@lumen/shared";
 import { adminCredentialId, hasValidAdminToken } from "../security/adminAuth";
-import type { BackendRepository } from "../storage/backendStateRepository";
+import { RemoteConfigConflictError, type BackendRepository } from "../storage/backendStateRepository";
 
 export async function registerConfigRoutes(
   server: FastifyInstance,
@@ -27,17 +27,32 @@ export async function registerConfigRoutes(
     }
     const now = clock();
     const nextConfig = buildNextConfig(current, update, now);
-    const saved = await repository.updateRemoteConfig(nextConfig, {
-      id: `audit_${randomUUID()}`,
-      actorId: adminCredentialId(adminToken),
-      action: "config.update",
-      targetId: `config-v${nextConfig.version}`,
-      occurredAt: now.toISOString(),
-      detail: {
-        previousVersion: current.version,
-        nextVersion: nextConfig.version
-      }
-    });
+    // 部分更新也要校验最终商品目录，不能让两个周期指向同一个商品而误授权益。
+    const monthlyProductId = nextConfig.commerce?.monthlyProductId ?? "";
+    const yearlyProductId = nextConfig.commerce?.yearlyProductId ?? "";
+    if ([monthlyProductId, yearlyProductId].some((id) => id !== "" && !/^[A-Za-z0-9._-]{3,160}$/.test(id))) {
+      return reply.code(400).send({ error: "订阅商品 ID 格式无效" });
+    }
+    if (monthlyProductId !== "" && monthlyProductId === yearlyProductId) {
+      return reply.code(400).send({ error: "月度与年度订阅不能使用相同商品 ID" });
+    }
+    let saved: RemoteConfig;
+    try {
+      saved = await repository.updateRemoteConfig(nextConfig, {
+        id: `audit_${randomUUID()}`,
+        actorId: adminCredentialId(adminToken),
+        action: "config.update",
+        targetId: `config-v${nextConfig.version}`,
+        occurredAt: now.toISOString(),
+        detail: {
+          previousVersion: current.version,
+          nextVersion: nextConfig.version
+        }
+      }, current.version);
+    } catch (error) {
+      if (error instanceof RemoteConfigConflictError) return reply.code(409).send({ error: error.message });
+      throw error;
+    }
     const response: RemoteConfigResponse = {
       version: saved.version,
       updatedAt: saved.updatedAt
@@ -75,21 +90,21 @@ export function buildNextConfig(
       ...update.planLimits
     },
     commerce: {
-      monthlyProductId: current.commerce?.monthlyProductId ?? "",
-      yearlyProductId: current.commerce?.yearlyProductId ?? "",
-      ...update.commerce
+      monthlyProductId: (update.commerce?.monthlyProductId ?? current.commerce?.monthlyProductId ?? "").trim(),
+      yearlyProductId: (update.commerce?.yearlyProductId ?? current.commerce?.yearlyProductId ?? "").trim()
     },
     watermarkText: update.watermarkText ?? current.watermarkText
   };
 }
 
 function normalizeConfigUpdate(value: unknown): RemoteConfigUpdateRequest | undefined {
-  if (!isRecord(value)) {
+  if (!isRecord(value) || Object.keys(value).length === 0 || Object.keys(value).some((key) =>
+    !['version', 'watermarkText', 'featureFlags', 'planLimits', 'commerce'].includes(key))) {
     return undefined;
   }
   const update: RemoteConfigUpdateRequest = {};
   if (value.version !== undefined) {
-    if (!Number.isInteger(value.version) || (value.version as number) < 1) {
+    if (!Number.isSafeInteger(value.version) || (value.version as number) < 1) {
       return undefined;
     }
     update.version = value.version as number;

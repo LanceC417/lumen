@@ -77,12 +77,13 @@ describe('V1 基础专业能力产品合同', () => {
   });
 
   test('RAW、内置滤镜和专业输出使用现有非破坏管线', () => {
-    assert.match(homeSource, /打开 RAW 原片/);
+    assert.doesNotMatch(homeSource, /打开 RAW 原片|RAW 显影 · 暂未开放/);
+    assert.match(source('../entry/src/main/ets/services/raw/RawFormatPolicy.ts'), /rawReleaseReady\(/);
     assert.match(homeControllerSource, /id === 'raw'\) bridge\.importRaw\(\)/);
     assert.match(pageSource, /rawDevelopmentPageBridge\(\): RawDevelopmentPageBridge[\s\S]{0,600}gateWorkflow: \(\): boolean => true/);
     assert.equal((presetSource.match(/\.builtIn\('builtin-/g) ?? []).length, 6);
     assert.match(presetDialogSource, /if \(preset\.builtIn !== true\)/);
-    assert.match(exportDialogSource, /Button\('TIFF · 16 位容器'\)/);
+    assert.match(exportDialogSource, /Button\(lumenText\('TIFF · 16 位容器', this\.language\)\)/);
     assert.match(exportDialogSource, /当前有效精度 8 位/);
     assert.match(exportDialogSource, /Slider\(\{ value: this\.draft\.outputSharpening/);
     assert.match(exportServiceSource, /Tiff16Encoder\.encode/);

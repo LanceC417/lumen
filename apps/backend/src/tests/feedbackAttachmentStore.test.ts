@@ -34,3 +34,35 @@ test("feedback JPEG sanitization removes EXIF, IPTC and comments while retaining
   const sanitized = sanitizeFeedbackImage(source, "image/jpeg");
   assert.deepEqual(sanitized, Buffer.concat([Buffer.from([0xff, 0xd8]), app0, scan]));
 });
+
+test('progressive JPEG metadata between scans is removed without altering entropy bytes', () => {
+  const soi = Buffer.from([0xff, 0xd8]);
+  const firstScan = Buffer.from([0xff, 0xda, 0x00, 0x02, 0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33]);
+  const privateData = Buffer.from('GPS=private-location');
+  const metadata = Buffer.alloc(privateData.length + 4);
+  metadata.set([0xff, 0xe1]);
+  metadata.writeUInt16BE(privateData.length + 2, 2);
+  privateData.copy(metadata, 4);
+  const secondScan = Buffer.from([0xff, 0xda, 0x00, 0x02, 0x44, 0xff, 0xd9]);
+  const clean = Buffer.concat([soi, firstScan, secondScan]);
+  assert.deepEqual(sanitizeFeedbackImage(Buffer.concat([soi, firstScan, metadata, secondScan]),
+    'image/jpeg'), clean);
+  assert.throws(() => sanitizeFeedbackImage(Buffer.concat([soi, firstScan]), 'image/jpeg'), /不一致|缺少/);
+});
+
+test('unknown PNG private chunks and JPEG application metadata do not survive sanitization', () => {
+  const payload = Buffer.from('camera-serial-and-location');
+  const privateChunk = Buffer.alloc(payload.length + 12);
+  privateChunk.writeUInt32BE(payload.length, 0);
+  privateChunk.write('vpAg', 4, 'ascii');
+  payload.copy(privateChunk, 8);
+  const png = Buffer.concat([cleanPng.subarray(0, -12), privateChunk, cleanPng.subarray(-12)]);
+  assert.deepEqual(sanitizeFeedbackImage(png, 'image/png'), cleanPng);
+  const app3 = Buffer.alloc(payload.length + 4);
+  app3.set([0xff, 0xe3]);
+  app3.writeUInt16BE(payload.length + 2, 2);
+  payload.copy(app3, 4);
+  const scan = Buffer.from([0xff, 0xda, 0, 2, 0x11, 0xff, 0xd9]);
+  assert.deepEqual(sanitizeFeedbackImage(Buffer.concat([Buffer.from([0xff, 0xd8]), app3, scan]),
+    'image/jpeg'), Buffer.concat([Buffer.from([0xff, 0xd8]), scan]));
+});

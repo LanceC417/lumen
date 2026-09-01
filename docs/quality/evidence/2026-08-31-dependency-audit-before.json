@@ -1,0 +1,222 @@
+{
+  "advisories": {
+    "1120680": {
+      "findings": [
+        {
+          "version": "0.27.7",
+          "paths": [
+            "apps__backend>tsup>bundle-require>esbuild",
+            "apps__backend>tsup>esbuild"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1120680,
+      "title": "esbuild allows arbitrary file read when running the development server on Windows",
+      "module_name": "esbuild",
+      "vulnerable_versions": ">=0.27.3 <0.28.1",
+      "patched_versions": ">=0.28.1",
+      "severity": "low",
+      "cwe": "CWE-22",
+      "github_advisory_id": "GHSA-g7r4-m6w7-qqqr",
+      "url": "https://github.com/advisories/GHSA-g7r4-m6w7-qqqr"
+    },
+    "1124064": {
+      "findings": [
+        {
+          "version": "3.1.3",
+          "paths": [
+            "apps__backend>fastify>@fastify/ajv-compiler>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/ajv-compiler>ajv-formats>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/ajv-compiler>fast-uri",
+            "apps__backend>fastify>@fastify/fast-json-stringify-compiler>fast-json-stringify>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/fast-json-stringify-compiler>fast-json-stringify>ajv-formats>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/fast-json-stringify-compiler>fast-json-stringify>fast-uri",
+            "apps__backend>fastify>fast-json-stringify>ajv>fast-uri",
+            "apps__backend>fastify>fast-json-stringify>ajv-formats>ajv>fast-uri",
+            "apps__backend>fastify>fast-json-stringify>fast-uri"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1124064,
+      "title": "fast-uri vulnerable to host confusion via literal backslash authority delimiter",
+      "module_name": "fast-uri",
+      "vulnerable_versions": ">=3.0.0 <=3.1.3",
+      "patched_versions": ">=3.1.4",
+      "severity": "high",
+      "cwe": "CWE-436",
+      "github_advisory_id": "GHSA-v2hh-gcrm-f6hx",
+      "url": "https://github.com/advisories/GHSA-v2hh-gcrm-f6hx"
+    },
+    "1124273": {
+      "findings": [
+        {
+          "version": "9.6.0",
+          "paths": [
+            "apps__backend>fastify>find-my-way"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1124273,
+      "title": "find-my-way: DDoS with HTTP2",
+      "module_name": "find-my-way",
+      "vulnerable_versions": "<=9.6.0",
+      "patched_versions": ">=9.6.1",
+      "severity": "high",
+      "cwe": "CWE-1321",
+      "github_advisory_id": "GHSA-c96f-x56v-gq3h",
+      "url": "https://github.com/advisories/GHSA-c96f-x56v-gq3h"
+    },
+    "1130709": {
+      "findings": [
+        {
+          "version": "8.5.16",
+          "paths": [
+            "apps__admin>@vitejs/plugin-react>vite>postcss",
+            "apps__admin>vite>postcss",
+            "apps__backend>tsup>postcss-load-config>postcss",
+            "apps__backend>tsup>postcss"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1130709,
+      "title": "PostCSS: incomplete fix of GHSA-6g55-p6wh-862q — attacker-controlled sourceMappingURL reads arbitrary .map files when `from` is unset",
+      "module_name": "postcss",
+      "vulnerable_versions": "<=8.5.22",
+      "patched_versions": ">=8.5.23",
+      "severity": "moderate",
+      "cwe": "CWE-22, CWE-200",
+      "github_advisory_id": "GHSA-fxqj-rqcc-2cmp",
+      "url": "https://github.com/advisories/GHSA-fxqj-rqcc-2cmp"
+    },
+    "1130720": {
+      "findings": [
+        {
+          "version": "3.1.3",
+          "paths": [
+            "apps__backend>fastify>@fastify/ajv-compiler>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/ajv-compiler>ajv-formats>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/ajv-compiler>fast-uri",
+            "apps__backend>fastify>@fastify/fast-json-stringify-compiler>fast-json-stringify>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/fast-json-stringify-compiler>fast-json-stringify>ajv-formats>ajv>fast-uri",
+            "apps__backend>fastify>@fastify/fast-json-stringify-compiler>fast-json-stringify>fast-uri",
+            "apps__backend>fastify>fast-json-stringify>ajv>fast-uri",
+            "apps__backend>fastify>fast-json-stringify>ajv-formats>ajv>fast-uri",
+            "apps__backend>fastify>fast-json-stringify>fast-uri"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1130720,
+      "title": "fast-uri vulnerable to host confusion via backslash authority introducer",
+      "module_name": "fast-uri",
+      "vulnerable_versions": ">=3.0.0 <3.1.5",
+      "patched_versions": ">=3.1.5",
+      "severity": "high",
+      "cwe": "CWE-436",
+      "github_advisory_id": "GHSA-7p8r-x3mc-p8w7",
+      "url": "https://github.com/advisories/GHSA-7p8r-x3mc-p8w7"
+    },
+    "1138811": {
+      "findings": [
+        {
+          "version": "3.3.15",
+          "paths": [
+            "apps__admin>@vitejs/plugin-react>vite>postcss>nanoid",
+            "apps__admin>vite>postcss>nanoid",
+            "apps__backend>tsup>postcss-load-config>postcss>nanoid",
+            "apps__backend>tsup>postcss>nanoid"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1138811,
+      "title": "nanoid: non-secure generators can loop indefinitely with negative size",
+      "module_name": "nanoid",
+      "vulnerable_versions": "<3.3.16",
+      "patched_versions": ">=3.3.16",
+      "severity": "high",
+      "cwe": "CWE-835",
+      "github_advisory_id": "GHSA-28wg-ghj8-5hjv",
+      "url": "https://github.com/advisories/GHSA-28wg-ghj8-5hjv"
+    },
+    "1139427": {
+      "findings": [
+        {
+          "version": "3.3.15",
+          "paths": [
+            "apps__admin>@vitejs/plugin-react>vite>postcss>nanoid",
+            "apps__admin>vite>postcss>nanoid",
+            "apps__backend>tsup>postcss-load-config>postcss>nanoid",
+            "apps__backend>tsup>postcss>nanoid"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1139427,
+      "title": "nanoid: custom generators can loop indefinitely when size is zero",
+      "module_name": "nanoid",
+      "vulnerable_versions": "<3.3.18",
+      "patched_versions": ">=3.3.18",
+      "severity": "high",
+      "cwe": "CWE-835",
+      "github_advisory_id": "GHSA-2v37-7h3g-55p8",
+      "url": "https://github.com/advisories/GHSA-2v37-7h3g-55p8"
+    },
+    "1139510": {
+      "findings": [
+        {
+          "version": "8.5.16",
+          "paths": [
+            "apps__admin>@vitejs/plugin-react>vite>postcss",
+            "apps__admin>vite>postcss",
+            "apps__backend>tsup>postcss-load-config>postcss",
+            "apps__backend>tsup>postcss"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1139510,
+      "title": "PostCSS: Path Traversal in Previous Source Map Auto-Loading (sourceMappingURL) leads to Arbitrary .map File Disclosure",
+      "module_name": "postcss",
+      "vulnerable_versions": "<=8.5.17",
+      "patched_versions": ">=8.5.18",
+      "severity": "high",
+      "cwe": "CWE-22",
+      "github_advisory_id": "GHSA-r28c-9q8g-f849",
+      "url": "https://github.com/advisories/GHSA-r28c-9q8g-f849"
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 1,
+      "high": 6,
+      "critical": 0
+    },
+    "dependencies": 126,
+    "devDependencies": 99,
+    "optionalDependencies": 79,
+    "totalDependencies": 278
+  }
+}

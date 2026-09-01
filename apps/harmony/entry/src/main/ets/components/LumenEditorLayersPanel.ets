@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { EditorLayer } from '../models/EditorSession';
 import { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE } from '../models/EditorLayerTypes';
@@ -13,6 +14,7 @@ import { LumenIcon } from './LumenIcon';
  */
 @Component
 export struct LumenEditorLayersPanel {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop layers: EditorLayer[] = [];
   @Prop selectedLayerIds: string[] = [];
@@ -59,7 +61,7 @@ export struct LumenEditorLayersPanel {
 
   @Builder
   private addChoice(label: string, action: () => void) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .height(34)
       .fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.tokens().textPrimary)
@@ -72,14 +74,14 @@ export struct LumenEditorLayersPanel {
   build() {
     Column({ space: LUMEN_METRICS.spaceSm }) {
       Row() {
-        Text('图层')
+        Text(lumenText('图层', this.language))
           .fontSize(LUMEN_METRICS.fontLg)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.tokens().textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Blank()
-        Text(`${this.layers.length}`)
+        Text(lumenText(`${this.layers.length}`, this.language))
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textTertiary)
         LumenIconButton({
@@ -109,7 +111,7 @@ export struct LumenEditorLayersPanel {
           Button({ type: ButtonType.Normal, stateEffect: true }) {
             Column({ space: 2 }) {
               LumenIcon({ name: 'trash', iconSize: 20, color: '#FFFFFF' })
-              Text('删除')
+              Text(lumenText('删除', this.language))
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(Color.White)
             }
@@ -165,7 +167,7 @@ export struct LumenEditorLayersPanel {
                 .fontColor(this.tokens().textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.layerSummary(layer))
+              Text(lumenText(this.layerSummary(layer), this.language))
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.tokens().textTertiary)
             }
@@ -231,10 +233,10 @@ export struct LumenEditorLayersPanel {
       if (this.selectedLayerIds.length === 1) {
         Column({ space: 8 }) {
           Row() {
-            Text('所选图层').fontSize(LUMEN_METRICS.fontXs).fontWeight(FontWeight.Medium)
+            Text(lumenText('所选图层', this.language)).fontSize(LUMEN_METRICS.fontXs).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textSecondary)
             Blank()
-            Text(`${Math.round(this.selectedOpacity)}%`).fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(`${Math.round(this.selectedOpacity)}%`, this.language)).fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textPrimary)
           }.width('100%')
           Slider({ value: this.selectedOpacity, min: 0, max: 100, step: 1 })
@@ -247,7 +249,7 @@ export struct LumenEditorLayersPanel {
                 this.onSelectedOpacityCommit();
               }
             })
-          Button(`混合模式 · ${this.selectedBlendModeLabel}`)
+          Button(lumenText(`混合模式 · ${this.selectedBlendModeLabel}`, this.language))
             .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(10).enabled(!this.selectedLocked)

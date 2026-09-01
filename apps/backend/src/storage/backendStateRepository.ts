@@ -20,6 +20,10 @@ const MAX_ADMIN_AUDIT_RECORDS = 20_000;
 const MAX_VERIFIED_PURCHASES = 100_000;
 const MAX_PURCHASE_DEVICES_PER_USER = 3;
 
+export class RemoteConfigConflictError extends Error {
+  constructor() { super('远程配置已更新，请重新读取后再发布'); }
+}
+
 export interface AdminAuditRecord {
   id: string;
   actorId: string;
@@ -100,7 +104,7 @@ export interface BackendRepository {
     failuresOnly?: boolean
   ): Promise<{ events: AnalyticsEvent[]; matchedCount: number }>;
   getRemoteConfig(): Promise<RemoteConfig>;
-  updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord): Promise<RemoteConfig>;
+  updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord, expectedVersion: number): Promise<RemoteConfig>;
   findEntitlementGrant(query: {
     deviceId?: string;
     userId?: string;
@@ -176,10 +180,9 @@ export class BackendStateRepository implements BackendRepository {
 
   async addFeedback(record: FeedbackRecord): Promise<void> {
     await this.file.mutate((state) => {
+      // 本地 JSON 容量有限时明确失败，不静默丢弃旧反馈并遗留无法管理的私有附件。
+      if (state.feedback.length >= MAX_FEEDBACK_RECORDS) throw new Error('本地反馈库已达到容量上限');
       state.feedback.unshift(record);
-      if (state.feedback.length > MAX_FEEDBACK_RECORDS) {
-        state.feedback.length = MAX_FEEDBACK_RECORDS;
-      }
     });
   }
 
@@ -320,8 +323,12 @@ export class BackendStateRepository implements BackendRepository {
     return state.remoteConfig;
   }
 
-  async updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord): Promise<RemoteConfig> {
+  async updateRemoteConfig(config: RemoteConfig, audit: AdminAuditRecord, expectedVersion: number): Promise<RemoteConfig> {
     return this.file.mutate((state) => {
+      // 比较与写入必须处于同一串行事务，路由读取后的提前比较无法防止并发覆盖。
+      if (state.remoteConfig.version !== expectedVersion || config.version <= expectedVersion) {
+        throw new RemoteConfigConflictError();
+      }
       state.remoteConfig = config;
       appendAuditRecord(state, audit);
       return structuredClone(config);
@@ -419,10 +426,11 @@ export class BackendStateRepository implements BackendRepository {
         current.plan === input.plan && current.expiresAt === input.expiresAt) {
         return structuredClone(current);
       }
-      if (current === undefined) {
+      {
         const activeDevices = new Set<string>();
         for (const grant of state.entitlementGrants) {
-          const active = grant.expiresAt === undefined || Date.parse(grant.expiresAt) > Date.parse(now);
+          const active = grant.plan !== 'free' &&
+            (grant.expiresAt === undefined || Date.parse(grant.expiresAt) > Date.parse(now));
           if (grant.userId === input.userId && active) activeDevices.add(grant.deviceId);
         }
         if (!activeDevices.has(input.deviceId) && activeDevices.size >= MAX_PURCHASE_DEVICES_PER_USER) {

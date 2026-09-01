@@ -11,6 +11,11 @@ import {
 import { RawProjectCoverRepairService } from '../services/project/RawProjectCoverRepairService';
 import { CrashRecoveryService } from '../services/project/CrashRecoveryService';
 import {
+  ProjectWorkflowDeletionError,
+  ProjectWorkflowLifecycleService
+} from '../services/project/ProjectWorkflowLifecycleService';
+import { EMPTY_RAW_RESULT } from './IndexPageContracts';
+import {
   AppShellState,
   EditorChromePageState,
   ProjectPageState
@@ -55,7 +60,13 @@ export class ProjectPageController {
       bridge.chrome.projectSavePhase = 'failed';
       return;
     }
+    let deletionBlocked = false;
     try {
+      // 自动保存也经过此入口。删除事务未完成时，旧异步快照不可把同 ID 项目重新创建。
+      deletionBlocked = ProjectWorkflowLifecycleService.isProjectSaveBlocked(context, bridge.getSession().document.projectId);
+      if (deletionBlocked) {
+        throw new Error('此项目已进入删除流程，不能继续保存；请重试删除或新建项目');
+      }
       const result: ProjectLibrarySaveResult = ProjectLibraryController.save(context, {
         session: bridge.getSession(),
         historySnapshots: bridge.historySnapshots(),
@@ -74,7 +85,8 @@ export class ProjectPageController {
     } catch (error) {
       bridge.shell.sessionRecoveredMessage = ProjectLibraryController.formatError(error as Error);
       if (!silent) {
-        bridge.chrome.editorStatusMessage = '项目保存失败，请检查存储空间后重试';
+        bridge.chrome.editorStatusMessage = deletionBlocked
+          ? bridge.shell.sessionRecoveredMessage : '项目保存失败，请检查存储空间后重试';
         bridge.openFailure('项目保存失败',
           `项目：${bridge.getSession().document.projectName}\n问题：${bridge.shell.sessionRecoveredMessage}`);
       }
@@ -257,6 +269,7 @@ export class ProjectPageController {
   }
 
   async deleteCascade(bridge: ProjectPageBridge, projectId: string): Promise<void> {
+    if (bridge.state.projectDeleteBusy) return;
     const context = bridge.getContext();
     if (context === undefined) {
       bridge.state.pendingDeleteProjectId = '';
@@ -280,7 +293,8 @@ export class ProjectPageController {
   }
 
   undoDelete(bridge: ProjectPageBridge, publishMessage: boolean = true): void {
-    if (bridge.state.undoDeleteProjectId === '') return;
+    // 8 秒撤销窗口结束后，级联删除已经进入文件事务，不能再声称已撤销。
+    if (bridge.state.undoDeleteProjectId === '' || bridge.state.projectDeleteBusy) return;
     if (this.deleteUndoTimer >= 0) clearTimeout(this.deleteUndoTimer);
     this.deleteUndoTimer = -1;
     const projectName = bridge.state.undoDeleteProjectName;
@@ -311,20 +325,37 @@ export class ProjectPageController {
       bridge.refreshWorkflowJobs();
       bridge.state.importMessage = `项目已删除 · ${result.deletedJobCount} 个任务 · ` +
         `${result.deletedAssetSetCount} 组素材 · ${result.deletedOutputCount} 个输出`;
-      if (!bridge.state.hasLocalProject) {
-        const blank = EditorSessionService.updateTool(EditorSessionService.createBlankSession(), '浏览');
-        bridge.updateSession(blank, false);
-        bridge.resetHistory(blank);
-      }
+      this.retireDeletedSession(bridge, projectId);
     } catch (error) {
       bridge.state.undoDeleteProjectId = '';
       bridge.state.undoDeleteProjectName = '';
       this.refresh(bridge);
-      bridge.state.importMessage = `项目删除失败：${ProjectLibraryController.formatError(error as Error)}`;
+      if (error instanceof ProjectWorkflowDeletionError && error.projectId === projectId) {
+        if (error.projectState === 'deleted') this.retireDeletedSession(bridge, projectId);
+        bridge.refreshWorkflowJobs();
+        bridge.state.importMessage = ProjectLibraryController.formatError(error as Error);
+      } else {
+        bridge.state.importMessage = `项目删除失败：${ProjectLibraryController.formatError(error as Error)}`;
+      }
     } finally {
       this.deleteUndoTimer = -1;
       bridge.state.projectDeleteBusy = false;
     }
+  }
+
+  private retireDeletedSession(bridge: ProjectPageBridge, projectId: string): void {
+    // 等待删除时可能已打开 B 或新建未保存 C；完成/部分失败都只能收起被删 A 的会话。
+    if (bridge.getSession().document.projectId !== projectId) return;
+    const blank = EditorSessionService.updateTool(EditorSessionService.createBlankSession(), '浏览');
+    bridge.updateSession(blank, false);
+    bridge.resetHistory(blank);
+    bridge.syncSelectedLayerDraft(blank);
+    bridge.state.hasImportedAsset = blank.document.hasImportedAsset;
+    bridge.state.importedAsset = blank.document.importedAsset;
+    bridge.state.rawProbeResult = EMPTY_RAW_RESULT;
+    bridge.state.rawProbeMessage = '导入素材后可读取照片信息';
+    bridge.state.rawProbeRevision += 1;
+    bridge.requestPreview(0);
   }
 
   formatDate(isoTime: string): string {

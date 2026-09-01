@@ -40,7 +40,8 @@ function fixture(version = 2, contrast = 50) {
   const session = { selectedLayerId: layer.id, document: {
     layers: [layer], documentVersion: 1, importedAsset: { uri: layer.assetUri, pixelWidth: 900, pixelHeight: 600 }
   } };
-  const preview = { interactiveAdjustmentActive: false, previewUnadjustedColor: false, adjustmentPreviews: [] };
+  const preview = { interactiveAdjustmentActive: false, previewUnadjustedColor: false, adjustmentPreviews: [],
+    canvasInteractiveState: { draftLayer: undefined } };
   const entry = (overrides = {}) => ({
     layerId: layer.id, sourceUri: layer.assetUri, uri: '/preview/previous.png',
     frameKey: 'previous', width: 480, height: 320, pixelMap: { completed: true },

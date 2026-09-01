@@ -68,7 +68,9 @@ export class PublicRequestGuard {
   }
 
   consume(method: string, path: string, clientAddress: string): PublicRequestLimitDecision | undefined {
-    const rule = this.rules.find((candidate) => candidate.method === method && matchesPath(candidate.path, path));
+    // Fastify 自动为 GET 开放 HEAD，必须共享计数，避免省略响应体就绕过读接口保护。
+    const limitedMethod = method === 'HEAD' ? 'GET' : method;
+    const rule = this.rules.find((candidate) => candidate.method === limitedMethod && matchesPath(candidate.path, path));
     if (rule === undefined) return undefined;
 
     const now = this.clock();
@@ -76,7 +78,7 @@ export class PublicRequestGuard {
     if (this.requestCount % SWEEP_INTERVAL === 0) this.sweepExpired(now);
 
     // 动态资源 ID 归一到同一规则，避免攻击者仅更换 ID 绕过计数。
-    const key = `${method}:${rule.path}:${clientAddress}`;
+    const key = `${limitedMethod}:${rule.path}:${clientAddress}`;
     const existing = this.counters.get(key);
     if (existing === undefined || now - existing.windowStartedAtMs >= rule.windowMs) {
       this.ensureCapacity();

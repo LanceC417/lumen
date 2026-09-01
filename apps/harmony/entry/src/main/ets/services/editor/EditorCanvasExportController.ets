@@ -111,7 +111,7 @@ export class EditorCanvasExportController {
       if (fileIo.accessSync(destinationUri) && fileIo.statSync(destinationUri).size > 0) {
         throw new Error('所选位置已有同名文件；Lumen 不会覆盖原文件，请在系统窗口中更换名称');
       }
-      await EditorCanvasExportController.copyVerifiedOutput(temporaryPath, destinationUri, result.bytesWritten);
+      await EditorCanvasExportController.copyVerifiedOutput(temporaryPath, destinationUri, result.bytesWritten, isCancelled);
       result.path = destinationUri;
       return {
         result,
@@ -131,10 +131,12 @@ export class EditorCanvasExportController {
   }
 
   private static async copyVerifiedOutput(sourcePath: string, destinationUri: string,
-    expectedBytes: number): Promise<void> {
+    expectedBytes: number, isCancelled: () => boolean = (): boolean => false): Promise<void> {
     let source: fileIo.File | undefined = undefined;
     let destination: fileIo.File | undefined = undefined;
+    let startedWriting: boolean = false;
     try {
+      if (isCancelled()) throw new Error('已取消导出');
       source = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
       destination = fileIo.openSync(
         destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE
@@ -142,14 +144,18 @@ export class EditorCanvasExportController {
       if (fileIo.statSync(destination.fd).size > 0) {
         throw new Error('保存目标在写入前已存在内容，已中止以避免覆盖');
       }
+      if (isCancelled()) throw new Error('已取消导出');
+      // 只有确认空目标并进入本次写入后才拥有清理权；拒绝覆盖绝不能反过来清空旧文件。
+      startedWriting = true;
       await fileIo.copyFile(source.fd, destination.fd, 0);
+      if (isCancelled()) throw new Error('已取消导出');
       fileIo.fsyncSync(destination.fd);
       const copiedBytes = fileIo.statSync(destination.fd).size;
       if (copiedBytes !== expectedBytes) {
         throw new Error(`导出文件写入不完整：${copiedBytes}/${expectedBytes} 字节`);
       }
     } catch (error) {
-      if (destination !== undefined) {
+      if (destination !== undefined && startedWriting) {
         try { fileIo.truncateSync(destination.fd, 0); } catch (_cleanupError) {}
       }
       throw error as Error;

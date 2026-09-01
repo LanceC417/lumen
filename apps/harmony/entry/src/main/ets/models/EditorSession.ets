@@ -57,6 +57,10 @@ export interface ColorGradingAdjustments {
 export interface LayerAdjustments {
   /** 缺省表示旧版 RGB 配方；2 为保色明暗引擎。打开旧项目不得隐式升级。 */
   toneModelVersion?: number;
+  /** 缺省固定旧版盒模糊；2 为透明度感知的分尺度细节，独立于明暗引擎版本。 */
+  spatialModelVersion?: number;
+  /** 缺省保留旧 HSL；2 为无色/低色度保护，避免灰阶误入红色段。 */
+  hslModelVersion?: number;
   exposure: number;
   contrast: number;
   highlights: number;

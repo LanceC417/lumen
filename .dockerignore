@@ -15,6 +15,11 @@ node_modules
 **/.cxx
 **/oh_modules
 apps/harmony
+apps/backend/data
+**/feedback-attachments
+**/.env
+**/.env.*
+!**/.env.example
 docs
 third_party
 *.hap

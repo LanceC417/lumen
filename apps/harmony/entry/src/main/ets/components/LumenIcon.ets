@@ -14,7 +14,7 @@ export type LumenActionIconName =
   | 'eye' | 'eyeOff' | 'lock' | 'unlock' | 'up' | 'down'
   | 'undo' | 'redo' | 'export' | 'save' | 'back' | 'plus' | 'minus'
   | 'reset' | 'copy' | 'trash' | 'menu' | 'layers' | 'slider'
-  | 'help' | 'folder' | 'rotateLeft' | 'rotateRight' | 'move';
+  | 'help' | 'settings' | 'next' | 'folder' | 'rotateLeft' | 'rotateRight' | 'move';
 
 export type LumenIconName = LumenToolIconName | LumenActionIconName;
 
@@ -40,6 +40,12 @@ export struct LumenIcon {
 
   // 选用 HarmonyOS Symbol 库中的语义图标；所有名称均来自 API 23 SDK 资源表。
   private resolveSymbol(): Resource {
+    if (this.name === 'settings') {
+      return $r('sys.symbol.gearshape');
+    }
+    if (this.name === 'next') {
+      return $r('sys.symbol.chevron_forward');
+    }
     if (this.name === 'browse') {
       return $r('sys.symbol.hand_draw');
     }

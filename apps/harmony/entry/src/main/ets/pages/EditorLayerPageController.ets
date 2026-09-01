@@ -52,7 +52,7 @@ export class EditorLayerPageController {
   align(bridge: EditorLayerPageBridge, alignment: LayerAlignment, label: string): void {
     const session = bridge.getSession();
     if (EditorPageQuery.selectedCount(session) < 2) {
-      bridge.chrome.editorStatusMessage = '请先按 Shift 或 Cmd/Ctrl 选择至少两个图层';
+      bridge.chrome.editorStatusMessage = '对齐需要至少两个未锁定图层';
       return;
     }
     const nextSession = EditorSessionService.alignSelectedLayers(session, alignment);

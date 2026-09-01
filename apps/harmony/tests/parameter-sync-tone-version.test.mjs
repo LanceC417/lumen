@@ -23,7 +23,9 @@ function adjustments(version, marker = 0) {
     colorGrading: { shadows: zone(), midtones: zone(), highlights: zone(), balance: 0, blending: 50 }
   };
 }
-const normalize = (input) => ({ ...structuredClone(input), toneModelVersion: input?.toneModelVersion === 2 ? 2 : 1 });
+const normalize = (input) => ({ ...structuredClone(input), toneModelVersion: input?.toneModelVersion === 2 ? 2 : 1,
+  spatialModelVersion: input?.spatialModelVersion === 2 ? 2 : 1,
+  hslModelVersion: input?.hslModelVersion === 2 ? 2 : 1 });
 const pipeline = { fromLayer: (layer) => normalize(layer.adjustments), normalizeAdjustments: normalize };
 const sessionService = {
   cloneSession: structuredClone,
@@ -53,6 +55,32 @@ function session(...versions) {
 }
 
 describe('parameter synchronization across photographic tone versions', () => {
+  test('HSL 版本仅随完整 HSL 分组同步，缺失版本仍按旧色段解释', () => {
+    for (const [sourceVersion, targetVersion] of [[2, 1], [1, 2], [undefined, 2]]) {
+      const fixture = session(2, 2);
+      fixture.document.layers[0].adjustments.hslModelVersion = sourceVersion;
+      fixture.document.layers[0].adjustments.hsl.red.luminance = 65;
+      fixture.document.layers[1].adjustments.hslModelVersion = targetVersion;
+      const copied = Sync.synchronizeSameGroup(fixture, 'source', ['target'], selection('hsl'));
+      assert.equal(copied.session.document.layers[1].adjustments.hslModelVersion, sourceVersion === 2 ? 2 : 1);
+      assert.equal(copied.session.document.layers[1].adjustments.hsl.red.luminance, 65);
+      const untouched = Sync.synchronizeSameGroup(fixture, 'source', ['target'], selection('tone'));
+      assert.equal(untouched.session.document.layers[1].adjustments.hslModelVersion, targetVersion);
+    }
+  });
+  test('独立空间版本随完整风光细节组复制，未选择该组时目标版本与参数不变', () => {
+    for (const [sourceVersion, targetVersion] of [[2, 1], [1, 2], [undefined, 2]]) {
+      const fixture = session(2, 2);
+      fixture.document.layers[0].adjustments.spatialModelVersion = sourceVersion;
+      fixture.document.layers[1].adjustments.spatialModelVersion = targetVersion;
+      const copied = Sync.synchronizeSameGroup(fixture, 'source', ['target'], selection('landscapeDetail'));
+      assert.equal(copied.session.document.layers[1].adjustments.spatialModelVersion, sourceVersion === 2 ? 2 : 1);
+      assert.equal(copied.session.document.layers[1].adjustments.texture, 20);
+      const untouched = Sync.synchronizeSameGroup(fixture, 'source', ['target'], selection('tone'));
+      assert.equal(untouched.session.document.layers[1].adjustments.spatialModelVersion, targetVersion);
+      assert.equal(untouched.session.document.layers[1].adjustments.texture, 7);
+    }
+  });
   test('every partial dependent category rejects cross-version targets atomically with a useful reason', () => {
     for (const [sourceVersion, targetVersion] of [[2, 1], [1, 2], [2, undefined]]) {
       for (const category of categories) {

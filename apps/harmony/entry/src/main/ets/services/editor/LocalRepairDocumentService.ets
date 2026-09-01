@@ -22,7 +22,8 @@ import {
   LocalRepairStroke,
   LocalRepairStrokeInput,
   normalizeLocalRepairStroke,
-  repairRgba8888
+  repairRgba8888,
+  unpremultiplyLocalRepairRgba8888
 } from './LocalRepairMath';
 
 const WORKER_CANCELLED_MARKER: string = 'LUMEN_LOCAL_REPAIR_TASK_CANCELLED';
@@ -95,6 +96,7 @@ interface DecodedRepairSource {
   pixels: Uint8Array;
   width: number;
   height: number;
+  premultiplied: boolean;
 }
 
 class LocalRepairWorkerResult {
@@ -136,7 +138,8 @@ function localRepairDocumentWorker(
   hardness: number,
   opacity: number,
   sourceOffsetX: number,
-  sourceOffsetY: number
+  sourceOffsetY: number,
+  sourcePremultiplied: boolean
 ): ArrayBuffer {
   if (flattenedPoints.length === 0 || flattenedPoints.length % 3 !== 0) {
     throw new Error('局部修复笔迹数据无效');
@@ -149,8 +152,17 @@ function localRepairDocumentWorker(
       pressure: flattenedPoints[index + 2]
     });
   }
+  const sourcePixels = new Uint8Array(buffer);
+  if (sourcePremultiplied) {
+    // 只转换已转移给工作线程的独占副本，不改写原片，也不在 UI 线程扫描整图。
+    unpremultiplyLocalRepairRgba8888(sourcePixels, (): void => {
+      if (taskpool.Task.isCanceled()) {
+        throw new Error('LUMEN_LOCAL_REPAIR_TASK_CANCELLED');
+      }
+    });
+  }
   let checkpointCount = 0;
-  const result = repairRgba8888(new Uint8Array(buffer), width, height, {
+  const result = repairRgba8888(sourcePixels, width, height, {
     mode: mode === 'heal' ? 'heal' : 'clone',
     points,
     radius,
@@ -401,7 +413,10 @@ export class LocalRepairDocumentService {
       await pixelMap.readPixelsToBuffer(buffer);
       LocalRepairDocumentService.assertNotCancelled(token);
       LocalRepairDocumentService.emitProgress(progressHandler, 'decoding', 0.18, 1, 1);
-      return { pixels: new Uint8Array(buffer), width: oriented.width, height: oriented.height };
+      return {
+        pixels: new Uint8Array(buffer), width: oriented.width, height: oriented.height,
+        premultiplied: decodedInfo.alphaType === image.AlphaType.PREMUL
+      };
     } catch (error) {
       if ((error as LocalRepairDocumentError).code !== undefined) {
         throw error as LocalRepairDocumentError;
@@ -441,7 +456,8 @@ export class LocalRepairDocumentService {
       stroke.hardness,
       stroke.opacity,
       stroke.sourceOffsetX,
-      stroke.sourceOffsetY
+      stroke.sourceOffsetY,
+      decoded.premultiplied
     );
     try {
       task.setTransferList([decoded.pixels.buffer]);

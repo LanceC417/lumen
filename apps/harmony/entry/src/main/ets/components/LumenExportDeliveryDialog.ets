@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { CanvasExportFormat } from '../models/CanvasExportContracts';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
@@ -10,6 +11,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
  */
 @Component
 export struct LumenExportDeliveryDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 470;
   @Prop projectName: string = '';
@@ -71,16 +73,16 @@ export struct LumenExportDeliveryDialog {
 
       Column({ space: 18 }) {
         Column({ space: 5 }) {
-          Text('成片已导出')
+          Text(lumenText('成片已导出', this.language))
             .fontSize(LUMEN_METRICS.fontXl)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
-          Text(`${this.format} · ${this.message()}`)
+          Text(lumenText(`${this.format} · ${this.message()}`, this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
             .maxLines(2)
           if (this.resultWidth > 0 && this.resultHeight > 0) {
-            Text(`${this.resultWidth} × ${this.resultHeight} · 有效精度 ${this.effectiveBits} 位/通道`)
+            Text(lumenText(`${this.resultWidth} × ${this.resultHeight} · 有效精度 ${this.effectiveBits} 位/通道`, this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
           }
         }
@@ -88,7 +90,7 @@ export struct LumenExportDeliveryDialog {
         .alignItems(HorizontalAlign.Start)
 
         if (this.failed) {
-          Button('反馈此问题')
+          Button(lumenText('反馈此问题', this.language))
             .width('100%')
             .height(48)
             .fontSize(LUMEN_METRICS.fontSm)
@@ -103,24 +105,27 @@ export struct LumenExportDeliveryDialog {
             })
         }
 
-        Button(this.busy ? '正在打开…' : '查看文件')
+        Button(lumenText(this.busy ? '正在打开…' : '查看文件', this.language))
           .width('100%').height(48).fontSize(LUMEN_METRICS.fontSm)
           .fontColor('#FFFFFF').borderRadius(LUMEN_METRICS.radiusMd)
           .backgroundColor(this.tokens().accent).enabled(!this.busy)
           .onClick(() => { void this.runDelivery('正在交给系统图片查看器…', this.onOpenFile); })
 
         Row({ space: 10 }) {
-          Button('分享到其他应用').height(48).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText('分享到其他应用', this.language)).height(48).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusMd).enabled(!this.busy)
             .onClick(() => { void this.runDelivery('正在打开系统分享面板…', this.onShare); })
-          Button('保存到图库').height(48).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText('存副本到图库', this.language)).height(48).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusMd).enabled(!this.busy)
             .onClick(() => { void this.runDelivery('正在保存到系统图库…', this.onSaveToGallery); })
         }.width('100%')
 
-        Button('完成')
+        Text(lumenText('图库中会新增一张成片；可再次调整的参数保存在 Lumen 项目中。', this.language))
+          .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+
+        Button(lumenText('完成', this.language))
           .width('100%')
           .height(48)
           .fontSize(LUMEN_METRICS.fontSm)

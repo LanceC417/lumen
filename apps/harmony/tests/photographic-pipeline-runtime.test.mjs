@@ -69,6 +69,32 @@ async function fallback(Pipeline, recipe, colors, brightness = 0) {
 }
 
 describe('production photographic pipeline versioning and composed pixels', () => {
+  test('HSL每帧只预计算一组通道，v1/v2数学与逐次解析完全一致', async () => {
+    const { Pipeline } = runtime();
+    const recipe = Pipeline.defaultAdjustments();
+    recipe.hsl.red.hue = 25;
+    recipe.hsl.orange.saturation = -30;
+    recipe.hsl.blue.luminance = 18;
+    const channels = Pipeline.hslChannels(recipe.hsl);
+    for (const version of [1, 2]) {
+      for (let index = 0; index < 513; index += 1) {
+        const red = index / 512;
+        const green = index % 3 === 0 ? red : ((index * 17) % 513) / 512;
+        const blue = index % 3 === 0 ? red : ((index * 31) % 513) / 512;
+        const reference = [], actual = [];
+        Pipeline.applyHsl(red, green, blue, recipe.hsl, reference, [], version);
+        Pipeline.applyHsl(red, green, blue, recipe.hsl, actual, [], version, channels);
+        assert.deepEqual(actual, reference);
+      }
+    }
+    const buildChannels = Pipeline.hslChannels;
+    let calls = 0;
+    Pipeline.hslChannels = (hsl) => { calls += 1; return buildChannels(hsl); };
+    const pixels = new Uint8Array(64 * 64 * 4).fill(100);
+    await Pipeline.applyGlobalAdjustments(pixels, 64, 64, recipe, 0, undefined, false);
+    assert.equal(calls, 1, '4096像素不能重建4096次通道数组');
+  });
+
   test('new recipes are v2; unversioned objects and flat legacy layers remain v1', () => {
     const { Pipeline } = runtime();
     assert.equal(Pipeline.defaultAdjustments().toneModelVersion, 2);
@@ -103,7 +129,8 @@ describe('production photographic pipeline versioning and composed pixels', () =
         const result = Editor[method](session, session.selectedLayerId);
         const target = result.document.layers[0];
         assert.equal(target.adjustments.toneModelVersion, kind === 'v2' ? 2 : 1, `${kind}:${method}`);
-        assert.deepEqual(plain(target.adjustments), plain(Pipeline.defaultAdjustments(kind === 'v2' ? 2 : 1)));
+        assert.deepEqual(plain(target.adjustments), plain(Pipeline.defaultAdjustments(
+          kind === 'v2' ? 2 : 1, kind === 'flat' ? 1 : 2, kind === 'flat' ? 1 : 2)));
         assert.equal(target.brightness, 0);
         assert.equal(target.contrast, 0, 'legacy scalar mirrors must reset alongside the recipe');
         if (method === 'resetAllLayerAdjustments') assert.equal(target.glow, 0);
@@ -127,7 +154,8 @@ describe('production photographic pipeline versioning and composed pixels', () =
       assert.equal(result.document.layers.length, 1, 'redevelopment must replace, not append');
       assert.equal(target.id, session.selectedLayerId);
       assert.equal(target.adjustments.toneModelVersion, kind === 'v2' ? 2 : 1, kind);
-      assert.deepEqual(plain(target.adjustments), plain(Pipeline.defaultAdjustments(kind === 'v2' ? 2 : 1)));
+      assert.deepEqual(plain(target.adjustments), plain(Pipeline.defaultAdjustments(
+        kind === 'v2' ? 2 : 1, kind === 'flat' ? 1 : 2, kind === 'flat' ? 1 : 2)));
       assert.equal(target.brightness, 0);
       assert.equal(target.glow, 0);
       assert.equal(target.rawExposureEv, 0.6);

@@ -29,7 +29,6 @@ import {
 import {
   buildPanoramaSeamPath,
   estimatePanoramaPreparedPair,
-  panoramaPhotometricGains,
   panoramaSeamCurrentWeight,
   preparePanoramaFeatures,
   rotatePanoramaPoses,
@@ -55,7 +54,14 @@ import {
   ProjectiveTransform
 } from './ProjectiveAlignmentMath';
 import { PanoramaBlendService } from './PanoramaBlendService';
+import { resolvePanoramaProjection } from './PanoramaProjectionPolicy';
 import { PanoramaWarpStore } from './PanoramaWorkflowContracts';
+import {
+  createPanoramaColorProxy,
+  estimatePanoramaOverlapGains,
+  panoramaPhotometricProxyEdge,
+  PanoramaColorProxy
+} from './PanoramaPhotometricMath';
 
 const MAX_PANORAMA_PIXELS: number = WORKFLOW_MAX_PANORAMA_OUTPUT_PIXELS;
 
@@ -87,6 +93,7 @@ export class PanoramaWorkflowService {
     envelope: WorkflowExecutionEnvelope,
     state: EngineCheckpointState
   ): Promise<WorkflowExecutionResult> {
+    const projectionDecision = resolvePanoramaProjection(envelope.task.parameters.panoramaProjection);
     const prepared = await WorkflowRasterService.preparePanoramaRaster(context, envelope, state);
     const referenceIndex = WorkflowRasterService.referenceIndex(envelope, prepared);
     const attempts: PanoramaGraphAttempt[] = [];
@@ -206,7 +213,8 @@ export class PanoramaWorkflowService {
 
     const scratchPaths: string[] = [];
     const storesByFrame: (RawRasterStore | undefined)[] = new Array(prepared.descriptors.length);
-    const statisticsByFrame: (PanoramaChannelStatistics | undefined)[] = new Array(prepared.descriptors.length);
+    const proxiesByFrame: (PanoramaColorProxy | undefined)[] = new Array(prepared.descriptors.length);
+    const proxyEdge = panoramaPhotometricProxyEdge(prepared.descriptors.length);
     try {
       for (let orderIndex = 0; orderIndex < solution.renderOrder.length; orderIndex += 1) {
         const frameIndex = solution.renderOrder[orderIndex];
@@ -217,15 +225,15 @@ export class PanoramaWorkflowService {
         scratchPaths.push(path);
         PanoramaWorkflowService.writeRasterFrame(path, frame);
         storesByFrame[frameIndex] = { path, width: frame.width, height: frame.height };
-        statisticsByFrame[frameIndex] = PanoramaWorkflowService.panoramaFrameStatistics(frame);
+        proxiesByFrame[frameIndex] = createPanoramaColorProxy(frame.pixels, frame.width, frame.height, proxyEdge);
         await WorkflowExecutionRuntimeService.report(
           context, envelope, 'warp', orderIndex + 1, solution.renderOrder.length,
           `已准备 ${orderIndex + 1} / ${solution.renderOrder.length} 张全分辨率 warp 来源`,
           WorkflowRasterService.firstAssetIds(envelope, orderIndex + 1), [], state
         );
       }
-      const referenceStatistics = statisticsByFrame[referenceIndex] as PanoramaChannelStatistics;
       const warpStores: PanoramaWarpStore[] = [];
+      const gainsByFrame: (PanoramaChannelStatistics | undefined)[] = new Array(prepared.descriptors.length);
       for (let orderIndex = 0; orderIndex < solution.renderOrder.length; orderIndex += 1) {
         const frameIndex = solution.renderOrder[orderIndex];
         const parentIndex = solution.parentIndices[frameIndex];
@@ -234,6 +242,23 @@ export class PanoramaWorkflowService {
           thumbnailPoses[parentIndex], thumbnailPoses[frameIndex]
         );
         const pose = fullPoses[frameIndex];
+        let gains: PanoramaChannelStatistics = { red: 1, green: 1, blue: 1 };
+        let photometricSampleCount = 0;
+        if (parentIndex >= 0) {
+          const currentToParent = composeProjectiveTransforms(invertProjectiveTransform(fullPoses[parentIndex]), pose);
+          const estimate = estimatePanoramaOverlapGains(proxiesByFrame[parentIndex] as PanoramaColorProxy,
+            proxiesByFrame[frameIndex] as PanoramaColorProxy, currentToParent);
+          photometricSampleCount = estimate.sampleCount;
+          if (estimate.sampleCount > 0) {
+            const parentGain: PanoramaChannelStatistics = gainsByFrame[parentIndex] ?? { red: 1, green: 1, blue: 1 };
+            gains = {
+              red: Math.max(0.25, Math.min(4, parentGain.red * estimate.gains.red)),
+              green: Math.max(0.25, Math.min(4, parentGain.green * estimate.gains.green)),
+              blue: Math.max(0.25, Math.min(4, parentGain.blue * estimate.gains.blue))
+            };
+          }
+        }
+        gainsByFrame[frameIndex] = gains;
         warpStores.push({
           frameIndex,
           store: storesByFrame[frameIndex] as RawRasterStore,
@@ -242,18 +267,17 @@ export class PanoramaWorkflowService {
           bounds: PanoramaWorkflowService.calculateProjectiveBounds(
             [pose], [fullWidths[frameIndex]], [fullHeights[frameIndex]]
           ),
-          gains: panoramaPhotometricGains(
-            referenceStatistics, statisticsByFrame[frameIndex] as PanoramaChannelStatistics
-          ),
+          gains,
+          photometricSampleCount,
           seam: seam === undefined ? undefined : PanoramaWorkflowService.scalePanoramaSeam(seam, coordinateScale)
         });
       }
+      // 后续全分辨率金字塔不再需要色彩代理，及时解除引用而非叠加在融合峰值上。
+      proxiesByFrame.length = 0;
       const rawOutput = WorkflowExecutionRuntimeService.scratchPath(state, 'panorama-graph-result', 'rgba');
       const seamRawOutput = WorkflowExecutionRuntimeService.scratchPath(state, 'panorama-graph-seams', 'rgba');
       scratchPaths.push(rawOutput, seamRawOutput);
-      const requestedProjection = envelope.task.parameters.panoramaProjection ?? 'auto';
-      const effectiveProjection = requestedProjection === 'auto'
-        ? (prepared.descriptors.length > 2 ? 'cylindrical' : 'perspective') : requestedProjection;
+      const effectiveProjection = projectionDecision.effective;
       await PanoramaBlendService.composePanoramaGraphStriped(
         context, envelope, warpStores, rawOutput, seamRawOutput, bounds,
         effectiveProjection, state
@@ -453,36 +477,6 @@ export class PanoramaWorkflowService {
     return result;
   }
 
-  static panoramaFrameStatistics(frame: RasterFrame): PanoramaChannelStatistics {
-    const step = Math.max(1, Math.ceil(Math.sqrt(frame.width * frame.height / 120_000)));
-    let red = 0;
-    let green = 0;
-    let blue = 0;
-    let count = 0;
-    for (let y = 0; y < frame.height; y += step) {
-      for (let x = 0; x < frame.width; x += step) {
-        const offset = (y * frame.width + x) * 4;
-        if (frame.pixels[offset + 3] < 220) {
-          continue;
-        }
-        const luma = WorkflowRasterService.luma(
-          frame.pixels[offset], frame.pixels[offset + 1], frame.pixels[offset + 2]
-        );
-        if (luma < 16 || luma > 242) {
-          continue;
-        }
-        red += frame.pixels[offset];
-        green += frame.pixels[offset + 1];
-        blue += frame.pixels[offset + 2];
-        count += 1;
-      }
-    }
-    if (count === 0) {
-      return { red: 128, green: 128, blue: 128 };
-    }
-    return { red: red / count, green: green / count, blue: blue / count };
-  }
-
   static scalePanoramaSeam(seam: PanoramaSeamPath, scale: number): PanoramaSeamPath {
     return {
       axis: seam.axis,
@@ -597,9 +591,11 @@ export class PanoramaWorkflowService {
       const similarityPose = similarityPoses[index];
       const projectivePose = projectivePoses[index];
       let gains: PanoramaChannelStatistics = { red: 1, green: 1, blue: 1 };
+      let photometricSampleCount = 0;
       for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
         if (stores[storeIndex].frameIndex === index) {
           gains = stores[storeIndex].gains;
+          photometricSampleCount = stores[storeIndex].photometricSampleCount ?? 0;
           break;
         }
       }
@@ -615,7 +611,9 @@ export class PanoramaWorkflowService {
           ty: similarityPose.ty
         },
         projectiveTransform: { h: projectivePose.h.slice() },
-        exposureWhiteBalanceGain: gains
+        exposureWhiteBalanceGain: gains,
+        photometricSampleCount,
+        photometricWorkingSpace: 'linear-sRGB'
       });
     }
     const pairRecords: PanoramaManifestPair[] = [];
@@ -677,6 +675,8 @@ export class PanoramaWorkflowService {
       referenceAssetId: envelope.task.referenceAssetId,
       model: 'robust-similarity-topology-plus-global-projective-pose-graph',
       projection,
+      requestedProjection: envelope.task.parameters.panoramaProjection ?? 'auto',
+      projectionFallbackReason: resolvePanoramaProjection(envelope.task.parameters.panoramaProjection).notice,
       outputWidth: crop.width,
       outputHeight: crop.height,
       uncroppedBounds: bounds,
@@ -690,6 +690,8 @@ export class PanoramaWorkflowService {
       pairDiagnostics: pairRecords,
       seams: seamRecords,
       limitations: [
+        '曝光与白平衡使用单应重叠样本的线性光稳健比值；无可靠样本保持单位增益，不从全帧构图猜色',
+        '当前使用透视平面投影；没有提供未经标定的柱面、球面或 360° 输出',
         '近景视差无法由单一单应完全解释，仍需内容接缝或控制点接管',
         '相似姿态图负责稳健连通与异常边剔除，保留边再进行全局单应迭代优化',
         '融合采用受硬内存门禁约束的五层拉普拉斯金字塔，条带边界仍需标准样片检查'

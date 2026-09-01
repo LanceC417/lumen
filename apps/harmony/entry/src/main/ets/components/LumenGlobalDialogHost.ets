@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 /** 全局弹层使用互斥路由，避免多个 show 布尔值同时渲染并争夺触控焦点。 */
 export type LumenGlobalDialogId =
   'none' | 'new-canvas' | 'raw-development' | 'leave-project' |
@@ -10,6 +11,7 @@ export type LumenGlobalDialogId =
 /** 项目创建、导入与离开确认弹层。 */
 @Component
 export struct LumenProjectDialogHost {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop activeDialog: LumenGlobalDialogId = 'none';
   @BuilderParam newCanvasContent: () => void;
   @BuilderParam rawDevelopmentContent: () => void;
@@ -30,6 +32,7 @@ export struct LumenProjectDialogHost {
 /** 风光工作流、候选审阅与批量导出弹层。 */
 @Component
 export struct LumenWorkflowDialogHost {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop activeDialog: LumenGlobalDialogId = 'none';
   @BuilderParam workflowStartContent: () => void;
   @BuilderParam deepSpaceInfoContent: () => void;
@@ -52,6 +55,7 @@ export struct LumenWorkflowDialogHost {
 /** 调整库、选区、蒙版和像素修复工具弹层。 */
 @Component
 export struct LumenEditorToolDialogHost {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop activeDialog: LumenGlobalDialogId = 'none';
   @BuilderParam adjustmentPresetContent: () => void;
   @BuilderParam lutLibraryContent: () => void;
@@ -78,6 +82,7 @@ export struct LumenEditorToolDialogHost {
 /** 系统状态、新手引导、错误说明和反馈弹层始终拥有最高显示优先级。 */
 @Component
 export struct LumenSystemDialogHost {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop activeDialog: LumenGlobalDialogId = 'none';
   @BuilderParam serviceStatusContent: () => void;
   @BuilderParam onboardingContent: () => void;

@@ -15,7 +15,7 @@ export function pixelBrushPhaseLabel(phase: string): string {
   if (phase === 'painting') return '合成笔触';
   if (phase === 'encoding') return '保存像素';
   if (phase === 'verifying') return '校验结果';
-  if (phase === 'committing') return '提交图层';
+  if (phase === 'committing') return '保存编辑结果';
   return phase === 'complete' ? '完成' : '处理中';
 }
 
@@ -34,7 +34,7 @@ export function sourceFrameBrushPhaseLabel(phase: string): string {
   if (phase === 'selection') return '计算活动选区';
   if (phase === 'painting') return '混入来源像素';
   if (phase === 'encoding') return '生成暂存结果';
-  if (phase === 'verifying') return '全量校验 PNG';
-  if (phase === 'committing') return '原子写入暂存';
+  if (phase === 'verifying') return '检查图像';
+  if (phase === 'committing') return '保存编辑结果';
   return phase === 'complete' ? '完成' : '处理中';
 }

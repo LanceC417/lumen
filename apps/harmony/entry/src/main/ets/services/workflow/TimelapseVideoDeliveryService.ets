@@ -44,7 +44,7 @@ class TimelapseVideoCopyFailure extends Error {
  * 将应用沙箱内的真实 MP4 交付给用户。
  *
  * 另存链路由系统选择器创建目标，使用 FD 到 FD 的文件复制，fsync 后再校验
- * 完整字节数和 ftyp。任何失败都会先将可写目标清空，再尝试删除，不会留下半成品。
+ * 完整字节数和 ftyp。仅清空本次接管的空目标所产生的半成品，不能清理已有内容。
  */
 export class TimelapseVideoDeliveryService {
   static async pickAndSave(
@@ -249,11 +249,11 @@ export class TimelapseVideoDeliveryService {
     let destination: fileIo.File | undefined = undefined;
     let failure: TimelapseVideoDeliveryError | undefined = undefined;
     let targetTruncated = false;
+    let ownsEmptyDestination = false;
     try {
       source = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
       destination = TimelapseVideoDeliveryService.openWritableDestination(destinationUri);
-      fileIo.truncateSync(destination.fd, 0);
-      targetTruncated = true;
+      ownsEmptyDestination = true;
       await fileIo.copyFile(source.fd, destination.fd, 0);
       fileIo.fsyncSync(destination.fd);
 
@@ -276,7 +276,7 @@ export class TimelapseVideoDeliveryService {
         TimelapseVideoDeliveryService.wrapError(
           'COPY_FAILED', '无法将视频写入选定位置', error as BusinessError
         );
-      if (destination !== undefined) {
+      if (ownsEmptyDestination && destination !== undefined) {
         try {
           fileIo.truncateSync(destination.fd, 0);
           fileIo.fsyncSync(destination.fd);
@@ -305,39 +305,31 @@ export class TimelapseVideoDeliveryService {
         '无法清理', new TimelapseVideoDeliveryError('COPY_FAILED', '视频复制未完成')
       );
     }
-    let cleanupStatus: TimelapseVideoDeliveryCleanupStatus = targetTruncated ? '已清空' : '无法清理';
-    try {
-      fileIo.unlinkSync(destinationUri);
-      cleanupStatus = '已删除';
-    } catch (_cleanupError) {
-    }
+    const cleanupStatus: TimelapseVideoDeliveryCleanupStatus = !ownsEmptyDestination
+      ? '未改动' : targetTruncated ? '已清空' : '无法清理';
     throw new TimelapseVideoCopyFailure(cleanupStatus, failure);
   }
 
   private static openWritableDestination(destinationUri: string): fileIo.File {
+    let destination: fileIo.File | undefined = undefined;
     try {
-      return fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-    } catch (_truncationModeError) {
-      let destination: fileIo.File;
-      try {
-        destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
-      } catch (error) {
-        throw TimelapseVideoDeliveryService.wrapError(
-          'DESTINATION_OPEN_FAILED', '无法打开选定的保存位置', error as BusinessError
-        );
+      destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
+      if (fileIo.statSync(destination.fd).size !== 0) {
+        throw new TimelapseVideoDeliveryError('INVALID_DESTINATION',
+          '保存目标已有内容，为保护现有文件未写入；请选择新文件名');
       }
-      try {
-        fileIo.truncateSync(destination.fd, 0);
-        return destination;
-      } catch (error) {
+      return destination;
+    } catch (error) {
+      if (destination !== undefined) {
         try {
           fileIo.closeSync(destination);
         } catch (_closeError) {
         }
-        throw TimelapseVideoDeliveryService.wrapError(
-          'DESTINATION_OPEN_FAILED', '选定的保存位置不可写', error as BusinessError
-        );
       }
+      if (error instanceof TimelapseVideoDeliveryError) throw error;
+      throw TimelapseVideoDeliveryService.wrapError(
+        'DESTINATION_OPEN_FAILED', '无法打开选定的保存位置', error as BusinessError
+      );
     }
   }
 

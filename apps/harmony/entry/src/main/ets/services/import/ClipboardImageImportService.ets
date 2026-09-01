@@ -9,14 +9,12 @@ import {
 } from '../../models/ClipboardImageImportContracts';
 import { ImportedAsset } from '../../models/ImportedAsset';
 import { ImportService } from './ImportService';
-import { isRawCandidateExtension, rawReleaseReady } from '../raw/RawFormatPolicy';
+import { CLIPBOARD_RENDERED_IMAGE_EXTENSIONS } from './ClipboardImageFormatPolicy';
+import { isRawCandidateExtension, RAW_DNG_MIME_TYPES, rawReleaseReady } from '../raw/RawFormatPolicy';
 
 const READ_PASTEBOARD_PERMISSION: Permissions = 'ohos.permission.READ_PASTEBOARD';
 const ASSET_DIRECTORY_NAME: string = 'lumen-assets';
 const URI_MIME_TYPES: string[] = [pasteboard.MIMETYPE_TEXT_URI];
-const RENDERED_IMAGE_EXTENSIONS: readonly string[] = [
-  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic', 'webp', 'gif', 'bmp'
-];
 
 interface ClipboardEncodedImageProbe {
   width: number;
@@ -448,20 +446,21 @@ export class ClipboardImageImportService {
 
   private static resolveExtension(extension: string, mimeType: string): string {
     const normalized = extension.toLowerCase();
-    if (isRawCandidateExtension(normalized)) {
+    const mapped = ClipboardImageImportService.extensionForMime(mimeType.trim().toLowerCase());
+    // MIME 可能比文件名更可靠：无后缀或误命名为 jpg 的 DNG 也必须在复制前失败关闭。
+    if (isRawCandidateExtension(normalized) || isRawCandidateExtension(mapped)) {
       if (!rawReleaseReady()) {
         throw new ClipboardImageImportError(
           'INVALID_IMAGE',
-          'RAW 相机与目标设备验证尚未完成，当前不能通过剪贴板导入；请使用已开放的照片格式'
+          '此版本不支持 RAW 原片，请先显影为 JPEG 或 PNG 后打开。'
         );
       }
-      return normalized;
+      return isRawCandidateExtension(normalized) ? normalized : mapped;
     }
     if (ClipboardImageImportService.isSafeExtension(normalized) &&
-      RENDERED_IMAGE_EXTENSIONS.indexOf(normalized) >= 0) {
+      CLIPBOARD_RENDERED_IMAGE_EXTENSIONS.indexOf(normalized) >= 0) {
       return normalized === 'jpeg' ? 'jpg' : normalized;
     }
-    const mapped = ClipboardImageImportService.extensionForMime(mimeType);
     return mapped === '' ? 'img' : mapped;
   }
 
@@ -487,7 +486,7 @@ export class ClipboardImageImportService {
     if (mimeType === 'image/bmp') {
       return 'bmp';
     }
-    if (mimeType === 'image/x-adobe-dng') {
+    if (RAW_DNG_MIME_TYPES.indexOf(mimeType) >= 0) {
       return 'dng';
     }
     return '';

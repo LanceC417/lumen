@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenEditorDockActionId, LumenEditorDockGroup } from './LumenEditorBottomDock';
 import { LumenIcon } from './LumenIcon';
@@ -8,6 +9,7 @@ import { LumenIcon } from './LumenIcon';
  */
 @Component
 export struct LumenEditorModeInspector {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop mode: LumenEditorDockGroup = 'adjust';
   @Prop panelWidth: number = 340;
@@ -31,10 +33,10 @@ export struct LumenEditorModeInspector {
   build() {
     Column() {
       Row() {
-        Text(this.title()).fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
+        Text(lumenText(this.title(), this.language)).fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         Blank()
-        Button('收起').height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+        Button(lumenText('收起', this.language)).height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control)
           .borderRadius(10).onClick(() => this.onDismiss())
       }
@@ -70,6 +72,7 @@ export struct LumenEditorModeInspector {
 /** 调整模式顶部只放跨分组动作，具体参数仍由统一调整面板承担。 */
 @Component
 export struct LumenEditorAdjustmentToolsPanel {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop hasRawSource: boolean = false;
   onOpenPresets: () => void = (): void => {};
@@ -81,7 +84,7 @@ export struct LumenEditorAdjustmentToolsPanel {
 
   @Builder
   private action(label: string, callback: () => void, emphasized: boolean = false) {
-    Button(label).height(40).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(40).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(emphasized ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(emphasized ? this.tokens().accent : this.tokens().control)
       .borderRadius(11).margin({ right: 6, bottom: 6 }).onClick(() => callback())
@@ -89,7 +92,7 @@ export struct LumenEditorAdjustmentToolsPanel {
 
   build() {
     Column({ space: 5 }) {
-      Text('风格与复用').width('100%').fontSize(LUMEN_METRICS.fontXs)
+      Text(lumenText('风格与复用', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.tokens().textTertiary)
       Flex({ wrap: FlexWrap.Wrap }) {
         this.action('滤镜与预设', this.onOpenPresets, true)
@@ -111,6 +114,7 @@ export struct LumenEditorAdjustmentToolsPanel {
  */
 @Component
 export struct LumenEditorLocalPanel {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop selected: boolean = false;
   @Prop supportsPixelRangeMask: boolean = false;
@@ -127,7 +131,7 @@ export struct LumenEditorLocalPanel {
       Row({ space: 8 }) {
         LumenIcon({ name: icon, iconSize: 18,
           color: active ? this.tokens().accentText : this.tokens().icon })
-        Text(label).fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(active ? this.tokens().accentText : this.tokens().textPrimary)
       }
     }
@@ -139,11 +143,11 @@ export struct LumenEditorLocalPanel {
   build() {
     Column({ space: 12 }) {
       if (!this.selected) {
-        Text('请先选择要局部处理的照片或调整图层。').width('100%')
+        Text(lumenText('请先选择要局部处理的照片或调整图层。', this.language)).width('100%')
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
           .padding({ top: 18, bottom: 18 })
       } else {
-        Text('创建蒙版').width('100%').fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText('创建蒙版', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
         Row({ space: 8 }) {
           this.tool('pen', '画笔', 'mask-brush')
@@ -164,7 +168,7 @@ export struct LumenEditorLocalPanel {
 
         if (this.hasMask) {
           Column({ space: 8 }) {
-            Text(`当前蒙版 · ${this.maskKindLabel}`).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(`当前蒙版 · ${this.maskKindLabel}`, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textSecondary)
             Row({ space: 8 }) {
               this.tool('eye', this.maskEnabled ? '停用' : '启用', 'toggle-mask', this.maskEnabled)
@@ -175,13 +179,13 @@ export struct LumenEditorLocalPanel {
         }
 
         Divider().color(this.tokens().divider)
-        Text('瑕疵处理').width('100%').fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText('瑕疵处理', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
         Row({ space: 8 }) {
           this.tool('heal', '修复', 'heal')
           this.tool('stamp', '仿制', 'clone')
         }.width('100%')
-        Text('先选择来源与笔刷范围，再以非破坏方式写入当前图层；所有操作均可从历史记录回退。')
+        Text(lumenText('先选择来源与笔刷范围，再以非破坏方式写入当前图层；所有操作均可从历史记录回退。', this.language))
           .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

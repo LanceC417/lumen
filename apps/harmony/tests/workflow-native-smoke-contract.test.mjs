@@ -54,7 +54,8 @@ describe('显式 Debug 原生工作流冒烟边界', () => {
 
   test('仅创建独立夹具和标识项目，使用真实导入、校验、执行、交付服务', () => {
     assert.match(source, /lumen-dev-workflow-smoke/);
-    assert.match(source, /\[开发验证\]/);
+    assert.match(source, /示例 ·/);
+    assert.doesNotMatch(source, /`\[开发验证\]/);
     for (const call of ['WorkflowPngService.writePng', 'AssetSetRepositoryService.createFromUris',
       'AssetSetRepositoryService.updateReview', 'WorkflowJobService.createTask',
       'WorkflowExecutionService.executeJob', 'WorkflowResultDeliveryService.ensureWorkflowOutputAttached']) {
@@ -139,7 +140,7 @@ describe('显式 Debug 原生工作流冒烟边界', () => {
     await previewSubject({ BuildProfile: { DEBUG: false } }).run({});
     assert.doesNotMatch(previewSource, /ProjectRepositoryService|saveProject|loadProject|clearCache|invalidateLayer/);
     assert.match(previewSource, /lumen-dev-adjustment-smoke/);
-    assert.match(previewSource, /not UI gesture or compositor flash validation/);
+    assert.match(previewSource, /not camera quality, UI gesture or compositor flash validation/);
     assert.match(previewSource, /const values: number\[\] = \[50, -40, 0\]/);
     assert.match(previewSource, /equalBytes\(originalBytes, afterBytes\)/);
     assert.match(previewSource, /JSON\.stringify\(session\) === sessionBefore/);
@@ -233,6 +234,66 @@ describe('显式 Debug 原生工作流冒烟边界', () => {
     await subject.samplePixelMap(pixelMap, false);
     assert.equal(checked.length, 3);
     assert.doesNotMatch(previewSource, /setColorSpace|convertWorkingSrgbPixelMap/);
+  });
+
+  test('读图构造或任意释放步骤抛错仍逐一释放已有资源，不因前一release失败漏FD', async () => {
+    for (const failure of ['open', 'create-source', 'decode', 'sample', 'pixel-release', 'source-release', 'close']) {
+      const calls = [];
+      const fail = (stage) => {
+        calls.push(stage);
+        if (failure === stage) throw new Error(`fixture ${stage}`);
+      };
+      const pixelMap = { async release() { fail('pixel-release'); } };
+      const subject = previewSubject({
+        fileIo: { OpenMode: { READ_ONLY: 0 }, openSync() { fail('open'); return { fd: 7 }; },
+          closeSync(file) { assert.equal(file.fd, 7); fail('close'); } },
+        image: { PixelMapFormat: { RGBA_8888: 1 }, createImageSource(fd) {
+          assert.equal(fd, 7); fail('create-source');
+          return { async createPixelMap() { fail('decode'); return pixelMap; },
+            async release() { fail('source-release'); } };
+        } }
+      });
+      subject.samplePixelMap = async () => { fail('sample'); return { width: 4, height: 3, samples: [] }; };
+      await assert.rejects(subject.readFrame('/fixture.png', false, true), new RegExp(`fixture ${failure}`));
+      assert.equal(calls.filter((stage) => stage === 'close').length, failure === 'open' ? 0 : 1);
+      assert.equal(calls.filter((stage) => stage === 'source-release').length,
+        ['open', 'create-source'].includes(failure) ? 0 : 1);
+      assert.equal(calls.filter((stage) => stage === 'pixel-release').length,
+        ['open', 'create-source', 'decode'].includes(failure) ? 0 : 1);
+    }
+  });
+
+  test('目录和摘要写入异常向上层传播，fsync失败仍关闭；统计失败记入failed摘要', async () => {
+    for (const failure of ['access', 'mkdir', 'summary-open', 'summary-sync', 'summary-close', 'fixture-stat']) {
+      const calls = [];
+      let persisted;
+      const fail = (stage) => { calls.push(stage); if (stage === failure) throw new Error(`fixture ${stage}`); };
+      const subject = previewSubject({
+        BuildProfile: { DEBUG: true }, util: { generateRandomUUID: () => 'unique-run',
+          TextEncoder: class { encodeInto(text) { return new TextEncoder().encode(text); } } },
+        LOG_DOMAIN: 1, LOG_TAG: 'test', hilog: { info() {} },
+        fileIo: { OpenMode: { CREATE: 1, READ_WRITE: 2 }, accessSync() { fail('access'); return false; },
+          mkdirSync() { fail('mkdir'); }, statSync() { fail('fixture-stat'); return { size: 3 }; },
+          openSync() { fail('summary-open'); return { fd: 9 }; },
+          fsyncSync() { fail('summary-sync'); }, closeSync() { fail('summary-close'); } },
+        WorkflowPngService: { async writePng() {} },
+        WorkflowExecutionRuntimeService: { readExactBytes() { throw new Error('stop before imports'); },
+          writeAllBytes(fd, bytes) { assert.equal(fd, 9); persisted = JSON.parse(new TextDecoder().decode(bytes)); } }
+      });
+      subject.createFixture = () => new Uint8Array([0, 0, 0, 255]);
+      if (failure === 'fixture-stat') {
+        await subject.run({ filesDir: '/test' });
+        assert.equal(persisted.status, 'failed'); assert.equal(persisted.error, 'fixture fixture-stat');
+      } else {
+        await assert.rejects(subject.run({ filesDir: '/test' }), new RegExp(`fixture ${failure}`));
+      }
+      if (['summary-sync', 'summary-close', 'fixture-stat'].includes(failure)) {
+        assert.equal(calls.filter((stage) => stage === 'summary-close').length, 1);
+      }
+    }
+    assert.match(source, /WorkflowNativeSmokeService\.run\(context, caseId\)\.catch/);
+    assert.match(source, /'FATAL %\{public\}s'/);
+    assert.match(source, /\.finally\(\(\): void => \{\s*WorkflowNativeSmokeService\.running = false/);
   });
 
   test('12 个色块中心覆盖灰阶、暖冷颜色，夹具缓冲区独立且 alpha 不变', () => {

@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { SelectionCombineMode, SelectionPoint } from '../models/SelectionContracts';
 
@@ -11,6 +12,7 @@ export type LumenSelectionBrushNumberId = 'feather' | 'radius' | 'hardness' | 'f
  */
 @Component
 export struct LumenSelectionBrushDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 1000;
   @Prop previewWidth: number = 700;
@@ -72,21 +74,21 @@ export struct LumenSelectionBrushDialog {
 
   @Builder
   private ghost(label: string, action: () => void) {
-    Button(label).height(36).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(36).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(10).onClick(() => action())
   }
 
   @Builder
   private primary(label: string, enabled: boolean, action: () => void) {
-    Button(label).height(40).padding({ left: 14, right: 14 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(40).padding({ left: 14, right: 14 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().accentText).backgroundColor(this.tokens().accent)
       .borderRadius(10).enabled(enabled).onClick(() => action())
   }
 
   @Builder
   private toolButton(label: string, value: string) {
-    Button(label).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tool === value ? this.tokens().accentText : this.tokens().textSecondary)
       .backgroundColor(this.tool === value ? this.tokens().accent : this.tokens().control)
       .borderRadius(10).onClick(() => this.onToolChange(value))
@@ -94,7 +96,7 @@ export struct LumenSelectionBrushDialog {
 
   @Builder
   private combineButton(label: string, value: SelectionCombineMode) {
-    Button(label).layoutWeight(1).height(32).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(32).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.combineMode === value ? this.tokens().accentText : this.tokens().textSecondary)
       .backgroundColor(this.combineMode === value ? this.tokens().accent : this.tokens().control)
       .borderRadius(9).onClick(() => this.onCombineModeChange(value))
@@ -105,9 +107,9 @@ export struct LumenSelectionBrushDialog {
     minimum: number, maximum: number) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(`${Math.round(value)}`).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
+        Text(lumenText(`${Math.round(value)}`, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step: 1 }).width('100%')
         .selectedColor(this.tokens().accent).onChange((nextValue: number) => this.onNumberChange(id, nextValue))
@@ -155,7 +157,7 @@ export struct LumenSelectionBrushDialog {
           Column({ space: 10 }) {
             Progress({ value: this.progress, total: 100, type: ProgressType.Linear })
               .width(240).height(4).color(this.tokens().accent)
-            Text(`${this.phase === '' ? '处理中' : this.phase} · ${this.progress}%`)
+            Text(lumenText(`${this.phase === '' ? '处理中' : this.phase} · ${this.progress}%`, this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
           }.justifyContent(FlexAlign.Center).width(this.previewWidth).height(this.previewHeight)
             .backgroundColor('#66000000')
@@ -163,11 +165,11 @@ export struct LumenSelectionBrushDialog {
       }.width(this.previewWidth).height(this.previewHeight).borderRadius(12).clip(true)
         .backgroundColor('#111418').border({ width: 1, color: this.tokens().borderStrong })
       Row() {
-        Text(this.selectionOperationCount < 0 ? '无活动选区' : `活动选区 · ${this.selectionOperationCount} 步`)
+        Text(lumenText(this.selectionOperationCount < 0 ? '无活动选区' : `活动选区 · ${this.selectionOperationCount} 步`, this.language))
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.selectionOperationCount < 0 ? this.tokens().textTertiary : this.tokens().accent)
         Blank()
-        Text(`${this.imageWidth} × ${this.imageHeight}`).fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(`${this.imageWidth} × ${this.imageHeight}`, this.language)).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textTertiary)
       }.width('100%')
     }.width(this.previewWidth).alignItems(HorizontalAlign.Start)
@@ -177,7 +179,7 @@ export struct LumenSelectionBrushDialog {
   private controls() {
     Scroll() {
       Column({ space: 12 }) {
-        Text('工具').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('工具', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         Row({ space: 6 }) {
           this.toolButton('矩形', 'rectangle')
@@ -189,7 +191,7 @@ export struct LumenSelectionBrushDialog {
           this.toolButton('橡皮', 'eraser')
         }.width('100%')
         if (this.tool === 'rectangle' || this.tool === 'ellipse' || this.tool === 'polygon') {
-          Text('组合方式').width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+          Text(lumenText('组合方式', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
           Row({ space: 5 }) {
             this.combineButton('新建', 'replace')
             this.combineButton('添加', 'add')
@@ -212,7 +214,7 @@ export struct LumenSelectionBrushDialog {
           this.slider('硬度', 'hardness', this.brushHardness, 0, 100)
           this.slider('流量', 'flow', this.brushFlow, 1, 100)
           if (this.tool === 'brush') {
-            Text('颜色').width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+            Text(lumenText('颜色', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
             Row({ space: 8 }) {
               this.colorSwatch('#FFFFFF', 255, 255, 255)
               this.colorSwatch('#111111', 17, 17, 17)
@@ -222,14 +224,14 @@ export struct LumenSelectionBrushDialog {
               this.colorSwatch('#5EBB83', 94, 187, 131)
             }
           }
-          Button(this.useSelection ? '活动选区限制：开' : '活动选区限制：关').width('100%').height(36)
+          Button(lumenText(this.useSelection ? '活动选区限制：开' : '活动选区限制：关', this.language)).width('100%').height(36)
             .fontSize(LUMEN_METRICS.fontXs)
             .fontColor(this.useSelection ? this.tokens().accentText : this.tokens().textSecondary)
             .backgroundColor(this.useSelection ? this.tokens().accent : this.tokens().control)
             .borderRadius(10).onClick(() => this.onUseSelectionChange(!this.useSelection))
         }
         if (this.message !== '') {
-          Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+          Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
             .fontColor(this.message.includes('失败') || this.message.includes('无效')
               ? this.tokens().danger : this.tokens().textSecondary).maxLines(4)
         }
@@ -243,9 +245,9 @@ export struct LumenSelectionBrushDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('选区与像素画笔').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('选区与像素画笔', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('拖动或轻触建立选区；画笔和橡皮直接响应手指与 M-Pencil 压感。')
+            Text(lumenText('拖动或轻触建立选区；用手指涂抹即可使用画笔与橡皮。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()

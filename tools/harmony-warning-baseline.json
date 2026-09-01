@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "message": "Function may throw exceptions.",
-  "maximumTotal": 347,
+  "message": "Function may throw exceptions. Special handling is required.",
+  "maximumTotal": 365,
   "maximumByFile": {
-    "apps/harmony/entry/src/main/ets/services/project/ProjectRepositoryService.ets": 24,
+    "apps/harmony/entry/src/main/ets/services/project/ProjectRepositoryService.ets": 23,
     "apps/harmony/entry/src/main/ets/services/editor/CubeLutRepositoryService.ets": 19,
     "apps/harmony/entry/src/main/ets/services/workflow/AssetSetRepositoryService.ets": 18,
     "apps/harmony/entry/src/main/ets/services/workflow/MilkyWayWorkflowExecutor.ets": 18,
@@ -13,8 +13,8 @@
     "apps/harmony/entry/src/main/ets/services/render/ImageColorProfileService.ets": 10,
     "apps/harmony/entry/src/main/ets/services/render/BatchExportService.ets": 10,
     "apps/harmony/entry/src/main/ets/services/workflow/StackWorkflowExecutor.ets": 10,
-    "apps/harmony/entry/src/main/ets/services/render/AdjustmentPreviewService.ets": 10,
-    "apps/harmony/entry/src/main/ets/services/render/CanvasCompositePreviewService.ets": 10,
+    "apps/harmony/entry/src/main/ets/services/render/AdjustmentPreviewService.ets": 8,
+    "apps/harmony/entry/src/main/ets/services/render/CanvasCompositePreviewService.ets": 9,
     "apps/harmony/entry/src/main/ets/services/editor/RasterMaskService.ets": 9,
     "apps/harmony/entry/src/main/ets/services/workflow/WorkflowResultDeliveryService.ets": 9,
     "apps/harmony/entry/src/main/ets/services/workflow/TimelapseVideoExportService.ets": 9,
@@ -28,7 +28,7 @@
     "apps/harmony/entry/src/main/ets/services/import/ExternalImportService.ets": 6,
     "apps/harmony/entry/src/main/ets/services/workflow/SourceFrameBrushDocumentService.ets": 6,
     "apps/harmony/entry/src/main/ets/services/workflow/WorkflowStripedPngEncoder.ets": 6,
-    "apps/harmony/entry/src/main/ets/services/workflow/WorkflowRasterService.ets": 6,
+    "apps/harmony/entry/src/main/ets/services/workflow/WorkflowRasterService.ets": 5,
     "apps/harmony/entry/src/main/ets/services/workflow/PanoramaBlendService.ets": 6,
     "apps/harmony/entry/src/main/ets/services/workflow/PanoramaWorkflowService.ets": 6,
     "apps/harmony/entry/src/main/ets/services/workflow/FocusStackWorkflowExecutor.ets": 6,
@@ -43,12 +43,79 @@
     "apps/harmony/entry/src/main/ets/services/editor/PixelBrushDocumentService.ets": 3,
     "apps/harmony/entry/src/main/ets/services/project/ProjectRecencyRepositoryService.ets": 2,
     "apps/harmony/entry/src/main/ets/services/render/Tiff16Encoder.ets": 2,
-    "apps/harmony/entry/src/main/ets/services/workflow/TimelapseWorkflowService.ets": 2,
+    "apps/harmony/entry/src/main/ets/services/workflow/TimelapseWorkflowService.ets": 1,
     "apps/harmony/entry/src/main/ets/services/render/GeometryPipelineService.ets": 1,
     "apps/harmony/entry/src/main/ets/services/workflow/WorkflowTaskPoolService.ets": 1,
     "apps/harmony/entry/src/main/ets/services/feedback/FeedbackOutboxService.ets": 1,
     "apps/harmony/entry/src/main/ets/services/workflow/TemporalCandidateDecisionService.ets": 1,
     "apps/harmony/entry/src/main/ets/services/workflow/TimelapseReviewService.ets": 1,
-    "apps/harmony/entry/src/main/ets/services/onboarding/OnboardingService.ets": 1
+    "apps/harmony/entry/src/main/ets/services/onboarding/OnboardingService.ets": 1,
+    "apps/harmony/entry/src/main/ets/services/raw/NativeRawEngineService.ets": 2,
+    "apps/harmony/entry/src/main/ets/services/import/BoundedFileCopyService.ets": 5,
+    "apps/harmony/entry/src/main/ets/services/render/CubeLutRenderService.ets": 1,
+    "apps/harmony/entry/src/main/ets/services/render/EditorHistogramService.ets": 2,
+    "apps/harmony/entry/src/main/ets/services/dev/AdjustmentPreviewNativeSmokeService.ets": 10,
+    "apps/harmony/entry/src/main/ets/services/settings/AppPreferencesService.ets": 4
+  },
+  "review": {
+    "date": "2026-08-31",
+    "owner": "HarmonyOS I/O 异常边界维护者",
+    "summary": "仅登记经过故障注入和调用链复核的局部 SDK 提示；修复真实资源/清理异常并同步收紧减少项，不以总阈值抵扣文件新增。最终数量须由干净构建复核。",
+    "files": [
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/raw/NativeRawEngineService.ets",
+        "retainedCount": 2,
+        "boundary": "cleanupAbandonedOutputs 的目录 accessSync 与 cleanupAbandonedOutputsInDirectory 的 listFileSync 无持有 FD；启动由 EntryAbility.onCreate 缓存回收 try/catch 记录延后，显影由 createTemporaryOutputPath 的 try/catch 拒绝分配输出。失败不被当成空目录或成功显影。",
+        "tests": ["apps/harmony/tests/workflow-recovery-import-runtime.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/import/BoundedFileCopyService.ets",
+        "retainedCount": 5,
+        "boundary": "两处 statfs 由 AssetSetRepositoryService.importAsset 捕获为素材不可读；read/write/末尾额外 read 异常由三个导入调用者 await 传播。此工具不拥有 FD；ImportService、ExternalImportService、AssetSetRepositoryService 的 catch/finally 关闭源和目标并只清理自己的半成品。",
+        "tests": ["apps/harmony/tests/workflow-recovery-import-runtime.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/render/CubeLutRenderService.ets",
+        "retainedCount": 1,
+        "boundary": "loadMathData 缓存 accessSync 无持有资源；异常在像素改写前通过 applyToPixels 的 Promise 拒绝传回预览/导出上层，不能把不可访问的 LUT 当作缓存成功。关闭 LUT 在 I/O 前直接返回。",
+        "tests": ["apps/harmony/tests/editor-preview-lifecycle-runtime.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/project/ProjectRepositoryService.ets",
+        "retainedCount": 23,
+        "boundary": "新增 allProjectSnapshotsReadable 的 listFileSync 位于孤儿资产回收引用检查链，由 removeOrphanedOwnedAssets 外层捕获；读取不完整就延后回收。另修复 atomicWrite 清理 accessSync 覆盖主错误、候选 accessSync 把已删除项目误报失败，文件提示由 25 降至 23；保存原错误仍交给页面，未改成假成功。",
+        "tests": ["apps/harmony/tests/project-io-warning-runtime.test.mjs", "apps/harmony/tests/project-atomic-save-policy.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/render/EditorHistogramService.ets",
+        "retainedCount": 2,
+        "boundary": "cleanupAbandonedWarningOverlays 的目录 accessSync/listFileSync 无持有 FD，由 EntryAbility.onCreate 启动回收边界记录失败并继续启动；单文件失败只延后回收。仅回收本服务生成的时间戳/随机数 PNG，保留相似前缀的非生成文件。",
+        "tests": ["apps/harmony/tests/editor-preview-lifecycle-runtime.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/workflow/WorkflowPngService.ets",
+        "retainedCount": 0,
+        "boundary": "真实缺陷已修复：异常分支的临时文件 accessSync 与 unlinkSync 同处清理 try，不能覆盖原始编码错误；finally 继续分别释放 PixelMap、编码器和 FD。此文件不授予新警告额度。",
+        "tests": ["apps/harmony/tests/workflow-png-atomic-write.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/dev/AdjustmentPreviewNativeSmokeService.ets",
+        "retainedCount": 10,
+        "boundary": "3 处前置 access/mkdir 和 3 处 summary open/fsync/close 拒绝到 WorkflowNativeSmokeService.startIfRequested 的 catch(FATAL)/finally；2 处样本 stat 在 run 的 try 内记录 failed summary。readFrame 的 open/close 各 1：open 失败无 FD，已修 createImageSource 进入 try 和嵌套 finally，任一 release 失败仍尝试释放另一资源和关闭 FD。",
+        "tests": ["apps/harmony/tests/workflow-native-smoke-contract.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/settings/AppPreferencesService.ets",
+        "retainedCount": 4,
+        "boundary": "persist 的 getPreferences/get/put 与回滚 put 均通过 save Promise 交给 SettingsPageSection.update 捕获为保存失败；save finally 无条件解锁。flush 成功前不发布新偏好，flush 失败回退进程缓存；无文件句柄由本服务持有。",
+        "tests": ["apps/harmony/tests/app-preferences-runtime.test.mjs"]
+      },
+      {
+        "file": "apps/harmony/entry/src/main/ets/services/render/CanvasCompositePreviewService.ets",
+        "retainedCount": 9,
+        "boundary": "真实缺陷已修复：目录准备纳入 render 的受控异常路径，清理 access 失败不能覆盖原始渲染错误，已发布帧的清理失败不能倒置成功状态。剩余 clearCache 的 access/list、ensureDirectory 的 access/mkdir、verifyPng 的 stat/open/read/close、removeOtherPreviews 的 list 均由调用方负责异常；verifyPng 的 finally 关闭 FD。文件提示由 11 降至 9。",
+        "tests": ["apps/harmony/tests/editor-preview-lifecycle-runtime.test.mjs"]
+      }
+    ]
   }
 }

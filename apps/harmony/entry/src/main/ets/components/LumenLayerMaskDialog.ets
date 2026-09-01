@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LumenIcon } from './LumenIcon';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
@@ -19,6 +20,7 @@ export type LumenLayerMaskParameterId = 'brush-radius' | 'brush-hardness' | 'bru
  */
 @Component
 export struct LumenLayerMaskDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 940;
   @Prop modalHeight: number = 660;
@@ -71,7 +73,7 @@ export struct LumenLayerMaskDialog {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.busy).onClick(() => action())
@@ -79,7 +81,7 @@ export struct LumenLayerMaskDialog {
 
   @Builder
   private ghost(label: string, action: () => void) {
-    Button(label).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(10).enabled(!this.busy).onClick(() => action())
   }
@@ -89,9 +91,9 @@ export struct LumenLayerMaskDialog {
     minimum: number, maximum: number, step: number = 1) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(step < 1 ? value.toFixed(1) : `${Math.round(value)}`)
+        Text(lumenText(step < 1 ? value.toFixed(1) : `${Math.round(value)}`, this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step }).width('100%')
@@ -102,7 +104,7 @@ export struct LumenLayerMaskDialog {
 
   @Builder
   private sectionTitle(value: string) {
-    Text(value).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+    Text(lumenText(value, this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary)
   }
 
@@ -115,7 +117,7 @@ export struct LumenLayerMaskDialog {
         } else {
           Column({ space: 8 }) {
             LumenIcon({ name: 'layers', iconSize: 28, color: this.tokens().icon })
-            Text('正在生成合成预览').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+            Text(lumenText('正在生成合成预览', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.justifyContent(FlexAlign.Center).width(this.previewWidth).height(this.previewHeight)
         }
         if (this.overlayVisible && this.hasMask) {
@@ -132,17 +134,17 @@ export struct LumenLayerMaskDialog {
       .width(this.previewWidth).height(this.previewHeight).borderRadius(12).clip(true)
       .backgroundColor('#111418').border({ width: 1, color: this.tokens().borderStrong })
       Row() {
-        Text(this.paintMode === 'erase' ? '擦除蒙版区域' : '添加蒙版区域')
+        Text(lumenText(this.paintMode === 'erase' ? '擦除蒙版区域' : '添加蒙版区域', this.language))
           .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(this.semanticRunning
+        Text(lumenText(this.semanticRunning
           ? `识别中 ${Math.round(this.semanticProgress * 100)}%`
-          : (this.busy ? '处理中…' : `蒙版：${this.maskKindLabel}`))
+          : (this.busy ? '处理中…' : `蒙版：${this.maskKindLabel}`), this.language))
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.busy ? this.tokens().accent : this.tokens().textTertiary)
       }.width('100%')
       if (this.message !== '') {
-        Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.message.includes('失败') || this.message.includes('无法')
             ? this.tokens().danger : this.tokens().textSecondary).maxLines(2)
       }
@@ -169,7 +171,7 @@ export struct LumenLayerMaskDialog {
           this.choice('相交', this.combineMode === 'intersection', () => this.onCombineModeChange('intersection'))
           this.choice('减去', this.combineMode === 'subtract', () => this.onCombineModeChange('subtract'))
         }.width('100%')
-        Text('线性、径向、亮度、颜色和风光识别都按此方式与当前蒙版组合。')
+        Text(lumenText('线性、径向、亮度、颜色和风光识别都按此方式与当前蒙版组合。', this.language))
           .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
         Divider().color(this.tokens().divider)
         this.sectionTitle('快速形状')
@@ -184,7 +186,7 @@ export struct LumenLayerMaskDialog {
         Divider().color(this.tokens().divider)
         if (this.supportsPixelRange) {
           this.sectionTitle('风光识别')
-          Text('在本机分析当前照片；复杂树枝、薄雾和灯光边界可继续用画笔修整。')
+          Text(lumenText('在本机分析当前照片；复杂树枝、薄雾和灯光边界可继续用画笔修整。', this.language))
             .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(3)
           Row({ space: 8 }) {
             this.ghost('天空', () => this.onAction('semantic-sky'))
@@ -194,10 +196,10 @@ export struct LumenLayerMaskDialog {
           if (this.semanticRunning) {
             Progress({ value: Math.round(this.semanticProgress * 100), total: 100, type: ProgressType.Linear })
               .width('100%').height(4).color(this.tokens().accent)
-            Text(`正在本机识别 · ${Math.round(this.semanticProgress * 100)}%`)
+            Text(lumenText(`正在本机识别 · ${Math.round(this.semanticProgress * 100)}%`, this.language))
               .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accent)
           }
-          Button(this.semanticSettingsExpanded ? '收起识别设置' : '识别设置')
+          Button(lumenText(this.semanticSettingsExpanded ? '收起识别设置' : '识别设置', this.language))
             .width('100%').height(34).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
             .borderRadius(10).backgroundColor(this.tokens().control)
             .onClick(() => { this.semanticSettingsExpanded = !this.semanticSettingsExpanded; })
@@ -214,7 +216,7 @@ export struct LumenLayerMaskDialog {
           this.slider('下限', 'luminance-minimum', this.luminanceMinimum, 0, 255)
           this.slider('上限', 'luminance-maximum', this.luminanceMaximum, 0, 255)
           this.slider('羽化', 'luminance-feather', this.luminanceFeather, 0, 255)
-          Button('按原图生成亮度蒙版').width('100%').height(40).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText('按原图生成亮度蒙版', this.language)).width('100%').height(40).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().accentText).backgroundColor(this.tokens().accent)
             .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.busy).onClick(() => this.onAction('luminance'))
           Divider().color(this.tokens().divider)
@@ -224,19 +226,19 @@ export struct LumenLayerMaskDialog {
           this.slider('蓝', 'target-blue', this.targetBlue, 0, 255)
           this.slider('容差', 'color-tolerance', this.colorTolerance, 0, 220)
           this.slider('羽化', 'color-feather', this.colorFeather, 0, 220)
-          Button('按原图生成颜色蒙版').width('100%').height(40).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText('按原图生成颜色蒙版', this.language)).width('100%').height(40).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().accentText).backgroundColor(this.tokens().accent)
             .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.busy).onClick(() => this.onAction('color'))
         } else {
-          Text('亮度与颜色范围需要直接读取像素图层。当前层可使用画笔、全显/全隐、线性与径向蒙版。')
+          Text(lumenText('亮度与颜色范围需要直接读取像素图层。当前层可使用画笔、全显/全隐、线性与径向蒙版。', this.language))
             .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(4)
         }
         Divider().color(this.tokens().divider)
         Column({ space: 6 }) {
           Row() {
-            Text('蒙版密度').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+            Text(lumenText('蒙版密度', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
             Blank()
-            Text(`${Math.round(this.maskDensity)}%`).fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(`${Math.round(this.maskDensity)}%`, this.language)).fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textPrimary)
           }.width('100%')
           Slider({ value: this.maskDensity, min: 0, max: 100, step: 1 }).width('100%')
@@ -248,18 +250,18 @@ export struct LumenLayerMaskDialog {
         }.width('100%')
         Row({ space: 8 }) {
           this.ghost('复制蒙版', () => this.onAction('copy'))
-          Button(this.hasCopiedMask ? '粘贴蒙版' : '暂无复制蒙版').layoutWeight(1).height(36)
+          Button(lumenText(this.hasCopiedMask ? '粘贴蒙版' : '暂无复制蒙版', this.language)).layoutWeight(1).height(36)
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary).borderRadius(10)
             .backgroundColor(this.tokens().control).enabled(this.hasCopiedMask && !this.busy)
             .onClick(() => this.onAction('paste'))
         }.width('100%')
-        Button(this.overlayVisible ? '红色叠加 · 开' : '红色叠加 · 关').width('100%').height(36)
+        Button(lumenText(this.overlayVisible ? '红色叠加 · 开' : '红色叠加 · 关', this.language)).width('100%').height(36)
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary).borderRadius(10)
           .backgroundColor(this.tokens().control).onClick(() => { this.overlayVisible = !this.overlayVisible; })
         Row({ space: 8 }) {
           this.ghost(this.maskEnabled ? '停用' : '启用', () => this.onAction('toggle-enabled'))
           this.ghost('反相', () => this.onAction('invert'))
-          Button('移除').layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontXs)
+          Button(lumenText('移除', this.language)).layoutWeight(1).height(36).fontSize(LUMEN_METRICS.fontXs)
             .fontColor(this.tokens().danger).borderRadius(10).backgroundColor(this.tokens().dangerBg)
             .onClick(() => this.onAction('remove'))
         }.width('100%')
@@ -274,14 +276,14 @@ export struct LumenLayerMaskDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('图层蒙版').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('图层蒙版', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text(this.usesCanvasPreview ? '直接在合成画布上用手指或 M-Pencil 绘制；蒙版会作用于整个组或调整。'
-              : '直接在照片上用手指或 M-Pencil 绘制；每次笔触都可以撤销。')
+            Text(lumenText(this.usesCanvasPreview ? '直接在合成画布上涂抹；蒙版会作用于整个组或调整。'
+              : '直接在照片上涂抹；每次笔触都可以撤销。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
           }.alignItems(HorizontalAlign.Start)
           Blank()
-          Button(this.semanticRunning ? '停止' : '关闭').height(38).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText(this.semanticRunning ? '停止' : '关闭', this.language)).height(38).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusSm)
             .onClick(() => this.onAction(this.semanticRunning ? 'cancel-semantic' : 'close'))

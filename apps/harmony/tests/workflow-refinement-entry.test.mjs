@@ -73,7 +73,7 @@ function fixture({ history = false, omitResult = false, lockedResult = false } =
   lifecycle.repairDisplayProxy = async () => {};
   const lifecycleBridge = { chrome, project,
     restoreProject: (id, preferred) => projectController.restore(pageBridge, id, preferred),
-    getSession: () => current, setView: (next) => { view = next; } };
+    getSession: () => current, getView: () => view, setView: (next) => { view = next; } };
   const Home = compile('WorkflowHomePageController',
     methods('WorkflowHomePageController', '  private openProject(', '  private menu('), {
       WorkflowJobService: { loadTask: () => ({ projectId: 'project' }), formatError: (error) => error.message },

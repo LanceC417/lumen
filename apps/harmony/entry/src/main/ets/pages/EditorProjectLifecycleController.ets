@@ -42,9 +42,14 @@ export class EditorProjectLifecycleController {
       bridge.shell.showLeaveProjectDialog = true;
       return;
     }
-    bridge.setView('home');
+    bridge.setView(bridge.project.projectReturnView === 'projects' ? 'projects' : 'home');
     bridge.refreshProjects(true);
     void bridge.repairRawCovers();
+  }
+
+  openProjects(bridge: EditorProjectLifecycleBridge): void {
+    bridge.setView('projects');
+    bridge.refreshProjects();
   }
 
   openRecent(bridge: EditorProjectLifecycleBridge): void {
@@ -56,11 +61,13 @@ export class EditorProjectLifecycleController {
   }
 
   openProject(bridge: EditorProjectLifecycleBridge, projectId: string, preferredLayerId?: string): boolean {
+    const originView = bridge.getView();
     if (!bridge.restoreProject(projectId, preferredLayerId)) {
       bridge.project.importMessage = '项目无法打开，文件可能已移动或损坏';
       return false;
     }
     bridge.chrome.editorInspectorVisible = true;
+    if (originView === 'home' || originView === 'projects') bridge.project.projectReturnView = originView;
     bridge.chrome.editorDockGroup = 'adjust';
     bridge.chrome.editorAdjustSection = 'tone';
     bridge.setView('editor');
@@ -105,14 +112,14 @@ export class EditorProjectLifecycleController {
   discardAndOpenHome(bridge: EditorProjectLifecycleBridge): void {
     bridge.shell.showLeaveProjectDialog = false;
     bridge.restoreProject(bridge.getSession().document.projectId);
-    bridge.setView('home');
+    bridge.setView(bridge.project.projectReturnView === 'projects' ? 'projects' : 'home');
   }
 
   async saveAndOpenHome(bridge: EditorProjectLifecycleBridge): Promise<void> {
     await bridge.saveProject();
     if (!bridge.getSession().dirty) {
       bridge.shell.showLeaveProjectDialog = false;
-      bridge.setView('home');
+      bridge.setView(bridge.project.projectReturnView === 'projects' ? 'projects' : 'home');
     }
   }
 
@@ -142,6 +149,7 @@ export class EditorProjectLifecycleController {
       bridge.shell.showNewCanvasDialog = false;
       bridge.chrome.editorInspectorVisible = true;
       bridge.chrome.editorDockGroup = 'adjust';
+      bridge.project.projectReturnView = bridge.getView() === 'projects' ? 'projects' : 'home';
       bridge.setView('editor');
       void bridge.saveProject();
       bridge.trackProjectCreate('blank', newSession.document.width, newSession.document.height);
@@ -151,7 +159,7 @@ export class EditorProjectLifecycleController {
   }
 
   canImport(bridge: EditorProjectLifecycleBridge): boolean {
-    if (bridge.getView() === 'home') return bridge.gateCreateProject();
+    if (bridge.getView() === 'home' || bridge.getView() === 'projects') return bridge.gateCreateProject();
     if (bridge.getView() === 'editor') return bridge.gateAddLayer();
     return true;
   }
@@ -167,6 +175,7 @@ export class EditorProjectLifecycleController {
     bridge.project.hasLocalProject = true;
     bridge.chrome.editorInspectorVisible = true;
     bridge.chrome.editorDockGroup = 'adjust';
+    bridge.project.projectReturnView = bridge.getView() === 'projects' ? 'projects' : 'home';
     bridge.setView('editor');
     void bridge.saveProject();
   }

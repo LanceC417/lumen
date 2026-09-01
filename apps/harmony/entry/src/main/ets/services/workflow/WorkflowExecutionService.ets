@@ -100,7 +100,7 @@ export class WorkflowExecutionService {
     const current = WorkflowJobService.loadJob(context, jobId);
     if (current === undefined) throw new Error(error.message);
     if (current.status === 'cancel-requested') {
-      WorkflowExecutionRuntimeService.cleanupDirectory(state.outputDirectory);
+      WorkflowExecutionRuntimeService.cleanupDirectory(context, jobId, state.outputDirectory);
       return WorkflowJobService.acknowledgeCancelled(context, jobId);
     }
     if (current.status === 'pause-requested') {
@@ -113,7 +113,7 @@ export class WorkflowExecutionService {
     if (executionError.code !== 'WORKFLOW_DISK_SPACE_LOW' &&
       executionError.code !== 'WORKFLOW_STORAGE_STATUS_UNAVAILABLE' &&
       executionError.code !== 'WORKFLOW_STORAGE_ESTIMATE_FAILED') {
-      WorkflowExecutionRuntimeService.cleanupDirectory(state.outputDirectory);
+      WorkflowExecutionRuntimeService.cleanupDirectory(context, jobId, state.outputDirectory);
     }
     return WorkflowJobService.failJob(
       context,

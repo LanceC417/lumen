@@ -7,7 +7,7 @@ import {
   identityLiveEffects, requiresEditorRasterDraft, resolveEditorCanvasInteractiveTransition,
   resolveEditorCanvasLiveEffectDelta, resolveEditorCanvasLiveEffects
 } from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
-import { collectVisibleRenderableLayerIndexes } from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
+import { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE, collectVisibleRenderableLayerIndexes } from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
 
 function loadClass(path, name, dependencies) {
   const source = readFileSync(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
@@ -82,7 +82,8 @@ function fixture(initial = session()) {
     };
   }
   const Coordinator = loadClass('services/render/EditorPreviewCoordinator.ets', 'EditorPreviewCoordinator', {
-    AdjustmentPipelineService, GeometryPipelineService: { isNeutral: () => true }
+    AdjustmentPipelineService, GeometryPipelineService: { isNeutral: () => true },
+    ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE
   });
   const Document = loadClass('pages/EditorDocumentPageController.ets', 'EditorDocumentPageController', {
     ...effects, EditorPreviewCoordinator: Coordinator, AdjustmentPipelineService, EditorSessionService,

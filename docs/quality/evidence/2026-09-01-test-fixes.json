@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-09-01",
+  "timezone": "Asia/Shanghai",
+  "status": "automated-gates-passed-device-pending",
+  "baseline": {
+    "commit": "c957c80",
+    "historicalFailureEvidence": "2026-09-01-test-completion.json",
+    "historicalFailureEvidenceSha256": "a4d1f089392e80b650aff8a7209783cafb3476cefd23e5b10c31d073e64ae952",
+    "previousStandardTests": 678,
+    "firstExpandedTests": 865,
+    "currentTests": 939,
+    "addedSincePreviousStandard": 261,
+    "addedSinceFirstExpansion": 74
+  },
+  "environment": {
+    "node": "v26.3.0",
+    "pnpm": "11.2.2",
+    "postgres": "16.14 (isolated local cluster)",
+    "harmonyTarget": "HarmonyOS 6.1.1 / API 24"
+  },
+  "standardRun": {
+    "command": "pnpm test",
+    "exitCode": 0,
+    "allFourSuitesExecuted": true,
+    "tests": 939,
+    "passed": 938,
+    "failed": 0,
+    "skipped": 1,
+    "cancelled": 0,
+    "suites": [
+      { "id": "harmony", "tests": 843, "passed": 843, "failed": 0, "skipped": 0 },
+      { "id": "backend", "tests": 53, "passed": 52, "failed": 0, "skipped": 1 },
+      { "id": "admin", "tests": 20, "passed": 20, "failed": 0, "skipped": 0 },
+      { "id": "tools", "tests": 23, "passed": 23, "failed": 0, "skipped": 0 }
+    ],
+    "log": {
+      "path": "/private/tmp/lumen-final-test-20260901.log",
+      "sha256": "e1b4b89707545e4677161e4a0f57b78b04b121b82cd68740ca55eb7c8f502ad4"
+    },
+    "note": "标准批次没有数据库连接串，因此真实 PostgreSQL 项明确跳过；该项由下方隔离批次替代，不把第二次执行重复计入939。"
+  },
+  "postgresRun": {
+    "command": "LUMEN_TEST_POSTGRES_URL=<isolated Unix-socket cluster> pnpm --filter @lumen/backend test",
+    "exitCode": 0,
+    "tests": 53,
+    "passed": 53,
+    "failed": 0,
+    "skipped": 0,
+    "integrationCasePassed": true,
+    "access": "仅本机Unix socket；listen_addresses为空；没有连接业务数据库",
+    "remainingTestSchemas": 0,
+    "serverStopped": true,
+    "log": {
+      "path": "/private/tmp/lumen-final-backend-postgres-20260901.log",
+      "sha256": "d49f7d945a912caad4d258107366fae0c4aee2cdba616cc08dca4774d53a8e18"
+    },
+    "setupNote": "两次废弃的重跑尝试使用了不存在的本地测试角色，未进入有效数据库用例；本记录只采用随后以集群实际测试角色完成的全绿批次。"
+  },
+  "gates": {
+    "fullCheck": {
+      "command": "pnpm check",
+      "status": "passed",
+      "logSha256": "2645cc2992e65841641297dc4ff59ff8f81d0abb259309344454cd127809a442"
+    },
+    "architecture": "passed (395 source files)",
+    "typecheck": "passed (shared/backend/admin)",
+    "security": {
+      "status": "passed",
+      "logSha256": "6508a9b46069f7aafdada5e5bcbb8b599adceb193e48f3e1b43007365c7a220c"
+    },
+    "licenses": {
+      "status": "passed",
+      "logSha256": "3bddea270c98c14d664ef881df14687a9fb306b72f0f676ba7a9f6cd0561fdc3"
+    },
+    "backendBuild": {
+      "status": "passed",
+      "logSha256": "1384df3d5738f2734c87860789761df4e0996787348f1db05ce2af872e0b3d22"
+    },
+    "adminBuild": {
+      "status": "passed",
+      "logSha256": "1aff2e1fe2fb516eb73d85680589da2c03eee40c30dcb5b3b49363a830d12f94"
+    },
+    "harmonyBuild": {
+      "status": "passed-clean-build",
+      "knownIoWarnings": 365,
+      "warningBaseline": 365,
+      "newWarnings": 0,
+      "logSha256": "c1acba23a9b475d5fc516f4dc35d6dd4879424d54f41f4b2504a9783c1beb715",
+      "signedHap": {
+        "path": "apps/harmony/entry/build/default/outputs/default/entry-default-signed.hap",
+        "bytes": 15638965,
+        "sha256": "a5e6360eb950a2c12a82043da8ca5f6f6a3e280d2f64a05a4f8b88b8f26748a7"
+      }
+    },
+    "diffWhitespace": "passed",
+    "deviceUi": "not run for this final worktree",
+    "remoteCi": "not run"
+  },
+  "fixedDefects": [
+    { "id": "T01", "summary": "共享素材引用不确定时保守保留；级联删除使用恢复日志并阻止已删项目被迟到保存复活" },
+    { "id": "T02", "summary": "滑块提交去重限定在当前手势和上下文，重置、输入、Undo及重复目标不再被吞" },
+    { "id": "T03", "summary": "切层、曲线/HSL/分级上下文刷新显示；迟到事件无权写入新目标" },
+    { "id": "T04", "summary": "局部修复插值与笔刷混合按alpha贡献计算，透明隐藏色不再污染可见颜色" },
+    { "id": "T05", "summary": "取消后不发布过期局部修复结果，并释放已创建但未交付的PixelMap" },
+    { "id": "T06", "summary": "系统分享注册或显示同步失败也统一解除监听" },
+    { "id": "T07", "summary": "星轨分条读取真实邻域，仅写核心行并将邻域及TaskPool副本计入预算" },
+    { "id": "T08", "summary": "商品ID规范化并校验最终合并配置；旧冲突目录在购买时失败关闭" },
+    { "id": "T09", "summary": "PREMUL解码边界转入明确的非预乘数学域，保持半透明可见颜色" },
+    { "id": "T02-T03-followup", "summary": "曲线、HSL、分级、LUT、透明度和图层裁切改用独立预览草稿；切换、取消及拖回起点不污染项目、历史或自动保存" }
+  ],
+  "sourceHashes": {
+    "apps/harmony/entry/src/main/ets/components/LumenEditorAdjustmentPanel.ets": "99c6a6192d08ffdd9a0fabc65adcde3758d11eb3e01f8ed967f438e8a83dda1d",
+    "apps/harmony/entry/src/main/ets/pages/Index.ets": "d8230c38aae2e6997a6024b401cdc41231f79d68726397cc530cd8af4f45839e",
+    "apps/harmony/entry/src/main/ets/pages/EditorAdjustmentPageController.ets": "6997d2210b8d0236b1557f2d751abd4364aa649a4870242db12ce22089a419d6",
+    "apps/harmony/entry/src/main/ets/pages/EditorDocumentPageController.ets": "dd684b7f16b993237a5678616f5932f0121a08826b7a2f3be34a1516bec01329",
+    "apps/harmony/entry/src/main/ets/pages/EditorCanvasPageViewModel.ets": "b9ebba2f0af8e968350185a223d587eb6409ab5b9bcb71ce32c78c7d909a47b7",
+    "apps/harmony/entry/src/main/ets/services/editor/LocalRepairMath.ts": "f5f5fbc88c687c7e62c82e1331ff6f329ec779b180bc078941d63adbe5fdfa83",
+    "apps/harmony/entry/src/main/ets/services/editor/LocalRepairService.ets": "a90efae2bb650f8331599fbb82566261d7c9d0d8ead9990631404379049201ae",
+    "apps/harmony/entry/src/main/ets/services/editor/LocalRepairDocumentService.ets": "46ee4295cfbd7af47d2ba68af11a873e28da9fc4384ba7712fcc748c63f8b6f5",
+    "apps/harmony/entry/src/main/ets/services/project/ProjectRepositoryService.ets": "74d1b0e24084cd2053d4fad2e616916715f71f4961b0a0814080d3b9e14716b3",
+    "apps/harmony/entry/src/main/ets/services/project/ProjectHistoryRepositoryService.ets": "879de8908c3a9481186867aa84eb864dc74ecbe0ed1e115abc41d3ab2aa3c7d5",
+    "apps/harmony/entry/src/main/ets/services/project/ProjectWorkflowLifecycleService.ets": "85e3420e3e083fcdae42a1cd3ed1ce9984b8609d5108d0593ec024552e08700b",
+    "apps/harmony/entry/src/main/ets/pages/ProjectPageController.ets": "4a48925dd5f670876966424a763d895b99b167d72e8e605f9abdf1fe77bf8292",
+    "apps/harmony/entry/src/main/ets/services/render/ExportDeliveryService.ets": "642c619bf97627110ac18a1564a970d609345e333996227914dde690f97fcf23",
+    "apps/harmony/entry/src/main/ets/services/workflow/StackWorkflowExecutor.ets": "eb03de89a0402e7a5891da13107a78c7d55b30c96ef025bf76067b17c2ccf5cd",
+    "apps/harmony/entry/src/main/ets/services/workflow/WorkflowStripeMath.ts": "aa65f91e2896d861a5281c06bdd58f07802034e304f83b16fd4bbe848c2d1b98",
+    "apps/backend/src/routes/config.ts": "59d6e5db536e15c6276b11373f832d10a66a04549cfa4c2ff067fb4e9fbc77ca",
+    "apps/backend/src/routes/commerce.ts": "83c801c7a3e34139627ed0bfa27e15f2449303c7ab4078a84acbe39f5ad4e4f3"
+  },
+  "testHashes": {
+    "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs": "2884ec847c045914ce0686ec24fe03f3fea0b6bc1240239205c0f1b2a36e5a1c",
+    "apps/harmony/tests/adjustment-isolated-draft-runtime.test.mjs": "89297d50b974ea816562ae4607cde86f886f849ae67f33f2f4ab7b4963133bdf",
+    "apps/harmony/tests/project-persistence-fault-runtime.test.mjs": "ebc8b9ca35a8d7290cbb0c4c316327c7ca37c034dbad2967f54bbeaaa5f46576",
+    "apps/harmony/tests/project-delete-cascade-fault-runtime.test.mjs": "9b346c18f0ef3c90281fa78631c568006652aa89caa86aa8cd33c0f92eba1485",
+    "apps/harmony/tests/project-delete-session-runtime.test.mjs": "d8abee13959c4e38abe563594b31e7e49ff36fa0243b744883ffeacdcf56355f",
+    "apps/harmony/tests/local-repair-properties.test.mjs": "bed70a1e988e906607b7a108fce4e41e4ef6773dffdaf577acc86c6b48d109b8",
+    "apps/harmony/tests/local-repair-lifecycle-runtime.test.mjs": "6d424643fc4b0561193511b446a8666a9122092df7bb9c98c2022dcc4648fb7e",
+    "apps/harmony/tests/local-repair-document-alpha-runtime.test.mjs": "e937142eb4b95fe0ccc1792781b92eb1a03588e72bf0765b0bdef4e7d93dc3ca",
+    "apps/harmony/tests/export-delivery-fault-runtime.test.mjs": "dd5c142e1d2ca894ba04cd3fe1ece91ee532ed10abea439a44f38eeae02265e1",
+    "apps/harmony/tests/stack-stripe-boundary-runtime.test.mjs": "0bf84b12fbe502e85552bc33faf793d8c094c860087b7bfb32f94e91b75d54cd",
+    "apps/backend/src/tests/commerceHttpBoundary.test.ts": "b0c8e49905eae22b4c14b99cfdb5683e16848a8a9c0f02d304ee57cce5c37f5e"
+  },
+  "limitations": [
+    "最终工作树没有重新安装到MatePadPro12_2，也没有执行真实手指事件、布局或视觉验收。",
+    "没有用真实相机RAW、ColorChecker、广色域/HDR显示或参考显影软件完成画质认证。",
+    "没有在目标实体Pad完成12/24/50MP峰值内存、帧时延、温升和能耗测量。",
+    "模拟器、主机夹具和干净编译通过不能替代上述设备与摄影验收，也不构成发布放行。"
+  ]
+}

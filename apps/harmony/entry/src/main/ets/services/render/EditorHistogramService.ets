@@ -10,6 +10,7 @@ import { createClippingWarningOverlay } from './ClippingWarningMath';
 import { GeometryPipelineService } from './GeometryPipelineService';
 import { createLuminanceHistogram, LuminanceHistogram } from './HistogramMath';
 import { ImageColorProfileService } from './ImageColorProfileService';
+import { photographicSpatialScale } from './PhotographicSpatialMath';
 
 interface HistogramSourceHandle {
   source: image.ImageSource;
@@ -32,12 +33,14 @@ export interface EditorHistogramResult extends LuminanceHistogram {
 export class EditorHistogramService {
   /** 清理异常退出留下的裁切警告 PNG；正常替换仍由页面控制器按 URI 及时删除。 */
   static cleanupAbandonedWarningOverlays(cacheDir: string): number {
+    // 目录级失败交给 EntryAbility 启动缓存回收的 try/catch；这里尚未持有文件句柄。
     if (cacheDir.trim() === '' || !fileIo.accessSync(cacheDir)) return 0;
     let removed = 0;
     const names = fileIo.listFileSync(cacheDir);
     for (let index = 0; index < names.length; index += 1) {
       const name = names[index];
-      if (!name.startsWith('lumen-shadow-warning-') && !name.startsWith('lumen-highlight-warning-')) continue;
+      // 仅回收本服务生成的时间戳/随机数 PNG，不因相似前缀删除笔记或其它缓存。
+      if (!/^lumen-(shadow|highlight)-warning-[0-9]+-[0-9]+\.png$/.test(name)) continue;
       const path = `${cacheDir}/${name}`;
       try {
         if (fileIo.accessSync(path)) {
@@ -80,7 +83,8 @@ export class EditorHistogramService {
     }
     if (layer !== undefined) {
       await AdjustmentPipelineService.applyToPixels(
-        pixels, width, height, layer, undefined, true
+        pixels, width, height, layer, undefined, true,
+        { spatialScale: photographicSpatialScale(sourceWidth, sourceHeight) }
       );
       await EditorHistogramService.applyLayerMask(
         pixels, width, height, sourceWidth, sourceHeight, layer
@@ -243,18 +247,17 @@ export class EditorHistogramService {
   }
 
   private static open(uri: string): HistogramSourceHandle {
+    let file: fileIo.File | undefined = undefined;
     try {
-      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       const source = image.createImageSource(file.fd);
-      if (source === undefined) {
-        fileIo.closeSync(file);
-        throw new Error('图像解码器不可用');
-      }
-      return { source, file };
+      if (source !== undefined) return { source, file };
     } catch (_error) {
-      const source = image.createImageSource(uri);
-      if (source === undefined) throw new Error('预览图像无法打开');
-      return { source };
     }
+    // 描述符路径的解码器抛错/返回空都需释放文件，避免多次采样耗尽句柄。
+    if (file !== undefined) try { fileIo.closeSync(file); } catch (_error) {}
+    const source = image.createImageSource(uri);
+    if (source === undefined) throw new Error('预览图像无法打开');
+    return { source };
   }
 }

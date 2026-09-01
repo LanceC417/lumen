@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo, picker, statfs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
@@ -7,6 +8,7 @@ import { CanvasExportFormat } from '../../models/CanvasExportContracts';
 import { ImportedAsset, ImportSource } from '../../models/ImportedAsset';
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
 import { externalShareExtension, isSupportedExternalShareUri } from './ExternalImportMath';
+import { BoundedFileCopyService } from './BoundedFileCopyService';
 import {
   isReleasePhotoExtension,
   matchesReleasePhotoSignature,
@@ -14,7 +16,9 @@ import {
 } from './PhotoImportPolicy';
 import {
   isRawCandidateExtension,
-  RAW_FILE_SUFFIX_FILTER
+  RAW_FILE_SUFFIX_FILTER,
+  RAW_UNAVAILABLE_MESSAGE,
+  rawReleaseReady
 } from '../raw/RawFormatPolicy';
 
 
@@ -56,7 +60,7 @@ export class ImportService {
 
   static async pickFromPhotoLibrary(context: common.Context): Promise<ImportedAsset | undefined> {
     const selectOptions = new photoAccessHelper.PhotoSelectOptions();
-    // 图库入口优先普通图片；RAW 与相机 RAW 格式在文件入口处理。
+    // 图库可能返回相机原片；所有选中资源仍须走 createAsset 的格式与 RAW 能力检查。
     selectOptions.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
     selectOptions.maxSelectNumber = 1;
     selectOptions.maxPhotoSelectNumber = 1;
@@ -96,6 +100,7 @@ export class ImportService {
 
   /** 单张 RAW 专项入口：过滤器与导入后校验同时生效，普通 JPEG/PNG 不会静默降级成另一条流程。 */
   static async pickRawFromFile(context: common.Context): Promise<ImportedAsset | undefined> {
+    if (!rawReleaseReady()) throw new Error(RAW_UNAVAILABLE_MESSAGE);
     const selectOptions = new picker.DocumentSelectOptions();
     selectOptions.fileSuffixFilters = [RAW_FILE_SUFFIX_FILTER];
     selectOptions.maxSelectNumber = 1;
@@ -228,7 +233,8 @@ export class ImportService {
     if (businessError.code !== undefined) {
       return '导入失败：无法读取所选文件，请重新选择并确认文件访问权限';
     }
-    return `导入失败：${toUserFacingErrorMessage(error.message, '请检查文件是否完整并重试')}`;
+    const message = toUserFacingErrorMessage(error.message, '请检查文件是否完整并重试');
+    return message.startsWith('导入失败：') ? message : `导入失败：${message}`;
   }
 
   private static async createAsset(context: common.Context, source: ImportSource, uri: string,
@@ -237,6 +243,8 @@ export class ImportService {
     const fileName = ImportService.parseFileName(uri);
     const extension = ImportService.parseExtension(fileName);
     const isRawCandidate = ImportService.isRawExtension(extension);
+    // 必须在读取、复制和预览解码之前拦截，图库入口与文件入口不能绕过同一能力限制。
+    if (isRawCandidate && !rawReleaseReady()) throw new Error(RAW_UNAVAILABLE_MESSAGE);
     if (!isRawCandidate && !isReleasePhotoExtension(extension)) {
       throw new Error(`“${fileName}”不是当前版本支持的 JPEG 或 PNG 照片`);
     }
@@ -262,7 +270,7 @@ export class ImportService {
     let localUri = '';
     let displayUri: string | undefined = undefined;
     try {
-      localUri = await ImportService.copyIntoLibrary(context, uri, extension);
+      localUri = await ImportService.copyIntoLibrary(context, uri, extension, isCancelled, statInfo.sizeBytes);
       ImportService.assertNotCancelled(isCancelled);
       if (!isRawCandidate) {
         ImportService.publishStage(onStage, '正在生成预览');
@@ -448,29 +456,42 @@ export class ImportService {
     return path;
   }
 
-  private static async copyIntoLibrary(context: common.Context, sourceUri: string, extension: string): Promise<string> {
+  private static async copyIntoLibrary(context: common.Context, sourceUri: string, extension: string,
+    isCancelled?: ImportCancellationProbe, expectedBytes?: number): Promise<string> {
     const directory = `${context.filesDir}/lumen-assets`;
     if (!fileIo.accessSync(directory)) {
       fileIo.mkdirSync(directory);
     }
     const safeExtension = extension === '' ? 'bin' : extension;
-    let destination = `${directory}/asset-${Date.now()}.${safeExtension}`;
+    const uniqueName = `asset-${Date.now()}-${util.generateRandomUUID()}`;
+    let destination = `${directory}/${uniqueName}.${safeExtension}`;
     let suffix = 1;
     while (fileIo.accessSync(destination)) {
-      destination = `${directory}/asset-${Date.now()}-${suffix}.${safeExtension}`;
+      destination = `${directory}/${uniqueName}-${suffix}.${safeExtension}`;
       suffix += 1;
     }
 
     let openedFile: fileIo.File | undefined = undefined;
+    let targetFile: fileIo.File | undefined = undefined;
     try {
       openedFile = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
-      await fileIo.copyFile(openedFile.fd, destination, 0);
+      const sourceBytes = fileIo.statSync(openedFile.fd).size;
+      if (expectedBytes !== undefined && sourceBytes !== expectedBytes) throw new Error('文件复制前后大小不一致');
+      targetFile = fileIo.openSync(destination, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
+      await BoundedFileCopyService.copyExactBytes(openedFile.fd, targetFile.fd, sourceBytes, isCancelled);
+      fileIo.fsyncSync(targetFile.fd);
+      fileIo.closeSync(targetFile);
+      targetFile = undefined;
       const copiedStat = await fileIo.stat(destination);
-      if (copiedStat.size <= 0) {
+      if (copiedStat.size !== sourceBytes || copiedStat.size <= 0) {
         throw new Error('复制后的素材为空');
       }
       return destination;
     } catch (error) {
+      if (targetFile !== undefined) {
+        try { fileIo.closeSync(targetFile); } catch (_closeError) {}
+        targetFile = undefined;
+      }
       if (fileIo.accessSync(destination)) {
         try {
           fileIo.unlinkSync(destination);
@@ -478,8 +499,12 @@ export class ImportService {
         }
       }
       const message = (error as Error).message;
+      if (message === 'IMPORT_CANCELLED') throw error as Error;
       throw new Error(message === '' ? '无法保存所选素材' : `无法保存所选素材：${message}`);
     } finally {
+      if (targetFile !== undefined) {
+        try { fileIo.closeSync(targetFile); } catch (_error) {}
+      }
       if (openedFile !== undefined) {
         try {
           fileIo.closeSync(openedFile);
@@ -651,7 +676,8 @@ export class ImportService {
   }
 
   private static parseFileName(uri: string): string {
-    const normalizedUri = ImportService.decodeUri(uri);
+    // 图库与云盘 URI 可附带查询参数，不能把参数当作文件扩展名的一部分。
+    const normalizedUri = ImportService.decodeUri(uri.split('?')[0].split('#')[0]);
     const segments = normalizedUri.split('/');
     const fileName = segments[segments.length - 1];
     return fileName === '' ? '未命名文件' : fileName;

@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LumenIcon } from './LumenIcon';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { CanvasExportFormat } from '../models/CanvasExportContracts';
@@ -16,6 +17,7 @@ export type LumenBatchExportQueueAction =
  */
 @Component
 export struct LumenBatchExportDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 900;
   @Prop modalHeight: number = 650;
@@ -84,7 +86,7 @@ export struct LumenBatchExportDialog {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .borderRadius(10).onClick(() => action())
@@ -92,7 +94,7 @@ export struct LumenBatchExportDialog {
 
   @Builder
   private ghost(label: string, action: () => void) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(9).onClick(() => action())
   }
@@ -101,17 +103,17 @@ export struct LumenBatchExportDialog {
   private projectPicker() {
     Column({ space: 10 }) {
       Row() {
-        Text(`选择项目 · ${this.selectedProjectIds.length}`).fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText(`选择项目 · ${this.selectedProjectIds.length}`, this.language)).fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
         Blank()
-        Button('全选').height(30).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('全选', this.language)).height(30).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(this.tokens().control)
           .onClick(() => this.selectAllProjects())
       }.width('100%')
       Scroll() {
         Column({ space: 7 }) {
           if (this.projects.length === 0) {
-            Text('还没有可导出的已保存项目。').width('100%').fontSize(LUMEN_METRICS.fontSm)
+            Text(lumenText('还没有可导出的已保存项目。', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textTertiary).padding({ top: 30, bottom: 30 })
               .textAlign(TextAlign.Center)
           }
@@ -124,7 +126,7 @@ export struct LumenBatchExportDialog {
               Column({ space: 2 }) {
                 Text(project.name).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`${project.layerCount} 个图层 · ${project.isRaw ? '含 RAW' : '图像项目'}`)
+                Text(lumenText(`${project.layerCount} 个图层 · ${project.isRaw ? '含 RAW' : '图像项目'}`, this.language))
                   .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }
@@ -141,7 +143,7 @@ export struct LumenBatchExportDialog {
 
   @Builder
   private outputSettings() {
-    Text('输出设置').width('100%').fontSize(LUMEN_METRICS.fontSm)
+    Text(lumenText('输出设置', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
       .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
     Row({ space: 8 }) {
       this.choice('JPEG', this.format === 'JPEG', () => this.onFormatChange('JPEG'))
@@ -151,23 +153,23 @@ export struct LumenBatchExportDialog {
     if (this.format === 'JPEG') {
       Column({ space: 5 }) {
         Row() {
-          Text('JPEG 质量').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+          Text(lumenText('JPEG 质量', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
           Blank()
-          Text(`${Math.round(this.quality)}`).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
+          Text(lumenText(`${Math.round(this.quality)}`, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
         }.width('100%')
         Slider({ value: this.quality, min: 50, max: 100, step: 1 }).width('100%')
           .selectedColor(this.tokens().accent).onChange((value: number) => this.onQualityChange(value))
       }.width('100%')
     } else {
-      Button(this.transparentBackground ? '透明背景 · 开' : '透明背景 · 关').width('100%').height(34)
+      Button(lumenText(this.transparentBackground ? '透明背景 · 开' : '透明背景 · 关', this.language)).width('100%').height(34)
         .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary).borderRadius(10)
         .backgroundColor(this.tokens().control)
         .onClick(() => this.onTransparentBackgroundChange(!this.transparentBackground))
     }
-    Button(this.keepMetadata ? '拍摄信息 · 保留' : '拍摄信息 · 移除').width('100%').height(34)
+    Button(lumenText(this.keepMetadata ? '拍摄信息 · 保留' : '拍摄信息 · 移除', this.language)).width('100%').height(34)
       .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary).borderRadius(10)
       .backgroundColor(this.tokens().control).onClick(() => this.onKeepMetadataChange(!this.keepMetadata))
-    Button(this.busy ? '正在导出' : '选择位置并开始').width('100%').height(40)
+    Button(lumenText(this.busy ? '正在导出' : '选择位置并开始', this.language)).width('100%').height(40)
       .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium).fontColor(this.tokens().accentText)
       .backgroundColor(this.tokens().accent).borderRadius(LUMEN_METRICS.radiusSm)
       .enabled(!this.busy && this.selectedProjectIds.length > 0).onClick(() => this.onStart())
@@ -178,12 +180,12 @@ export struct LumenBatchExportDialog {
     Column({ space: 8 }) {
       Row() {
         Column({ space: 2 }) {
-          Text(`${this.queueStatusLabel(queue.status)} · ${queue.items.length} 项`)
+          Text(lumenText(`${this.queueStatusLabel(queue.status)} · ${queue.items.length} 项`, this.language))
             .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-          Text(queue.progress.message).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+          Text(lumenText(queue.progress.message, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Text(`${Math.round(queue.progress.fraction * 100)}%`).fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText(`${Math.round(queue.progress.fraction * 100)}%`, this.language)).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().iconActive)
       }.width('100%')
       Progress({ value: queue.progress.fraction * 100, total: 100, type: ProgressType.Linear })
@@ -193,12 +195,12 @@ export struct LumenBatchExportDialog {
           ForEach(this.queueFailures(queue), (item: BatchExportItem) => {
             Row({ space: 6 }) {
               LumenIcon({ name: 'help', iconSize: 14, color: this.tokens().danger })
-              Text(`${item.sourceProjectName}：${item.failure === undefined ? '导出失败' : item.failure.message}`)
+              Text(`${item.sourceProjectName}: ${lumenText(item.failure === undefined ? '导出失败' : item.failure.message, this.language)}`)
                 .layoutWeight(1).fontSize(10).fontColor(this.tokens().danger).maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }.width('100%')
           }, (item: BatchExportItem) => `${item.itemId}-${item.updatedAt}`)
-          Button('反馈失败项').height(32).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().danger)
+          Button(lumenText('反馈失败项', this.language)).height(32).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().danger)
             .borderRadius(9).backgroundColor(this.tokens().control)
             .onClick(() => this.onQueueAction('report', queue.queueId))
         }.width('100%').padding(8).borderRadius(9).backgroundColor(this.tokens().dangerBg)
@@ -217,7 +219,7 @@ export struct LumenBatchExportDialog {
           this.ghost('取消', () => this.onQueueAction('cancel', queue.queueId))
         }
         if (queue.status === 'succeeded' || queue.status === 'failed' || queue.status === 'cancelled') {
-          Button('删除记录').height(34).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().danger)
+          Button(lumenText('删除记录', this.language)).height(34).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().danger)
             .borderRadius(9).backgroundColor(this.tokens().dangerBg)
             .onClick(() => this.onQueueAction('delete', queue.queueId))
         }
@@ -229,16 +231,16 @@ export struct LumenBatchExportDialog {
   private queueList() {
     Column({ space: 10 }) {
       Row() {
-        Text('导出队列').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('导出队列', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         Blank()
-        Button('刷新').height(30).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+        Button(lumenText('刷新', this.language)).height(30).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
           .borderRadius(9).backgroundColor(this.tokens().control).onClick(() => this.onRefresh())
       }.width('100%')
       Scroll() {
         Column({ space: 8 }) {
           if (this.queues.length === 0) {
-            Text('暂无批量导出记录。').width('100%').fontSize(LUMEN_METRICS.fontSm)
+            Text(lumenText('暂无批量导出记录。', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textTertiary).padding({ top: 36, bottom: 36 })
               .textAlign(TextAlign.Center)
           }
@@ -248,7 +250,7 @@ export struct LumenBatchExportDialog {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
       if (this.message !== '') {
-        Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.message.includes('失败') ? this.tokens().danger : this.tokens().textSecondary)
           .maxLines(2)
       }
@@ -261,9 +263,9 @@ export struct LumenBatchExportDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text('批量导出').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('批量导出', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text('选择已保存项目后一次指定输出文件；队列可在应用重启后继续。')
+            Text(lumenText('选择已保存项目后一次指定输出文件；队列可在应用重启后继续。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()

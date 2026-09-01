@@ -6,3 +6,9 @@ onlyBuiltDependencies:
   - esbuild
 allowBuilds:
   esbuild: true
+
+# tsup 8.5.1 仍约束 ^0.27；仅覆盖这条构建链，修复 Windows 开发服务器路径穿越。
+# 0.28 的安装完整性检查属于上游标记的兼容性变化，须以真实 bundle 回归确认。
+# TODO: tsup 正式依赖安全版本并通过构建回归后移除；不对其他消费者全局强制改版。
+overrides:
+  "tsup@8.5.1>esbuild": "0.28.1"

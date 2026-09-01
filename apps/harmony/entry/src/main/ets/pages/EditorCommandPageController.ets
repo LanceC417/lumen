@@ -8,6 +8,7 @@ import {
   EditorKeyboardController
 } from '../services/editor/EditorKeyboardController';
 import { EditorKeyboardAction } from '../services/editor/EditorKeyboardMath';
+import { desktopEditorInputEnabled } from '../services/editor/EditorInputPolicy';
 import {
   LayerAlignment,
   LayerDistribution
@@ -58,6 +59,8 @@ export interface EditorCommandPageBridge {
 /** 键盘与 Pad 工具栏共用的语义命令分发器。 */
 export class EditorCommandPageController {
   handleKey(event: KeyEvent, bridge: EditorCommandPageBridge): boolean {
+    // 不消费键盘事件，让触控唤起的数值输入框继续由系统处理输入。
+    if (!desktopEditorInputEnabled()) return false;
     if (bridge.currentView() !== 'editor') return false;
     const resolution = EditorKeyboardController.resolve(
       event,
@@ -76,7 +79,7 @@ export class EditorCommandPageController {
     moveX: number, moveY: number): void {
     if (action === 'space-start') {
       bridge.setSpacePressed(true);
-      bridge.setStatus('按住空格并拖拽可平移画布');
+      bridge.setStatus('可使用画布缩放与平移手势');
     } else if (action === 'space-end') bridge.setSpacePressed(false);
     else if (action === 'toggle-command-palette') bridge.toggleCommandPalette();
     else if (action === 'save') bridge.save();

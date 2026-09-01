@@ -60,6 +60,8 @@ import {
 
 @Observed
 export class AppShellState {
+  showSettings: boolean = false;
+  showFormatCompatibility: boolean = false;
   showContextualFailureDialog: boolean = false;
   contextualFailureTitle: string = '';
   contextualFailureDescription: string = '';
@@ -238,6 +240,7 @@ export class ProjectPageState {
   hasLocalProject: boolean = false;
   projectSummaries: ProjectMetadata[] = [];
   projectSearchQuery: string = '';
+  projectReturnView: string = 'home';
   pendingDeleteProjectId: string = '';
   undoDeleteProjectId: string = '';
   undoDeleteProjectName: string = '';

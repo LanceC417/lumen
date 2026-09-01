@@ -1,8 +1,10 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenIcon } from './LumenIcon';
 
 @Component
 export struct LumenPrimaryButton {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop label: string = '';
   @Prop isEnabled: boolean = true;
@@ -14,11 +16,12 @@ export struct LumenPrimaryButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Text(this.label)
-        .fontSize(LUMEN_METRICS.fontMd)
+      Text(lumenText(this.label, this.language))
+        .fontSize(this.language.startsWith('en') ? 12 : LUMEN_METRICS.fontMd)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().accentText)
-        .maxLines(1)
+        .maxLines(2)
+        .lineHeight(16)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 176 })
     }
@@ -28,12 +31,14 @@ export struct LumenPrimaryButton {
     .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
     .borderRadius(LUMEN_METRICS.radiusMd)
     .constraintSize({ maxWidth: 220 })
+    .accessibilityText(lumenText(this.label, this.language))
     .onClick(() => this.action())
   }
 }
 
 @Component
 export struct LumenGhostButton {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop label: string = '';
   @Prop isEnabled: boolean = true;
@@ -45,10 +50,11 @@ export struct LumenGhostButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Text(this.label)
-        .fontSize(LUMEN_METRICS.fontMd)
+      Text(lumenText(this.label, this.language))
+        .fontSize(this.language.startsWith('en') ? 12 : LUMEN_METRICS.fontMd)
         .fontColor(this.tokens().textPrimary)
-        .maxLines(1)
+        .maxLines(2)
+        .lineHeight(16)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 156 })
     }
@@ -58,16 +64,19 @@ export struct LumenGhostButton {
     .padding({ left: LUMEN_METRICS.spaceLg, right: LUMEN_METRICS.spaceLg })
     .borderRadius(LUMEN_METRICS.radiusMd)
     .constraintSize({ maxWidth: 200 })
+    .accessibilityText(lumenText(this.label, this.language))
     .onClick(() => this.action())
   }
 }
 
 @Component
 export struct LumenIconButton {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop iconName: string = '';
   @Prop isEnabled: boolean = true;
   @Prop accessibleLabel: string = '';
+  @Prop hitSize: number = 48;
   action: () => void = () => {};
 
   private tokens(): LumenThemeTokens {
@@ -83,17 +92,18 @@ export struct LumenIconButton {
       })
     }
     .enabled(this.isEnabled)
-    .width(48)
-    .height(48)
+    .width(Math.max(44, this.hitSize))
+    .height(Math.max(44, this.hitSize))
     .borderRadius(LUMEN_METRICS.radiusSm)
     .backgroundColor(Color.Transparent)
-    .accessibilityText(this.accessibleLabel === '' ? this.iconName : this.accessibleLabel)
+    .accessibilityText(lumenText(this.accessibleLabel === '' ? this.iconName : this.accessibleLabel, this.language))
     .onClick(() => this.action())
   }
 }
 
 @Component
 export struct LumenToolbarActionButton {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop iconName: string = '';
   @Prop label: string = '';
@@ -112,7 +122,7 @@ export struct LumenToolbarActionButton {
           iconSize: 22,
           color: this.primary ? this.tokens().accentText : this.tokens().icon
         })
-        Text(this.label)
+        Text(lumenText(this.label, this.language))
           .fontSize(LUMEN_METRICS.fontMd)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.primary ? this.tokens().accentText : this.tokens().textPrimary)

@@ -158,12 +158,12 @@ export class WorkflowExecutionRuntimeService {
     if (checkpointJson !== '') {
       try {
         const restored = JSON.parse(checkpointJson) as EngineCheckpointState;
-        const belongsToCurrentJob = restored.outputDirectory !== undefined &&
-          restored.outputDirectory !== '' && restored.algorithm === envelope.task.workflowKind &&
+        const belongsToCurrentJob =
+          WorkflowExecutionRuntimeService.isOwnedAttemptDirectory(context, envelope.job.jobId, restored.outputDirectory) &&
+          restored.algorithm === envelope.task.workflowKind &&
           restored.detail === LOCAL_RASTER_CHECKPOINT_VERSION &&
-          restored.outputDirectory.indexOf(
-            `${context.filesDir}/${OUTPUT_DIRECTORY_NAME}/${envelope.job.jobId}-attempt-`
-          ) === 0;
+          Number.isSafeInteger(restored.width) && restored.width >= 0 &&
+          Number.isSafeInteger(restored.height) && restored.height >= 0;
         if (belongsToCurrentJob) {
           WorkflowExecutionRuntimeService.ensureDirectory(restored.outputDirectory);
           return restored;
@@ -241,7 +241,7 @@ export class WorkflowExecutionRuntimeService {
       throw new WorkflowExecutionError('JOB_STATE_MISSING', '处理作业状态文件不存在', false);
     }
     if (job.status === 'cancel-requested') {
-      WorkflowExecutionRuntimeService.cleanupDirectory(outputDirectory);
+      WorkflowExecutionRuntimeService.cleanupDirectory(context, jobId, outputDirectory);
       throw new WorkflowStopSignal(WorkflowJobService.acknowledgeCancelled(context, jobId));
     }
     if (job.status === 'pause-requested') {
@@ -373,8 +373,17 @@ export class WorkflowExecutionRuntimeService {
     }
   }
 
-  static cleanupDirectory(path: string): void {
-    if (path === '' || !fileIo.accessSync(path)) {
+  /** 只接受该 job 的平铺 attempt 目录；checkpoint 属于持久化输入，不能仅用前缀信任。 */
+  static isOwnedAttemptDirectory(context: common.Context, jobId: string, path: string): boolean {
+    if (typeof path !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(jobId)) return false;
+    const prefix = `${context.filesDir}/${OUTPUT_DIRECTORY_NAME}/${jobId}-attempt-`;
+    if (!path.startsWith(prefix)) return false;
+    const attempt = path.substring(prefix.length);
+    return /^[1-9][0-9]*$/.test(attempt) && Number.isSafeInteger(Number(attempt));
+  }
+
+  static cleanupDirectory(context: common.Context, jobId: string, path: string): void {
+    if (!WorkflowExecutionRuntimeService.isOwnedAttemptDirectory(context, jobId, path) || !fileIo.accessSync(path)) {
       return;
     }
     try {

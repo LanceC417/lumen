@@ -20,7 +20,7 @@ export class ProjectHistoryRepositoryService {
   static save(context: common.Context, projectId: string, snapshots: EditorSession[], cursor: number): void {
     ProjectHistoryRepositoryService.assertProjectId(projectId);
     ProjectHistoryRepositoryService.ensureDirectory(context);
-    if (snapshots.length === 0 || cursor < 0 || cursor >= snapshots.length) {
+    if (snapshots.length === 0 || !Number.isInteger(cursor) || cursor < 0 || cursor >= snapshots.length) {
       throw new Error('撤销历史为空或游标无效');
     }
 
@@ -89,15 +89,20 @@ export class ProjectHistoryRepositoryService {
     const result: string[] = [];
     for (let fileIndex = 0; fileIndex < names.length; fileIndex++) {
       const name = names[fileIndex];
+      if (name.includes(`${HISTORY_FILE_SUFFIX}.`) && name.endsWith('.corrupt')) {
+        // load()隔离的旧历史仍可能恢复独有素材，不能因后缀变化就退出引用保护。
+        throw new Error('存在待恢复历史，暂缓素材回收');
+      }
       if (!name.endsWith(HISTORY_FILE_SUFFIX)) {
         continue;
       }
+      const expectedId = name.substring(0, name.length - HISTORY_FILE_SUFFIX.length);
+      if (expectedId === excludingProjectId) continue;
       const path = `${directory}/${name}`;
       try {
         const parsed = JSON.parse(fileIo.readTextSync(path)) as StoredProjectHistory;
-        if (!ProjectHistoryRepositoryService.isValid(parsed, parsed.projectId) ||
-          (excludingProjectId !== undefined && parsed.projectId === excludingProjectId)) {
-          continue;
+        if (!ProjectHistoryRepositoryService.isValid(parsed, expectedId)) {
+          throw new Error('历史引用结构无效');
         }
         for (let snapshotIndex = 0; snapshotIndex < parsed.snapshots.length; snapshotIndex++) {
           const snapshot = parsed.snapshots[snapshotIndex];
@@ -112,7 +117,8 @@ export class ProjectHistoryRepositoryService {
           }
         }
       } catch (_error) {
-        // 损坏历史不会作为删除依据；主项目仍会独立保护当前引用。
+        // 当前正文不包含全部撤销素材；返回部分结果会把旧像素误判为孤儿资产。
+        throw new Error('历史引用读取不完整，暂缓素材回收');
       }
     }
     return result;
@@ -122,7 +128,7 @@ export class ProjectHistoryRepositoryService {
     if (history === undefined || history === null || history.kind !== LUMEN_HISTORY_FILE_KIND ||
       history.schemaVersion !== LUMEN_HISTORY_SCHEMA_VERSION || history.projectId !== projectId ||
       !Array.isArray(history.snapshots) || history.snapshots.length === 0 || history.snapshots.length > MAX_HISTORY_SNAPSHOTS ||
-      !Number.isFinite(history.cursor) || history.cursor < 0 || history.cursor >= history.snapshots.length) {
+      !Number.isInteger(history.cursor) || history.cursor < 0 || history.cursor >= history.snapshots.length) {
       return false;
     }
     for (let index = 0; index < history.snapshots.length; index++) {

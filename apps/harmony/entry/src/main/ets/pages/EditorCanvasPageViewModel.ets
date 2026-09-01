@@ -137,14 +137,18 @@ export class EditorCanvasPageViewModel {
     for (let index = 0; index < layers.length; index += 1) {
       const layer = layers[index];
       const current = EditorPageQuery.layer(session, layer.id);
-      const source = current === undefined ? layer : current;
+      const committed = current === undefined ? layer : current;
+      const layoutDraft = preview.canvasInteractiveState.draftLayer;
+      const source = preview.interactiveAdjustmentActive && !preview.previewUnadjustedColor &&
+        layoutDraft !== undefined && layoutDraft.id === committed.id &&
+        (preview.interactiveAdjustmentControlId === 'layer-opacity' ||
+          preview.interactiveAdjustmentControlId === 'layer-crop') ? layoutDraft : committed;
       const exactPreview = EditorCanvasPageViewModel.adjustmentPreview(session, preview, source);
       const nextAdjustments = AdjustmentPipelineService.fromLayer(source);
       const photographic = nextAdjustments.toneModelVersion === 2;
       const interactive = preview.interactiveAdjustmentActive &&
         preview.interactiveAdjustmentLayerId === source.id && !preview.previewUnadjustedColor;
-      // Opening/upgrading v2 and non-deferred curve edits also await exact frames.
-      // Keep only a same-source completed frame; neutral reset/compare must show base.
+      // 打开/升级 v2 后也需等待精确帧；只能保留同源的已完成帧，重置和对比必须显示原片。
       const retainPhotographicPreview = photographic && !preview.previewUnadjustedColor &&
         !AdjustmentPipelineService.isNeutral(source);
       const transitionPreview = interactive || retainPhotographicPreview

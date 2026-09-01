@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { LumenLocalRepairNumberId } from '../components/LumenLocalRepairDialog';
 import { EditorSession } from '../models/EditorSession';
+import { editorBrushPressure } from '../services/editor/EditorInputPolicy';
 import {
   editorToolImagePoint,
   EditorToolViewportPresentation,
@@ -176,7 +177,7 @@ export class LocalRepairToolController {
       }
       return;
     }
-    const pressure = touch.pressure === undefined || touch.pressure <= 0 ? 1 : Math.min(1, touch.pressure);
+    const pressure = editorBrushPressure(touch.pressure);
     const point: LocalRepairPointInput = { x: mappedPoint.x, y: mappedPoint.y, pressure };
     if (bridge.state.localRepairPickingSource && event.type === TouchType.Down) {
       bridge.state.localRepairSourceX = point.x;

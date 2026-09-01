@@ -81,7 +81,7 @@ interface SmokeSummary {
 /**
  * 显式开发自检：只生成数学夹具并走真实导入、任务、执行器、编码和交付边界。
  * 不改变发布门禁、不伪造验收记录、不清理或覆盖任何既有项目/素材。
- * 每次新建独立目录和带 [开发验证] 名称的项目，成功仅表示小图功能冒烟通过。
+ * 每次新建独立目录和带「示例」名称的项目，成功仅表示小图功能冒烟通过。
  */
 export class WorkflowNativeSmokeService {
   private static running: boolean = false;
@@ -112,6 +112,15 @@ export class WorkflowNativeSmokeService {
       { id: 'timelapse-png', kind: 'timelapse', frameCount: 12, video: false },
       { id: 'timelapse-mp4', kind: 'timelapse', frameCount: 12, video: true }
     ];
+  }
+
+  private static sampleProjectName(caseId: string, directory: string): string {
+    const names: Record<string, string> = {
+      'hdr': '曝光融合', 'focus': '景深合成', 'denoise': '降噪堆栈', 'long-exposure': '长曝光',
+      'remove-people': '去除路人', 'light-trails': '光轨合成', 'panorama': '全景拼接',
+      'galaxy': '银河堆栈与缩星', 'timelapse-png': '延时照片序列', 'timelapse-mp4': '延时视频'
+    };
+    return `示例 · ${names[caseId] ?? '风光创作'} · ${directory.substring(directory.length - 8)}`;
   }
 
   private static async run(context: common.Context, caseId: string): Promise<void> {
@@ -169,7 +178,7 @@ export class WorkflowNativeSmokeService {
           createWorkflowSmokePixels(smokeCase.kind, index, WIDTH, HEIGHT), WIDTH, HEIGHT, 'sRGB');
         uris.push(path);
       }
-      const projectName = `[开发验证] ${smokeCase.id} · ${directory.substring(directory.length - 8)}`;
+      const projectName = WorkflowNativeSmokeService.sampleProjectName(smokeCase.id, directory);
       const asset = await ImportService.createManagedAsset(uris[0], `${projectName}.png`);
       const session = EditorSessionService.createSessionFromAsset(asset);
       session.document.projectName = projectName;

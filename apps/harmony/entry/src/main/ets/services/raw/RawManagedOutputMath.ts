@@ -16,7 +16,8 @@ function normalizePath(path: string): string {
   while (normalized.indexOf('//') >= 0) {
     normalized = normalized.replace(/\/\//g, '/');
   }
-  return normalized;
+  // filesDir/. 与 filesDir 指向同一位置；必须先折叠当前目录，才能拒绝根目录别名。
+  return normalized.split('/').filter((segment: string): boolean => segment !== '.').join('/');
 }
 
 function containsParentTraversal(path: string): boolean {

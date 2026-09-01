@@ -11,6 +11,11 @@ export interface MultiBandBlendOptions {
   maximumBytes?: number;
 }
 
+export interface MultiBandBlendControl {
+  // 检查点仅用于中止纯计算，不改变卷积次序、金字塔层数或像素结果。
+  checkpoint: () => void;
+}
+
 export interface MultiBandStripePlan {
   coreRows: number;
   haloRows: number;
@@ -64,19 +69,31 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
 }
 
-function toFloatRgba(source: Uint8Array, width: number, height: number): FloatRaster {
+function checkCancellation(control: MultiBandBlendControl | undefined): void {
+  if (control !== undefined) control.checkpoint();
+}
+
+function toFloatRgba(source: Uint8Array, width: number, height: number,
+  control: MultiBandBlendControl | undefined): FloatRaster {
   if (width <= 0 || height <= 0 || source.length !== width * height * 4) {
     throw new RangeError('Multi-band RGBA dimensions are invalid');
   }
   const pixels = new Float32Array(source.length);
-  for (let index = 0; index < source.length; index += 1) pixels[index] = source[index] / 255;
+  for (let index = 0; index < source.length; index += 1) {
+    if (index % 4096 === 0) checkCancellation(control);
+    pixels[index] = source[index] / 255;
+  }
   return { pixels, width, height, channels: 4 };
 }
 
-function toFloatMask(source: Uint8Array, width: number, height: number): FloatRaster {
+function toFloatMask(source: Uint8Array, width: number, height: number,
+  control: MultiBandBlendControl | undefined): FloatRaster {
   if (source.length !== width * height) throw new RangeError('Multi-band mask dimensions are invalid');
   const pixels = new Float32Array(source.length);
-  for (let index = 0; index < source.length; index += 1) pixels[index] = source[index] / 255;
+  for (let index = 0; index < source.length; index += 1) {
+    if (index % 4096 === 0) checkCancellation(control);
+    pixels[index] = source[index] / 255;
+  }
   return { pixels, width, height, channels: 1 };
 }
 
@@ -97,13 +114,14 @@ function sample(source: FloatRaster, x: number, y: number, channel: number): num
 }
 
 /** 5-tap Gaussian 后二分采样，避免直接 2×2 平均产生金字塔混叠。 */
-function reduce(source: FloatRaster): FloatRaster {
+function reduce(source: FloatRaster, control: MultiBandBlendControl | undefined): FloatRaster {
   const width = Math.max(1, Math.ceil(source.width / 2));
   const height = Math.max(1, Math.ceil(source.height / 2));
   const pixels = new Float32Array(width * height * source.channels);
   const kernel = [1, 4, 6, 4, 1];
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
+      if (x % 128 === 0) checkCancellation(control);
       for (let channel = 0; channel < source.channels; channel += 1) {
         let sum = 0;
         let weightSum = 0;
@@ -121,10 +139,12 @@ function reduce(source: FloatRaster): FloatRaster {
   return { pixels, width, height, channels: source.channels };
 }
 
-function expand(source: FloatRaster, width: number, height: number): FloatRaster {
+function expand(source: FloatRaster, width: number, height: number,
+  control: MultiBandBlendControl | undefined): FloatRaster {
   const pixels = new Float32Array(width * height * source.channels);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
+      if (x % 128 === 0) checkCancellation(control);
       for (let channel = 0; channel < source.channels; channel += 1) {
         pixels[(y * width + x) * source.channels + channel] = sample(
           // reduce 在偶数网格采样；固定 2× 逆采样不能随奇数尺寸或条带边界漂移。
@@ -136,22 +156,24 @@ function expand(source: FloatRaster, width: number, height: number): FloatRaster
   return { pixels, width, height, channels: source.channels };
 }
 
-function gaussianPyramid(source: FloatRaster, requestedLevels: number): FloatRaster[] {
+function gaussianPyramid(source: FloatRaster, requestedLevels: number,
+  control: MultiBandBlendControl | undefined): FloatRaster[] {
   const levels: FloatRaster[] = [source];
   while (levels.length < requestedLevels &&
     Math.min(levels[levels.length - 1].width, levels[levels.length - 1].height) >= 8) {
-    levels.push(reduce(levels[levels.length - 1]));
+    levels.push(reduce(levels[levels.length - 1], control));
   }
   return levels;
 }
 
-function laplacianPyramid(gaussian: FloatRaster[]): FloatRaster[] {
+function laplacianPyramid(gaussian: FloatRaster[], control: MultiBandBlendControl | undefined): FloatRaster[] {
   const result: FloatRaster[] = [];
   for (let level = 0; level < gaussian.length - 1; level += 1) {
     const current = gaussian[level];
-    const expanded = expand(gaussian[level + 1], current.width, current.height);
+    const expanded = expand(gaussian[level + 1], current.width, current.height, control);
     const pixels = new Float32Array(current.pixels.length);
     for (let index = 0; index < pixels.length; index += 1) {
+      if (index % 4096 === 0) checkCancellation(control);
       pixels[index] = current.pixels[index] - expanded.pixels[index];
     }
     result.push({ pixels, width: current.width, height: current.height, channels: current.channels });
@@ -161,11 +183,13 @@ function laplacianPyramid(gaussian: FloatRaster[]): FloatRaster[] {
   return result;
 }
 
-function blendLevels(left: FloatRaster[], right: FloatRaster[], masks: FloatRaster[]): FloatRaster[] {
+function blendLevels(left: FloatRaster[], right: FloatRaster[], masks: FloatRaster[],
+  control: MultiBandBlendControl | undefined): FloatRaster[] {
   const result: FloatRaster[] = [];
   for (let level = 0; level < left.length; level += 1) {
     const pixels = new Float32Array(left[level].pixels.length);
     for (let pixel = 0; pixel < left[level].width * left[level].height; pixel += 1) {
+      if (pixel % 1024 === 0) checkCancellation(control);
       const weight = clamp(masks[level].pixels[pixel], 0, 1);
       for (let channel = 0; channel < 4; channel += 1) {
         const offset = pixel * 4 + channel;
@@ -177,12 +201,13 @@ function blendLevels(left: FloatRaster[], right: FloatRaster[], masks: FloatRast
   return result;
 }
 
-function reconstruct(levels: FloatRaster[]): FloatRaster {
+function reconstruct(levels: FloatRaster[], control: MultiBandBlendControl | undefined): FloatRaster {
   let current = levels[levels.length - 1];
   for (let level = levels.length - 2; level >= 0; level -= 1) {
-    const expanded = expand(current, levels[level].width, levels[level].height);
+    const expanded = expand(current, levels[level].width, levels[level].height, control);
     const pixels = new Float32Array(levels[level].pixels.length);
     for (let index = 0; index < pixels.length; index += 1) {
+      if (index % 4096 === 0) checkCancellation(control);
       pixels[index] = levels[level].pixels[index] + expanded.pixels[index];
     }
     current = { pixels, width: levels[level].width, height: levels[level].height, channels: 4 };
@@ -195,7 +220,7 @@ function reconstruct(levels: FloatRaster[]): FloatRaster {
  * maximumPixels 是硬内存门禁，禁止整张超大全景一次进入浮点金字塔。
  */
 export function blendRgbaMultiBand(left: Uint8Array, right: Uint8Array, mask: Uint8Array,
-  width: number, height: number, options?: MultiBandBlendOptions): Uint8Array {
+  width: number, height: number, options?: MultiBandBlendOptions, control?: MultiBandBlendControl): Uint8Array {
   const maximumPixels = options === undefined ? 2_000_000 : options.maximumPixels;
   if (width * height > maximumPixels) throw new RangeError('Multi-band tile exceeds its memory budget');
   const requestedLevels = clamp(options === undefined ? 5 : Math.round(options.levels), 2, 8);
@@ -203,15 +228,18 @@ export function blendRgbaMultiBand(left: Uint8Array, right: Uint8Array, mask: Ui
   if (options?.maximumBytes !== undefined && estimatedBytes > options.maximumBytes) {
     throw new RangeError('Multi-band tile exceeds its byte memory budget');
   }
-  const leftGaussian = gaussianPyramid(toFloatRgba(left, width, height), requestedLevels);
-  const rightGaussian = gaussianPyramid(toFloatRgba(right, width, height), leftGaussian.length);
-  const maskGaussian = gaussianPyramid(toFloatMask(mask, width, height), leftGaussian.length);
+  checkCancellation(control);
+  const leftGaussian = gaussianPyramid(toFloatRgba(left, width, height, control), requestedLevels, control);
+  const rightGaussian = gaussianPyramid(toFloatRgba(right, width, height, control), leftGaussian.length, control);
+  const maskGaussian = gaussianPyramid(toFloatMask(mask, width, height, control), leftGaussian.length, control);
   const reconstructed = reconstruct(blendLevels(
-    laplacianPyramid(leftGaussian), laplacianPyramid(rightGaussian), maskGaussian
-  ));
+    laplacianPyramid(leftGaussian, control), laplacianPyramid(rightGaussian, control), maskGaussian, control
+  ), control);
   const output = new Uint8Array(width * height * 4);
   for (let index = 0; index < output.length; index += 1) {
+    if (index % 4096 === 0) checkCancellation(control);
     output[index] = Math.round(clamp(reconstructed.pixels[index], 0, 1) * 255);
   }
+  checkCancellation(control);
   return output;
 }

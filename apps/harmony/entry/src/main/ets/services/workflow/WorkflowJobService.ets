@@ -99,7 +99,7 @@ export class WorkflowJobService {
   static async prepareJob(context: common.Context, jobId: string): Promise<WorkflowTaskJobBundle> {
     const job = WorkflowJobService.requireJob(context, jobId);
     const task = WorkflowJobService.requireTask(context, job.taskId);
-    if (job.status === 'running' || job.status === 'cancel-requested' || job.status === 'pause-requested' ||
+    if (job.status === 'validating' || job.status === 'running' || job.status === 'cancel-requested' || job.status === 'pause-requested' ||
       job.status === 'succeeded' || job.status === 'cancelled') {
       throw new Error('当前任务状态不能重新校验');
     }
@@ -109,7 +109,24 @@ export class WorkflowJobService {
     job.progress = WorkflowJobService.progress('validate', 0, 1, '正在校验本地素材');
     WorkflowJobService.writeJob(context, job);
 
-    const assetSet = await AssetSetRepositoryService.revalidate(context, task.assetSetId);
+    let assetSet: AssetSet | undefined;
+    try {
+      assetSet = await AssetSetRepositoryService.revalidate(context, task.assetSetId);
+    } catch (error) {
+      // 异步读取失败时也要留下可恢复状态；已经持久化的取消意图优先于迟到的失败。
+      const latestJob = WorkflowJobService.requireJob(context, jobId);
+      if (latestJob.status !== 'validating') {
+        return { task: WorkflowJobService.copyTask(task), job: latestJob };
+      }
+      WorkflowJobService.failJob(context, jobId, 'INPUT_REVALIDATION_FAILED',
+        '素材重新校验失败，请检查存储与素材后重试', true);
+      throw error as Error;
+    }
+    // 校验期间用户可能已取消。禁止用 await 之前的快照把 cancelled 覆盖回 ready。
+    const latestJob = WorkflowJobService.requireJob(context, jobId);
+    if (latestJob.status !== 'validating') {
+      return { task: WorkflowJobService.copyTask(task), job: latestJob };
+    }
     const diagnostics = WorkflowJobService.validateTask(task, assetSet);
     task.diagnostics = diagnostics;
     task.updatedAt = new Date().toISOString();

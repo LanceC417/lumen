@@ -1,9 +1,11 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenIcon } from './LumenIcon';
 
 /** Compact stage-five actions in the existing inspector, not another editor navigation level. */
 @Component
 export struct LumenWorkflowTakeoverPanel {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop title: string = '风光结果';
   @Prop guidance: string = '';
@@ -25,7 +27,7 @@ export struct LumenWorkflowTakeoverPanel {
 
   @Builder
   private action(label: string, callback: () => void, emphasized: boolean = false) {
-    Button(label).layoutWeight(1).height(38).padding({ left: 9, right: 9 })
+    Button(lumenText(label, this.language)).layoutWeight(1).height(38).padding({ left: 9, right: 9 })
       .fontSize(LUMEN_METRICS.fontXs)
       .fontColor(emphasized ? this.tokens().accent : this.tokens().textSecondary)
       .backgroundColor(emphasized ? this.tokens().warningBg : this.tokens().control)
@@ -36,20 +38,20 @@ export struct LumenWorkflowTakeoverPanel {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
         LumenIcon({ name: 'layers', iconSize: 17, color: this.tokens().accent })
-        Text('风光结果 · 精调').layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText('风光结果 · 精调', this.language)).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
           .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-        Text(this.expanded ? '收起' : '展开').fontSize(10).fontColor(this.tokens().textTertiary)
+        Text(lumenText(this.expanded ? '收起' : '展开', this.language)).fontSize(10).fontColor(this.tokens().textTertiary)
         LumenIcon({ name: this.expanded ? 'up' : 'down', iconSize: 14, color: this.tokens().icon })
       }.width('100%').constraintSize({ minHeight: 28 })
-        .accessibilityText(`风光结果精调，${this.expanded ? '收起操作' : '展开操作'}`)
+        .accessibilityText(lumenText(`风光结果精调，${this.expanded ? '收起操作' : '展开操作'}`, this.language))
         .onClick(() => { this.expanded = !this.expanded; })
       if (this.expanded) {
         Column({ space: 5 }) {
-          Text('第 5 步 · 精调与导出').fontSize(10).fontColor(this.tokens().accent)
-          Text(this.title).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+          Text(lumenText('第 5 步 · 精调与导出', this.language)).fontSize(10).fontColor(this.tokens().accent)
+          Text(lumenText(this.title, this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
           if (this.guidance !== '') {
-            Text(this.guidance).width('100%').fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(this.guidance, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textTertiary).lineHeight(18)
           }
         }.width('100%').alignItems(HorizontalAlign.Start)
@@ -73,7 +75,7 @@ export struct LumenWorkflowTakeoverPanel {
           this.action('重新打开配方', this.onReopenRecipe)
           this.action('查看工作台', this.onOpenWorkbench)
         }.width('100%')
-        Text(this.busy ? '当前像素操作尚未结束，请稍候。' : '编辑与撤销沿用当前项目；完成后使用顶部导出。')
+        Text(lumenText(this.busy ? '当前像素操作尚未结束，请稍候。' : '编辑与撤销沿用当前项目；完成后使用顶部导出。', this.language))
           .width('100%').fontSize(10).fontColor(this.tokens().textTertiary).lineHeight(17)
       }
     }.width('100%').padding(13).alignItems(HorizontalAlign.Start).borderRadius(12)

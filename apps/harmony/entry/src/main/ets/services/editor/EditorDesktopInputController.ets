@@ -1,5 +1,6 @@
 import { DesktopAxisMotion, resolveDesktopAxisMotion } from './DesktopInputMath';
 import { EditorDesktopModifierState } from './EditorKeyboardController';
+import { desktopEditorInputEnabled } from './EditorInputPolicy';
 
 export type EditorMouseInputAction = 'none' | 'show-hint' | 'pan-start' | 'pan-update' | 'pan-end';
 
@@ -34,10 +35,12 @@ export class EditorDesktopInputController {
   }
 
   setModifiers(value: EditorDesktopModifierState): void {
+    if (!desktopEditorInputEnabled()) return;
     this.modifierState = { control: value.control, meta: value.meta, shift: value.shift };
   }
 
   setSpacePressed(value: boolean): void {
+    if (!desktopEditorInputEnabled()) return;
     this.spacePressed = value;
   }
 
@@ -64,6 +67,7 @@ export class EditorDesktopInputController {
   }
 
   resolveAxis(event: AxisEvent, blocked: boolean): DesktopAxisMotion | undefined {
+    if (!desktopEditorInputEnabled()) return undefined;
     if (event.action === AxisAction.BEGIN || event.action === AxisAction.END ||
       event.action === AxisAction.CANCEL) {
       this.axisLastPinchScale = 1;
@@ -90,6 +94,9 @@ export class EditorDesktopInputController {
   }
 
   resolveMouse(event: MouseEvent): EditorMouseInputResolution {
+    if (!desktopEditorInputEnabled()) {
+      return { action: 'none', deltaX: 0, deltaY: 0, consume: false };
+    }
     if (event.action === MouseAction.Hover && !this.inputHintShown) {
       this.inputHintShown = true;
       return { action: 'show-hint', deltaX: 0, deltaY: 0, consume: false };

@@ -222,9 +222,13 @@ export class LayerParameterSyncService {
         targetAdjustments.rgbCurves = LayerParameterSyncService.copyRgbCurves(sourceAdjustments.rgbCurves);
       }
       if (selection.hsl) {
+        // HSL 数值与低色度处理版本作为完整组同步；不影响未选择的明暗和空间引擎。
+        targetAdjustments.hslModelVersion = sourceAdjustments.hslModelVersion === 2 ? 2 : 1;
         targetAdjustments.hsl = LayerParameterSyncService.copyHsl(sourceAdjustments.hsl);
       }
       if (selection.landscapeDetail) {
+        // 此分组包含全部空间参数，版本必须随配方一起复制，不能用目标引擎解释源数值。
+        targetAdjustments.spatialModelVersion = sourceAdjustments.spatialModelVersion === 2 ? 2 : 1;
         targetAdjustments.texture = sourceAdjustments.texture;
         targetAdjustments.clarity = sourceAdjustments.clarity;
         targetAdjustments.dehaze = sourceAdjustments.dehaze;

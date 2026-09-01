@@ -31,6 +31,9 @@ export class CommerceProviderUnavailableError extends Error {
   }
 }
 
+/** 仅供适配器的固定凭据校验文案使用；未知系统异常不得作为 401 原文发送给客户端。 */
+export class CommerceEvidenceError extends Error {}
+
 /** 本地开发默认失败关闭，避免未配置商业凭据时意外签发 Pro。 */
 export class UnconfiguredCommerceVerificationProvider implements CommerceVerificationProvider {
   async verifyHuaweiIdentity(_evidence: HuaweiIdentityEvidence): Promise<VerifiedHuaweiIdentity> {

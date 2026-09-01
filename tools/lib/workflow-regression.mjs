@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 export const REQUIRED_WORKFLOW_KINDS = [
@@ -45,8 +45,20 @@ function metricError(kind, metrics) {
 }
 
 async function sha256(path) {
-  const bytes = await readFile(path);
-  return createHash('sha256').update(bytes).digest('hex');
+  // 32F TIFF 与视频可能达到数 GB，校验摘要不能再次把整份导出结果装入 Node 内存。
+  const digest = createHash('sha256');
+  const file = await open(path, 'r');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  try {
+    while (true) {
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      digest.update(buffer.subarray(0, bytesRead));
+    }
+    return digest.digest('hex');
+  } finally {
+    await file.close();
+  }
 }
 
 /** 生成不会被误判为已通过的七类工作流草稿，所有实测字段都必须由真机运行补齐。 */

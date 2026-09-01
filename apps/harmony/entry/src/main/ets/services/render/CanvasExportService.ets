@@ -11,6 +11,7 @@ import {
 } from '../../models/CanvasExportContracts';
 import { EditorLayer, EditorSession } from '../../models/EditorSession';
 import { AdjustmentPipelineService } from './AdjustmentPipelineService';
+import { photographicSpatialScale } from './PhotographicSpatialMath';
 import { Tiff16Encoder } from './Tiff16Encoder';
 import { Tiff16Metadata } from './Tiff16Layout';
 import { describeExportPrecision, ExportPrecisionDescriptor } from './ExportPrecisionMath';
@@ -99,6 +100,7 @@ interface DecodedLayer {
   pixels: Uint8Array;
   width: number;
   height: number;
+  spatialScale: number;
   sourceRect: LogicalRect;
   mask?: DecodedMask;
   maskInverted: boolean;
@@ -712,7 +714,7 @@ export class CanvasExportService {
         message: `正在合成 ${layer.name}`
       });
       await CanvasExportService.applyToneAdjustments(
-        decoded.pixels, decoded.width, decoded.height, layer, state.isCancelled
+        decoded.pixels, decoded.width, decoded.height, layer, state.isCancelled, decoded.spatialScale
       );
       const layerAlpha: Uint8Array = await CanvasExportService.compositeLayer(
         target,
@@ -896,6 +898,7 @@ export class CanvasExportService {
         pixels: new Uint8Array(buffer),
         width: decodedInfo.size.width,
         height: decodedInfo.size.height,
+        spatialScale: photographicSpatialScale(decodedInfo.size.width, decodedInfo.size.height),
         sourceRect,
         mask: CanvasExportService.maskForLayer(layer, maskCache),
         maskInverted: layer.maskInverted === true,
@@ -953,8 +956,11 @@ export class CanvasExportService {
           continue;
         }
 
-        const sourceX = normalizedX * (decoded.width - 1);
-        const sourceY = normalizedY * (decoded.height - 1);
+        // sourceRect 描述图像外边界；目标已按像素中心取样，必须映回源中心坐标。
+        // 使用 (width - 1) 会让原尺寸无变换图也向内插值近半个像素，抹平纹理。
+        // 先限制连续坐标再计算混合权重：边界复制最近像素，不能产生负权重。
+        const sourceX = Math.max(0, Math.min(decoded.width - 1, normalizedX * decoded.width - 0.5));
+        const sourceY = Math.max(0, Math.min(decoded.height - 1, normalizedY * decoded.height - 0.5));
         const left = Math.max(0, Math.min(decoded.width - 1, Math.floor(sourceX)));
         const top = Math.max(0, Math.min(decoded.height - 1, Math.floor(sourceY)));
         const right = Math.min(decoded.width - 1, left + 1);
@@ -965,36 +971,6 @@ export class CanvasExportService {
         const topRightOffset = (top * decoded.width + right) * 4;
         const bottomLeftOffset = (bottom * decoded.width + left) * 4;
         const bottomRightOffset = (bottom * decoded.width + right) * 4;
-        const sourceRed = CanvasExportService.interpolateChannel(
-          decoded.pixels,
-          topLeftOffset,
-          topRightOffset,
-          bottomLeftOffset,
-          bottomRightOffset,
-          0,
-          xMix,
-          yMix
-        );
-        const sourceGreen = CanvasExportService.interpolateChannel(
-          decoded.pixels,
-          topLeftOffset,
-          topRightOffset,
-          bottomLeftOffset,
-          bottomRightOffset,
-          1,
-          xMix,
-          yMix
-        );
-        const sourceBlue = CanvasExportService.interpolateChannel(
-          decoded.pixels,
-          topLeftOffset,
-          topRightOffset,
-          bottomLeftOffset,
-          bottomRightOffset,
-          2,
-          xMix,
-          yMix
-        );
         let sourceAlpha = CanvasExportService.interpolateChannel(
           decoded.pixels,
           topLeftOffset,
@@ -1005,13 +981,50 @@ export class CanvasExportService {
           xMix,
           yMix
         );
+        if (sourceAlpha <= 0) {
+          continue;
+        }
+        const sourceRed = CanvasExportService.interpolateChannel(
+          decoded.pixels,
+          topLeftOffset,
+          topRightOffset,
+          bottomLeftOffset,
+          bottomRightOffset,
+          0,
+          xMix,
+          yMix,
+          sourceAlpha
+        );
+        const sourceGreen = CanvasExportService.interpolateChannel(
+          decoded.pixels,
+          topLeftOffset,
+          topRightOffset,
+          bottomLeftOffset,
+          bottomRightOffset,
+          1,
+          xMix,
+          yMix,
+          sourceAlpha
+        );
+        const sourceBlue = CanvasExportService.interpolateChannel(
+          decoded.pixels,
+          topLeftOffset,
+          topRightOffset,
+          bottomLeftOffset,
+          bottomRightOffset,
+          2,
+          xMix,
+          yMix,
+          sourceAlpha
+        );
         if (decoded.mask !== undefined) {
+          // 蒙版共享精调预览的“首尾像素中心为 0/1”合同，不将图像外边界直接传入。
           let maskCoverage = sampleMaskBilinear(
             decoded.mask.coverage,
             decoded.mask.width,
             decoded.mask.height,
-            normalizedX,
-            normalizedY
+            decoded.width <= 1 ? 0 : sourceX / (decoded.width - 1),
+            decoded.height <= 1 ? 0 : sourceY / (decoded.height - 1)
           );
           maskCoverage = resolveMaskCoverage(maskCoverage, decoded.maskInverted, decoded.maskDensity);
           sourceAlpha *= maskCoverage / 255;
@@ -1118,6 +1131,7 @@ export class CanvasExportService {
         pixels: result.pixels,
         width: result.width,
         height: result.height,
+        spatialScale: decoded.spatialScale,
         sourceRect: CanvasExportService.fitRect(LOGICAL_WIDTH, LOGICAL_HEIGHT, result.width / result.height),
         mask: mappedMask,
         maskInverted: decoded.maskInverted,
@@ -1140,13 +1154,23 @@ export class CanvasExportService {
     bottomRightOffset: number,
     channel: number,
     xMix: number,
-    yMix: number
+    yMix: number,
+    sourceAlpha: number = 255
   ): number {
-    const topValue = pixels[topLeftOffset + channel] +
-      (pixels[topRightOffset + channel] - pixels[topLeftOffset + channel]) * xMix;
-    const bottomValue = pixels[bottomLeftOffset + channel] +
-      (pixels[bottomRightOffset + channel] - pixels[bottomLeftOffset + channel]) * xMix;
-    return topValue + (bottomValue - topValue) * yMix;
+    // RGBA 缓冲是直通色；重采样必须先按覆盖率预乘，插值后再除以目标 alpha。
+    // 否则透明像素中的任意隐藏 RGB 会渗入可见边缘；不透明像素仍是普通双线性。
+    // 使用非负权重累加、最后才反预乘，避免极小 alpha 放大中间值后相减失精度。
+    const covered = channel !== 3 && sourceAlpha < 255;
+    const topLeft = pixels[topLeftOffset + channel] * (covered ? pixels[topLeftOffset + 3] : 1);
+    const topRight = pixels[topRightOffset + channel] * (covered ? pixels[topRightOffset + 3] : 1);
+    const bottomLeft = pixels[bottomLeftOffset + channel] *
+      (covered ? pixels[bottomLeftOffset + 3] : 1);
+    const bottomRight = pixels[bottomRightOffset + channel] *
+      (covered ? pixels[bottomRightOffset + 3] : 1);
+    const topValue = topLeft * (1 - xMix) + topRight * xMix;
+    const bottomValue = bottomLeft * (1 - xMix) + bottomRight * xMix;
+    const value = topValue * (1 - yMix) + bottomValue * yMix;
+    return covered ? value / sourceAlpha : value;
   }
 
   private static blendPixel(
@@ -1196,7 +1220,10 @@ export class CanvasExportService {
       const blended = nonSeparable === undefined
         ? CanvasExportService.blendChannel(destinationValue, sourceValue, mode)
         : nonSeparable[channel];
-      const premultiplied = blended * sourceAlpha + destinationValue * destinationAlpha * (1 - sourceAlpha);
+      // 混合函数只作用于背景实际覆盖的部分；未覆盖背景的部分必须保留源色。
+      // 这是 source-over 的覆盖公式，不是更换混合色彩空间；normal/不透明背景结果保持不变。
+      const mixedSource = sourceValue * (1 - destinationAlpha) + blended * destinationAlpha;
+      const premultiplied = mixedSource * sourceAlpha + destinationValue * destinationAlpha * (1 - sourceAlpha);
       target[targetOffset + channel] = CanvasExportService.clampChannel(premultiplied / outputAlpha);
     }
     target[targetOffset + 3] = CanvasExportService.clampChannel(outputAlpha * 255);
@@ -1277,14 +1304,15 @@ export class CanvasExportService {
     width: number,
     height: number,
     layer: EditorLayer,
-    isCancelled: () => boolean = (): boolean => false
+    isCancelled: () => boolean = (): boolean => false,
+    spatialScale: number = photographicSpatialScale(width, height)
   ): Promise<void> {
     await AdjustmentPipelineService.applyToPixels(
       pixels,
       width,
       height,
       layer,
-      (): void => CanvasExportService.assertNotCancelled(isCancelled)
+      (): void => CanvasExportService.assertNotCancelled(isCancelled), true, { spatialScale }
     );
     CanvasExportService.assertNotCancelled(isCancelled);
   }
@@ -1327,13 +1355,8 @@ export class CanvasExportService {
       for (let x = 0; x < width; x += 1) {
         let maskedOpacity = opacity;
         if (mask !== undefined) {
-          let maskCoverage = sampleMaskBilinear(
-            mask.coverage,
-            mask.width,
-            mask.height,
-            (x + 0.5) / width,
-            (y + 0.5) / height
-          );
+          // 与背景 alpha / 调整图层使用同一映射，避免上层裁切和实际可见覆盖率错位。
+          let maskCoverage = CanvasExportService.sampleFullCanvasMask(mask, x, y, width, height);
           maskCoverage = resolveMaskCoverage(maskCoverage, maskInverted, maskDensity);
           maskedOpacity *= maskCoverage / 255;
         }
@@ -1397,6 +1420,7 @@ export class CanvasExportService {
     if (amountPercent <= 0 || width <= 0 || height <= 0) {
       return;
     }
+    CanvasExportService.assertNotCancelled(isCancelled);
     const amount = Math.max(0, Math.min(100, amountPercent)) / 100 * 1.5;
     let previous = CanvasExportService.copyPixelRow(pixels, width, 0);
     let current = CanvasExportService.copyPixelRow(pixels, width, 0);
@@ -1406,13 +1430,23 @@ export class CanvasExportService {
         const left = Math.max(0, x - 1);
         const right = Math.min(width - 1, x + 1);
         const outputOffset = (y * width + x) * 4;
+        // 透明隐藏 RGB 不代表可见图像，不能参与邻域或被输出锐化改写。
+        if (current[x * 4 + 3] === 0) continue;
+        const alphaWeight = previous[left * 4 + 3] + 2 * previous[x * 4 + 3] + previous[right * 4 + 3] +
+          2 * current[left * 4 + 3] + 4 * current[x * 4 + 3] + 2 * current[right * 4 + 3] +
+          next[left * 4 + 3] + 2 * next[x * 4 + 3] + next[right * 4 + 3];
         for (let channel = 0; channel < 3; channel += 1) {
           const center = current[x * 4 + channel];
+          // 正权重按覆盖率归一化；全不透明时严格退化为原有 1/2/1 高斯核，不换旧输出外观。
           const blur = (
-            previous[left * 4 + channel] + 2 * previous[x * 4 + channel] + previous[right * 4 + channel] +
-            2 * current[left * 4 + channel] + 4 * center + 2 * current[right * 4 + channel] +
-            next[left * 4 + channel] + 2 * next[x * 4 + channel] + next[right * 4 + channel]
-          ) / 16;
+            previous[left * 4 + channel] * previous[left * 4 + 3] +
+            2 * previous[x * 4 + channel] * previous[x * 4 + 3] +
+            previous[right * 4 + channel] * previous[right * 4 + 3] +
+            2 * current[left * 4 + channel] * current[left * 4 + 3] +
+            4 * center * current[x * 4 + 3] + 2 * current[right * 4 + channel] * current[right * 4 + 3] +
+            next[left * 4 + channel] * next[left * 4 + 3] + 2 * next[x * 4 + channel] * next[x * 4 + 3] +
+            next[right * 4 + channel] * next[right * 4 + 3]
+          ) / alphaWeight;
           pixels[outputOffset + channel] = CanvasExportService.clampChannel(center + (center - blur) * amount);
         }
         pixels[outputOffset + 3] = current[x * 4 + 3];
@@ -1890,15 +1924,17 @@ export class CanvasExportService {
   }
 
   private static openSource(uri: string): ImageSourceHandle {
+    let file: fileIo.File | undefined = undefined;
     try {
-      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       const source = image.createImageSource(file.fd);
       if (source !== undefined) {
         return { source, file };
       }
-      fileIo.closeSync(file);
     } catch (_error) {
     }
+    // 解码器构造本身也可能抛错；URI 回退前必须关闭已打开的文件描述符。
+    if (file !== undefined) try { fileIo.closeSync(file); } catch (_error) {}
     const source = image.createImageSource(uri);
     if (source === undefined) {
       throw new CanvasExportError('DECODE_FAILED', '无法打开当前素材');

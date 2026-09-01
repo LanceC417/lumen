@@ -6,11 +6,13 @@ import {
 } from 'node:crypto';
 import {
   CommerceProviderUnavailableError,
+  CommerceEvidenceError,
   type CommerceVerificationProvider,
   type HuaweiIdentityEvidence,
   type VerifiedHarmonyPurchase,
   type VerifiedHuaweiIdentity
 } from './commerceVerification';
+import { readBoundedProviderJson } from './boundedProviderResponse';
 
 const HUAWEI_ACCOUNT_TOKEN_ENDPOINT = 'https://oauth-login.cloud.huawei.com/oauth2/v3/token';
 const MAX_PROVIDER_RESPONSE_BYTES = 64 * 1024;
@@ -48,7 +50,7 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
 
     const userId = readRequiredString(serverClaims, ['sub', 'open_id', 'openId'], '华为账号用户标识');
     if (userId !== evidence.openId) {
-      throw new Error('华为账号返回的用户标识与客户端授权结果不一致');
+      throw new CommerceEvidenceError('华为账号返回的用户标识与客户端授权结果不一致');
     }
 
     // 客户端 ID Token 不承担信任根，只用于确认同一次 nonce 和同一账号，防止证据串包。
@@ -57,7 +59,7 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
     const clientUserId = readRequiredString(clientClaims, ['sub', 'open_id', 'openId'],
       '客户端华为账号用户标识');
     if (clientUserId !== userId) {
-      throw new Error('华为账号授权码与 ID Token 不属于同一用户');
+      throw new CommerceEvidenceError('华为账号授权码与 ID Token 不属于同一用户');
     }
     return { userId };
   }
@@ -68,7 +70,7 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
     const header = decodeJsonSegment(segments[0], 'AppGallery 订阅头');
     const algorithm = readRequiredString(header, ['alg'], 'AppGallery 签名算法');
     if (algorithm !== 'PS256' && algorithm !== 'RS256') {
-      throw new Error('AppGallery 订阅签名算法不受支持');
+      throw new CommerceEvidenceError('AppGallery 订阅签名算法不受支持');
     }
     const signature = decodeBase64Url(segments[2], 'AppGallery 订阅签名');
     const signedBytes = Buffer.from(`${segments[0]}.${segments[1]}`, 'utf8');
@@ -83,7 +85,7 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
         padding: cryptoConstants.RSA_PKCS1_PADDING
       }, signature);
     if (!verified) {
-      throw new Error('AppGallery 订阅签名无效');
+      throw new CommerceEvidenceError('AppGallery 订阅签名无效');
     }
 
     // 只有验签通过后才解析和消费业务载荷，避免让未认证字段进入账号与权益判断。
@@ -91,7 +93,7 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
     const accountBinding = readRequiredString(claims,
       ['applicationUserName', 'accountBinding', 'obfuscatedAccountId'], '订阅账号绑定');
     if (accountBinding !== expectedUserId) {
-      throw new Error('AppGallery 订阅不属于当前登录账号');
+      throw new CommerceEvidenceError('AppGallery 订阅不属于当前登录账号');
     }
     rejectInactiveSubscription(claims);
     return {
@@ -112,9 +114,8 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
     });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
-    let response: Response;
     try {
-      response = await this.fetcher(HUAWEI_ACCOUNT_TOKEN_ENDPOINT, {
+      const response = await this.fetcher(HUAWEI_ACCOUNT_TOKEN_ENDPOINT, {
         method: 'POST',
         redirect: 'error',
         signal: controller.signal,
@@ -124,32 +125,21 @@ export class HuaweiCommerceVerificationProvider implements CommerceVerificationP
         },
         body: form.toString()
       });
-    } catch {
-      throw new CommerceProviderUnavailableError('华为账号服务暂时不可用');
+      if (response.status >= 500) {
+        await response.body?.cancel();
+        throw new CommerceProviderUnavailableError('华为账号服务暂时不可用');
+      }
+      const body = await readBoundedProviderJson(response, controller.signal, MAX_PROVIDER_RESPONSE_BYTES);
+      if (!response.ok) throw new CommerceEvidenceError('华为账号授权码无效或已经使用');
+      return readRequiredString(body, ['id_token'], '华为账号 ID Token');
+    } catch (error) {
+      if (controller.signal.aborted || error instanceof TypeError) {
+        throw new CommerceProviderUnavailableError('华为账号服务暂时不可用');
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
     }
-    if (response.status >= 500) {
-      throw new CommerceProviderUnavailableError('华为账号服务暂时不可用');
-    }
-    const body = await readBoundedJson(response);
-    if (!response.ok) {
-      throw new Error('华为账号授权码无效或已经使用');
-    }
-    return readRequiredString(body, ['id_token'], '华为账号 ID Token');
-  }
-}
-
-async function readBoundedJson(response: Response): Promise<JsonObject> {
-  const text = await response.text();
-  if (Buffer.byteLength(text, 'utf8') > MAX_PROVIDER_RESPONSE_BYTES) {
-    throw new Error('华为账号响应超过安全限制');
-  }
-  try {
-    return requireJsonObject(JSON.parse(text), '华为账号响应');
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith('华为账号响应')) throw error;
-    throw new Error('华为账号响应不是有效 JSON');
   }
 }
 
@@ -161,7 +151,7 @@ function decodeCompactPayload(token: string, label: string): JsonObject {
 function splitCompactToken(token: string, label: string): [string, string, string] {
   const segments = token.split('.');
   if (segments.length !== 3 || segments.some((segment) => segment.length === 0)) {
-    throw new Error(`${label}格式无效`);
+    throw new CommerceEvidenceError(`${label}格式无效`);
   }
   return [segments[0]!, segments[1]!, segments[2]!];
 }
@@ -169,26 +159,26 @@ function splitCompactToken(token: string, label: string): [string, string, strin
 function decodeJsonSegment(segment: string, label: string): JsonObject {
   const bytes = decodeBase64Url(segment, label);
   if (bytes.byteLength > MAX_PROVIDER_RESPONSE_BYTES) {
-    throw new Error(`${label}超过安全限制`);
+    throw new CommerceEvidenceError(`${label}超过安全限制`);
   }
   try {
     return requireJsonObject(JSON.parse(bytes.toString('utf8')), label);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith(label)) throw error;
-    throw new Error(`${label}不是有效 JSON`);
+    throw new CommerceEvidenceError(`${label}不是有效 JSON`);
   }
 }
 
 function decodeBase64Url(value: string, label: string): Buffer {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) {
-    throw new Error(`${label}不是有效 Base64URL`);
+    throw new CommerceEvidenceError(`${label}不是有效 Base64URL`);
   }
   return Buffer.from(value, 'base64url');
 }
 
 function requireJsonObject(value: unknown, label: string): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${label}必须是对象`);
+    throw new CommerceEvidenceError(`${label}必须是对象`);
   }
   return value as JsonObject;
 }
@@ -201,7 +191,7 @@ function readRequiredString(source: JsonObject, keys: string[], label: string): 
       return value.trim();
     }
   }
-  throw new Error(`${label}缺失或无效`);
+  throw new CommerceEvidenceError(`${label}缺失或无效`);
 }
 
 function readRequiredTimestamp(source: JsonObject, keys: string[], label: string): string {
@@ -210,7 +200,7 @@ function readRequiredTimestamp(source: JsonObject, keys: string[], label: string
     const milliseconds = parseTimestamp(value);
     if (milliseconds !== undefined) return new Date(milliseconds).toISOString();
   }
-  throw new Error(`${label}缺失或无效`);
+  throw new CommerceEvidenceError(`${label}缺失或无效`);
 }
 
 function parseTimestamp(value: unknown): number | undefined {
@@ -228,29 +218,29 @@ function validateAudience(value: unknown, expectedClientId: string): void {
   if (value === expectedClientId) return;
   if (Array.isArray(value) && value.every((item) => typeof item === 'string') &&
     value.includes(expectedClientId)) return;
-  throw new Error('华为账号 ID Token 的受众不匹配');
+  throw new CommerceEvidenceError('华为账号 ID Token 的受众不匹配');
 }
 
 function validateFutureExpiration(value: unknown, label: string): void {
   const milliseconds = parseTimestamp(value);
   if (milliseconds === undefined || milliseconds <= Date.now() - 30_000) {
-    throw new Error(`${label}已经过期`);
+    throw new CommerceEvidenceError(`${label}已经过期`);
   }
 }
 
 function validateOptionalNonce(value: unknown, expectedNonce: string): void {
   if (value !== undefined && value !== expectedNonce) {
-    throw new Error('华为账号登录 nonce 校验失败');
+    throw new CommerceEvidenceError('华为账号登录 nonce 校验失败');
   }
 }
 
 function rejectInactiveSubscription(claims: JsonObject): void {
   const value = claims.subscriptionStatus ?? claims.status;
   if (typeof value !== 'string') {
-    throw new Error('AppGallery 订阅状态缺失，拒绝发放权益');
+    throw new CommerceEvidenceError('AppGallery 订阅状态缺失，拒绝发放权益');
   }
   const normalized = value.trim().toLowerCase();
   if (!['active', 'trial', 'grace_period', 'grace-period'].includes(normalized)) {
-    throw new Error('AppGallery 订阅已经失效');
+    throw new CommerceEvidenceError('AppGallery 订阅已经失效');
   }
 }

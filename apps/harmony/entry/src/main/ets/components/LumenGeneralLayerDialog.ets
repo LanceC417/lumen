@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { FontChoice, FontChoiceSource } from '../models/FontContracts';
 
@@ -53,6 +54,7 @@ export function createDefaultLumenGeneralLayerDraft(): LumenGeneralLayerDraft {
  */
 @Component
 export struct LumenGeneralLayerDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 640;
   @Prop mode: LumenGeneralLayerMode = 'text';
@@ -139,7 +141,7 @@ export struct LumenGeneralLayerDialog {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => action())
@@ -150,9 +152,9 @@ export struct LumenGeneralLayerDialog {
     action: (value: number) => void, step: number = 1) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(step < 1 ? value.toFixed(1) : `${Math.round(value)}`)
+        Text(lumenText(step < 1 ? value.toFixed(1) : `${Math.round(value)}`, this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step }).width('100%')
@@ -162,7 +164,7 @@ export struct LumenGeneralLayerDialog {
 
   @Builder
   private textControls() {
-    TextArea({ placeholder: '输入文字，最多 16 行', text: this.draft.textContent })
+    TextArea({ placeholder: lumenText('输入文字，最多 16 行', this.language), text: this.draft.textContent })
       .width('100%').height(110).fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textPrimary)
       .backgroundColor(this.tokens().control).borderRadius(LUMEN_METRICS.radiusSm)
       .onChange((value: string) => { const next = this.copyDraft(this.draft); next.textContent = value; this.updateDraft(next); })
@@ -170,7 +172,7 @@ export struct LumenGeneralLayerDialog {
       const next = this.copyDraft(this.draft); next.textFontSize = Math.round(value); this.updateDraft(next);
     })
     Row() {
-      Text('字体').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      Text(lumenText('字体', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
       Blank()
       Text(this.draft.textFontFamily).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -178,7 +180,7 @@ export struct LumenGeneralLayerDialog {
     Scroll() {
       Row({ space: 8 }) {
         ForEach(this.fontChoices, (font: FontChoice) => {
-          Button(font.label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText(font.label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
             .fontFamily(font.family)
             .fontColor(this.fontSelected(font) ? this.tokens().accentText : this.tokens().textPrimary)
             .backgroundColor(this.fontSelected(font) ? this.tokens().accent : this.tokens().control)
@@ -187,7 +189,7 @@ export struct LumenGeneralLayerDialog {
       }.height(40)
     }.width('100%').height(40).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
     Row({ space: 10 }) {
-      Button(this.fontImportBusy ? '正在导入字体' : '导入 TTF / OTF').height(36)
+      Button(lumenText(this.fontImportBusy ? '正在导入字体' : '导入 TTF / OTF', this.language)).height(36)
         .padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
         .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.fontImportBusy && !this.busy)
@@ -214,8 +216,8 @@ export struct LumenGeneralLayerDialog {
     this.slider('行距', this.draft.textLineHeight * 100, 80, 250, (value: number) => {
       const next = this.copyDraft(this.draft); next.textLineHeight = Math.round(value) / 100; this.updateDraft(next);
     })
-    Text('文字颜色').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-    TextInput({ placeholder: '#RRGGBB 或 #AARRGGBB', text: this.draft.textColor }).width('100%').height(42)
+    Text(lumenText('文字颜色', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+    TextInput({ placeholder: lumenText('#RRGGBB 或 #AARRGGBB', this.language), text: this.draft.textColor }).width('100%').height(42)
       .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm)
       .onChange((value: string) => { const next = this.copyDraft(this.draft); next.textColor = value; this.updateDraft(next); })
@@ -224,8 +226,8 @@ export struct LumenGeneralLayerDialog {
       this.choice('开启阴影', this.draft.textShadowEnabled, () => { const next = this.copyDraft(this.draft); next.textShadowEnabled = true; this.updateDraft(next); })
     }.width('100%')
     if (this.draft.textShadowEnabled) {
-      Text('阴影颜色').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-      TextInput({ placeholder: '#RRGGBB 或 #AARRGGBB', text: this.draft.textShadowColor }).width('100%').height(42)
+      Text(lumenText('阴影颜色', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      TextInput({ placeholder: lumenText('#RRGGBB 或 #AARRGGBB', this.language), text: this.draft.textShadowColor }).width('100%').height(42)
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
         .borderRadius(LUMEN_METRICS.radiusSm)
         .onChange((value: string) => { const next = this.copyDraft(this.draft); next.textShadowColor = value; this.updateDraft(next); })
@@ -248,14 +250,14 @@ export struct LumenGeneralLayerDialog {
     this.slider('宽度', this.draft.shapeWidth, 16, 1600, (value: number) => { const next = this.copyDraft(this.draft); next.shapeWidth = Math.round(value); this.updateDraft(next); })
     this.slider('高度', this.draft.shapeHeight, 16, 1200, (value: number) => { const next = this.copyDraft(this.draft); next.shapeHeight = Math.round(value); this.updateDraft(next); })
     if (this.draft.shapeType === 'rectangle' || this.draft.shapeType === 'circle') {
-      Text('填充颜色').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-      TextInput({ placeholder: '#RRGGBB 或 #AARRGGBB', text: this.draft.shapeFillColor }).width('100%').height(42)
+      Text(lumenText('填充颜色', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+      TextInput({ placeholder: lumenText('#RRGGBB 或 #AARRGGBB', this.language), text: this.draft.shapeFillColor }).width('100%').height(42)
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
         .borderRadius(LUMEN_METRICS.radiusSm)
         .onChange((value: string) => { const next = this.copyDraft(this.draft); next.shapeFillColor = value; this.updateDraft(next); })
     }
-    Text('描边颜色').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-    TextInput({ placeholder: '#RRGGBB 或 #AARRGGBB', text: this.draft.shapeStrokeColor }).width('100%').height(42)
+    Text(lumenText('描边颜色', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+    TextInput({ placeholder: lumenText('#RRGGBB 或 #AARRGGBB', this.language), text: this.draft.shapeStrokeColor }).width('100%').height(42)
       .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm)
       .onChange((value: string) => { const next = this.copyDraft(this.draft); next.shapeStrokeColor = value; this.updateDraft(next); })
@@ -268,28 +270,28 @@ export struct LumenGeneralLayerDialog {
         .onClick(() => { if (!this.busy) this.onClose(); })
       Column() {
         Column({ space: 5 }) {
-          Text(this.editing ? (this.mode === 'text' ? '编辑文字图层' : '编辑形状图层')
-            : (this.mode === 'text' ? '添加文字图层' : '添加形状图层'))
+          Text(lumenText(this.editing ? (this.mode === 'text' ? '编辑文字图层' : '编辑形状图层')
+            : (this.mode === 'text' ? '添加文字图层' : '添加形状图层'), this.language))
             .fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-          Text('确认后会创建透明图层，可继续移动、缩放、混合并参与导出。')
+          Text(lumenText('确认后会创建透明图层，可继续移动、缩放、混合并参与导出。', this.language))
             .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).maxLines(2)
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 22, right: 22, top: 20, bottom: 16 })
           .border({ width: { bottom: 1 }, color: this.tokens().divider })
         Scroll() {
           Column({ space: 14 }) {
             if (this.mode === 'text') { this.textControls() } else { this.shapeControls() }
-            Text(this.message !== '' ? this.message : (this.localMessage !== '' ? this.localMessage
-              : '颜色支持透明度，例如 #80FFFFFF。每次确认都会生成新的 PNG，撤销可恢复旧版本。'))
+            Text(lumenText(this.message !== '' ? this.message : (this.localMessage !== '' ? this.localMessage
+              : '颜色支持透明度，例如 #80FFFFFF。每次确认都会生成新的 PNG，撤销可恢复旧版本。'), this.language))
               .width('100%').fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.message !== '' ? this.tokens().danger : this.tokens().textTertiary).maxLines(2)
           }.width('100%').alignItems(HorizontalAlign.Start).padding(22)
         }.width('100%').height(500).scrollBar(BarState.Auto)
         Row({ space: LUMEN_METRICS.spaceSm }) {
           Blank()
-          Button('取消').height(38).padding({ left: 16, right: 16 }).fontSize(LUMEN_METRICS.fontSm)
+          Button(lumenText('取消', this.language)).height(38).padding({ left: 16, right: 16 }).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.busy).onClick(() => this.onClose())
-          Button(this.busy ? '正在生成' : '确认').height(40).padding({ left: 18, right: 18 })
+          Button(lumenText(this.busy ? '正在生成' : '确认', this.language)).height(40).padding({ left: 18, right: 18 })
             .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium).fontColor(this.tokens().accentText)
             .backgroundColor(this.tokens().accent).borderRadius(LUMEN_METRICS.radiusSm).enabled(!this.busy)
             .onClick(() => this.onConfirm(this.copyDraft(this.draft)))

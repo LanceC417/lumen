@@ -32,6 +32,7 @@ import {
   createAdjustmentSpatialKernel,
   resolveAdjustmentSpatialChannel
 } from './AdjustmentSpatialMath';
+import { photographicSpatialScale } from './PhotographicSpatialMath';
 import {
   AdjustmentPriorityRegion,
   AdjustmentTile,
@@ -54,6 +55,8 @@ export type AdjustmentPipelineCheckpoint = () => void;
 export interface AdjustmentPipelineExecutionOptions {
   tileSize?: number;
   priorityRegion?: AdjustmentPriorityRegion;
+  /** 解码后、裁切前长边 / 1024；缓存命中时仍必须使用原解码尺寸计算的倍率。 */
+  spatialScale?: number;
 }
 
 /**
@@ -63,9 +66,13 @@ export interface AdjustmentPipelineExecutionOptions {
  * 最终在解码后的 RGBA 像素上执行。空间滤镜使用有限行环形缓冲区，不复制整张 50MP 图像。
  */
 export class AdjustmentPipelineService {
-  static defaultAdjustments(toneModelVersion: number = 2): LayerAdjustments {
+  private static readonly HSL_HUE_CENTERS: number[] = [0, 30, 60, 120, 180, 240, 285, 330];
+  static defaultAdjustments(toneModelVersion: number = 2, spatialModelVersion: number = 2,
+    hslModelVersion: number = 2): LayerAdjustments {
     return {
       toneModelVersion: toneModelVersion === 2 ? 2 : 1,
+      spatialModelVersion: spatialModelVersion === 2 ? 2 : 1,
+      hslModelVersion: hslModelVersion === 2 ? 2 : 1,
       exposure: 0,
       contrast: 0,
       highlights: 0,
@@ -98,6 +105,8 @@ export class AdjustmentPipelineService {
     }
     return {
       toneModelVersion: input.toneModelVersion === 2 ? 2 : 1,
+      spatialModelVersion: input.spatialModelVersion === 2 ? 2 : 1,
+      hslModelVersion: input.hslModelVersion === 2 ? 2 : 1,
       exposure: AdjustmentPipelineService.clampFinite(input.exposure, -5, 5, 0),
       contrast: AdjustmentPipelineService.clampFinite(input.contrast, -100, 100, 0),
       highlights: AdjustmentPipelineService.clampFinite(input.highlights, -100, 100, 0),
@@ -123,6 +132,13 @@ export class AdjustmentPipelineService {
     };
   }
 
+  /** 重置数值不代表迁移引擎；统一保留明暗、空间与 HSL 版本，防止调用方漏传。 */
+  static neutralAdjustmentsForLayer(layer: EditorLayer): LayerAdjustments {
+    const recipe = AdjustmentPipelineService.fromLayer(layer);
+    return AdjustmentPipelineService.defaultAdjustments(recipe.toneModelVersion, recipe.spatialModelVersion,
+      recipe.hslModelVersion);
+  }
+
   // 从新结构读取；旧项目没有 adjustments 时，以原 flat 字段迁移，确保历史配方外观不丢失。
   static fromLayer(layer: EditorLayer): LayerAdjustments {
     if (layer.adjustments !== undefined) {
@@ -130,6 +146,8 @@ export class AdjustmentPipelineService {
     }
     const migrated = AdjustmentPipelineService.defaultAdjustments();
     migrated.toneModelVersion = 1;
+    migrated.spatialModelVersion = 1;
+    migrated.hslModelVersion = 1;
     migrated.exposure = layer.exposure === undefined ? 0 : layer.exposure;
     migrated.contrast = layer.contrast === undefined ? 0 : layer.contrast;
     migrated.temperature = layer.temperature === undefined ? 0 : layer.temperature;
@@ -205,7 +223,7 @@ export class AdjustmentPipelineService {
       pixels, width, height, layer, checkpoint, yieldBetweenRows, options
     );
     await AdjustmentPipelineService.applyAfterGlobalStage(
-      pixels, width, height, layer, checkpoint, yieldBetweenRows
+      pixels, width, height, layer, checkpoint, yieldBetweenRows, options
     );
   }
 
@@ -243,11 +261,12 @@ export class AdjustmentPipelineService {
   /** 缓存命中后只执行空间滤镜和 LUT，避免重复计算未变化的上游节点。 */
   static async applyAfterGlobalStage(pixels: Uint8Array, width: number, height: number,
     layer: EditorLayer, checkpoint?: AdjustmentPipelineCheckpoint,
-    yieldBetweenRows: boolean = true): Promise<void> {
+    yieldBetweenRows: boolean = true, options?: AdjustmentPipelineExecutionOptions): Promise<void> {
     const adjustments = AdjustmentPipelineService.fromLayer(layer);
     if (AdjustmentPipelineService.hasSpatialAdjustments(adjustments)) {
       await AdjustmentPipelineService.applySpatialAdjustments(
-        pixels, width, height, adjustments, checkpoint, yieldBetweenRows
+        pixels, width, height, adjustments, checkpoint, yieldBetweenRows,
+        options?.spatialScale === undefined ? photographicSpatialScale(width, height) : options.spatialScale
       );
     }
     if (CubeLutRenderService.isEnabled(layer.lut)) {
@@ -426,6 +445,7 @@ export class AdjustmentPipelineService {
     const adjustments = AdjustmentPipelineService.fromLayer(layer);
     return JSON.stringify({
       toneModelVersion: adjustments.toneModelVersion,
+      hslModelVersion: adjustments.hslModelVersion,
       exposure: adjustments.exposure, brightness: layer.brightness,
       contrast: adjustments.contrast, highlights: adjustments.highlights,
       shadows: adjustments.shadows, whites: adjustments.whites, blacks: adjustments.blacks,
@@ -642,6 +662,7 @@ export class AdjustmentPipelineService {
     const greenCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.green);
     const blueCurve = createAdjustmentCurveLutFloat(adjustments.rgbCurves.blue);
     const hasHsl = !AdjustmentPipelineService.isNeutralHsl(adjustments.hsl);
+    const hslChannels = AdjustmentPipelineService.hslChannels(adjustments.hsl);
     const hasColorGrading = !isThreeWayColorGradingNeutral(adjustments.colorGrading);
     const hslResult: number[] = [0, 0, 0];
     const hslMix: number[] = [0, 0, 0];
@@ -688,7 +709,8 @@ export class AdjustmentPipelineService {
         blue = sampleAdjustmentCurveLutExtended(linearToSrgb, globalToneResult[2]);
 
         if (hasHsl) {
-          AdjustmentPipelineService.applyHsl(red, green, blue, adjustments.hsl, hslResult, hslMix);
+          AdjustmentPipelineService.applyHsl(red, green, blue, adjustments.hsl, hslResult, hslMix,
+            adjustments.hslModelVersion, hslChannels);
           red = hslResult[0];
           green = hslResult[1];
           blue = hslResult[2];
@@ -736,7 +758,9 @@ export class AdjustmentPipelineService {
     blue: number,
     hsl: HslAdjustments,
     result: number[],
-    mixResult: number[]
+    mixResult: number[],
+    modelVersion: number = 1,
+    preparedChannels?: HslChannelAdjustment[]
   ): void {
     const maximum = Math.max(red, green, blue);
     const minimum = Math.min(red, green, blue);
@@ -757,19 +781,22 @@ export class AdjustmentPipelineService {
         hue += 360;
       }
     }
-    AdjustmentPipelineService.resolveHslMix(hue, hsl, mixResult);
-    const shiftedHue = (hue + mixResult[0] + 360) % 360;
-    const shiftedSaturation = AdjustmentPipelineService.clamp(saturation * (1 + mixResult[1] / 100), 0, 1);
-    const shiftedLuminance = AdjustmentPipelineService.clamp(luminance + mixResult[2] / 100 * 0.5, 0, 1);
+    AdjustmentPipelineService.resolveHslMix(hue, hsl, mixResult, preparedChannels);
+    // 灰阶没有可定义的色相；接近灰阶时色相易受量化噪声支配，不能突然套入红色段。
+    // 以编码 SDR 色度 0..4% 的 smoothstep 渐入，全彩区域保持原强度，两端一阶导数为零。
+    const chroma = AdjustmentPipelineService.clamp(delta / 0.04, 0, 1);
+    const weight = modelVersion === 2 ? chroma * chroma * (3 - 2 * chroma) : 1;
+    const shiftedHue = (hue + mixResult[0] * weight + 360) % 360;
+    const shiftedSaturation = AdjustmentPipelineService.clamp(saturation * (1 + mixResult[1] * weight / 100), 0, 1);
+    const shiftedLuminance = AdjustmentPipelineService.clamp(luminance + mixResult[2] * weight / 100 * 0.5, 0, 1);
     AdjustmentPipelineService.hslToRgb(shiftedHue, shiftedSaturation, shiftedLuminance, result);
   }
 
   // 相邻色段使用三角权重平滑混合，避免 HSL 八分区产生可见色带。
-  private static resolveHslMix(hue: number, hsl: HslAdjustments, result: number[]): void {
-    const centers: number[] = [0, 30, 60, 120, 180, 240, 285, 330];
-    const channels: HslChannelAdjustment[] = [
-      hsl.red, hsl.orange, hsl.yellow, hsl.green, hsl.aqua, hsl.blue, hsl.purple, hsl.magenta
-    ];
+  private static resolveHslMix(hue: number, hsl: HslAdjustments, result: number[],
+    preparedChannels?: HslChannelAdjustment[]): void {
+    const centers = AdjustmentPipelineService.HSL_HUE_CENTERS;
+    const channels = preparedChannels === undefined ? AdjustmentPipelineService.hslChannels(hsl) : preparedChannels;
     let total = 0;
     let hueShift = 0;
     let saturationShift = 0;
@@ -794,6 +821,11 @@ export class AdjustmentPipelineService {
     result[0] = hueShift / total;
     result[1] = saturationShift / total;
     result[2] = luminanceShift / total;
+  }
+
+  /** 通道引用每帧只建一次；百万像素热循环不再逐点分配两个八项数组。 */
+  private static hslChannels(hsl: HslAdjustments): HslChannelAdjustment[] {
+    return [hsl.red, hsl.orange, hsl.yellow, hsl.green, hsl.aqua, hsl.blue, hsl.purple, hsl.magenta];
   }
 
   private static hslToRgb(hue: number, saturation: number, luminance: number, result: number[]): void {
@@ -834,8 +866,26 @@ export class AdjustmentPipelineService {
     height: number,
     adjustments: LayerAdjustments,
     checkpoint?: AdjustmentPipelineCheckpoint,
-    yieldBetweenRows: boolean = true
+    yieldBetweenRows: boolean = true,
+    spatialScale: number = 1
   ): Promise<void> {
+    if (adjustments.spatialModelVersion === 2) {
+      AdjustmentPipelineService.runCheckpoint(checkpoint);
+      // 原创同核下沉原生行批执行；保留取消点，失败或取消时也必须释放持有源缓冲的句柄。
+      const handle = NativeAdjustmentRenderService.createSpatial(pixels, width, height, adjustments, spatialScale);
+      try {
+        let completed = false;
+        while (!completed) {
+          AdjustmentPipelineService.runCheckpoint(checkpoint);
+          completed = NativeAdjustmentRenderService.renderSpatialRows(handle, ROWS_PER_YIELD);
+          if (!completed && yieldBetweenRows) await AdjustmentPipelineService.yieldToUi();
+        }
+        AdjustmentPipelineService.runCheckpoint(checkpoint);
+      } finally {
+        NativeAdjustmentRenderService.disposeSpatial(handle);
+      }
+      return;
+    }
     const radius = adjustments.noiseReduction > 55 || Math.abs(adjustments.clarity) > 55 ? 2 : 1;
     const ringSize = radius * 2 + 1;
     const rowBytes = width * 4;

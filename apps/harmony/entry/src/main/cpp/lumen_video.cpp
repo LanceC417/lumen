@@ -19,6 +19,7 @@
 #include "multimedia/player_framework/native_avformat.h"
 #include "multimedia/player_framework/native_avmuxer.h"
 #include "napi/native_api.h"
+#include "video_color_math.h"
 
 namespace {
 
@@ -462,48 +463,8 @@ private:
     void ConvertRgbaToNv12(const uint8_t *rgba, uint8_t *nv12,
                            uint8_t backgroundRed, uint8_t backgroundGreen, uint8_t backgroundBlue) const
     {
-        const int32_t yPlaneBytes = inputStride_ * inputSliceHeight_;
-        uint8_t *uvPlane = nv12 + yPlaneBytes;
-        std::memset(nv12, 16, static_cast<size_t>(yPlaneBytes));
-        std::memset(uvPlane, 128, static_cast<size_t>(yPlaneBytes) / 2U);
-        for (int32_t y = 0; y < height_; y += 1) {
-            for (int32_t x = 0; x < width_; x += 1) {
-                const size_t offset = (static_cast<size_t>(y) * width_ + x) * 4U;
-                int32_t alpha = rgba[offset + 3];
-                int32_t inverseAlpha = 255 - alpha;
-                int32_t red = (rgba[offset] * alpha + backgroundRed * inverseAlpha + 127) / 255;
-                int32_t green = (rgba[offset + 1] * alpha + backgroundGreen * inverseAlpha + 127) / 255;
-                int32_t blue = (rgba[offset + 2] * alpha + backgroundBlue * inverseAlpha + 127) / 255;
-                nv12[y * inputStride_ + x] =
-                    ClampByte(((47 * red + 157 * green + 16 * blue + 128) >> 8) + 16);
-            }
-        }
-        for (int32_t y = 0; y < height_; y += 2) {
-            for (int32_t x = 0; x < width_; x += 2) {
-                int32_t sumU = 0;
-                int32_t sumV = 0;
-                for (int32_t deltaY = 0; deltaY < 2; deltaY += 1) {
-                    for (int32_t deltaX = 0; deltaX < 2; deltaX += 1) {
-                        const size_t offset = (static_cast<size_t>(y + deltaY) * width_ + x + deltaX) * 4U;
-                        int32_t alpha = rgba[offset + 3];
-                        int32_t inverseAlpha = 255 - alpha;
-                        int32_t red = (rgba[offset] * alpha + backgroundRed * inverseAlpha + 127) / 255;
-                        int32_t green = (rgba[offset + 1] * alpha + backgroundGreen * inverseAlpha + 127) / 255;
-                        int32_t blue = (rgba[offset + 2] * alpha + backgroundBlue * inverseAlpha + 127) / 255;
-                        sumU += ((-26 * red - 87 * green + 112 * blue + 128) >> 8) + 128;
-                        sumV += ((112 * red - 102 * green - 10 * blue + 128) >> 8) + 128;
-                    }
-                }
-                size_t uvOffset = static_cast<size_t>(y / 2) * inputStride_ + x;
-                uvPlane[uvOffset] = ClampByte((sumU + 2) / 4);
-                uvPlane[uvOffset + 1] = ClampByte((sumV + 2) / 4);
-            }
-        }
-    }
-
-    static uint8_t ClampByte(int32_t value)
-    {
-        return static_cast<uint8_t>(std::max(0, std::min(255, value)));
+        lumen::video::ConvertSrgbRgbaToNv12(rgba, nv12, width_, height_, inputStride_, inputSliceHeight_,
+                                           backgroundRed, backgroundGreen, backgroundBlue);
     }
 
     static bool Check(OH_AVErrCode code, const std::string &operation, std::string &error)

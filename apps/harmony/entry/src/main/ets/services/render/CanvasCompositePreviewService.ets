@@ -65,13 +65,15 @@ export class CanvasCompositePreviewService {
     // 因此这里也保持 3:2，避免非 3:2 素材在编辑预览中被二次拉伸。
     const height = Math.max(1, Math.round(width * 2 / 3));
     const requestId = token.requestId;
-    const directory = CanvasCompositePreviewService.ensureDirectory(context);
+    const directory = CanvasCompositePreviewService.directory(context);
     const baseName = `canvas-v${token.version}-${Date.now()}-${requestId}`;
     const temporaryPath = `${directory}/${baseName}.tmp.png`;
     const finalPath = `${directory}/${baseName}.png`;
 
     try {
       CanvasCompositePreviewService.assertCurrent(token);
+      // 目录检查/创建也属于本次渲染的失败边界，不能绕过统一错误与清理路径。
+      CanvasCompositePreviewService.ensureDirectory(context);
       await CanvasExportService.renderCanvas(
         session,
         temporaryPath,
@@ -84,13 +86,14 @@ export class CanvasCompositePreviewService {
           backgroundColor: '#00000000',
           metadataPolicy: '移除全部信息'
         },
-        (): void => CanvasCompositePreviewService.assertCurrent(token)
+        (): void => CanvasCompositePreviewService.assertCurrent(token),
+        (): boolean => token.cancelled || token.requestId !== CanvasCompositePreviewService.latestRequestId
       );
       CanvasCompositePreviewService.assertCurrent(token);
       CanvasCompositePreviewService.verifyPng(temporaryPath);
       fileIo.moveFileSync(temporaryPath, finalPath, 0);
       CanvasCompositePreviewService.assertCurrent(token);
-      CanvasCompositePreviewService.removeOtherPreviews(directory, finalPath);
+      // 完成编码不等于页面接受结果；旧的已显示文件由发布方确认替换后再清理。
       return { uri: finalPath, width, height, version: token.version };
     } catch (error) {
       CanvasCompositePreviewService.removeFileIfPresent(temporaryPath);
@@ -107,6 +110,8 @@ export class CanvasCompositePreviewService {
   }
 
   static clearCache(context: common.Context): number {
+    // 清缓存也使仍在解码/编码的任务失效，防止其稍后重新发布已清理项目的画面。
+    CanvasCompositePreviewService.latestRequestId = ++CanvasCompositePreviewService.requestCounter;
     const directory = CanvasCompositePreviewService.directory(context);
     if (!fileIo.accessSync(directory)) {
       return 0;
@@ -119,6 +124,23 @@ export class CanvasCompositePreviewService {
       }
     }
     return removed;
+  }
+
+  static retainPublishedPreview(context: common.Context, previewPath: string): void {
+    const directory = CanvasCompositePreviewService.directory(context);
+    if (!previewPath.startsWith(`${directory}/`)) return;
+    try {
+      if (!fileIo.accessSync(previewPath)) return;
+      CanvasCompositePreviewService.removeOtherPreviews(directory, previewPath);
+    } catch (_error) {
+      // 页面已接纳新帧；旧文件清理只能尽力完成，失败不能把成功预览倒置为失败。
+    }
+  }
+
+  static discardUnpublishedPreview(result: CanvasCompositePreviewResult): void {
+    if (/\/lumen-canvas-previews\/canvas-v[0-9]+-[0-9]+-[0-9]+\.png$/.test(result.uri)) {
+      CanvasCompositePreviewService.removeFileIfPresent(result.uri);
+    }
   }
 
   private static assertCurrent(token: CanvasCompositePreviewToken): void {
@@ -169,17 +191,20 @@ export class CanvasCompositePreviewService {
     const names = fileIo.listFileSync(directory);
     for (let index = 0; index < names.length; index += 1) {
       const path = `${directory}/${names[index]}`;
-      if (path !== keepPath) {
+      // 不触碰其他任务的临时文件，只回收本服务已完成但不再展示的预览。
+      if (path !== keepPath && /^canvas-v[0-9]+-[0-9]+-[0-9]+\.png$/.test(names[index])) {
         CanvasCompositePreviewService.removeFileIfPresent(path);
       }
     }
   }
 
   private static removeFileIfPresent(path: string): boolean {
-    if (path === '' || !fileIo.accessSync(path)) {
+    if (path === '') {
       return false;
     }
     try {
+      // accessSync 同样可能因权限/提供方异常抛错；清理不能覆盖原始渲染错误。
+      if (!fileIo.accessSync(path)) return false;
       fileIo.unlinkSync(path);
       return true;
     } catch (_error) {

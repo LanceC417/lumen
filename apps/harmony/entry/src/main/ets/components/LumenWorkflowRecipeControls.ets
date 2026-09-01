@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { HdrMergeMode, StackIntent } from '../models/LandscapeWorkflow';
 import { OutputColorProfile } from '../models/ColorProfile';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
@@ -9,6 +10,7 @@ export type LumenStandardRecipeNumberId = 'hdr-tone' | 'hdr-deghost' | 'focus-sm
 /** HDR、景深合成、缩星和堆栈共用的轻量配方控件。 */
 @Component
 export struct LumenStandardWorkflowRecipeControls {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop kind: string = '';
   @Prop hdrMergeMode: HdrMergeMode = 'natural-fusion';
@@ -41,7 +43,7 @@ export struct LumenStandardWorkflowRecipeControls {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => action())
@@ -52,9 +54,9 @@ export struct LumenStandardWorkflowRecipeControls {
     minimum: number, maximum: number, step: number = 1) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(step < 1 ? value.toFixed(1) : `${Math.round(value)}`)
+        Text(lumenText(step < 1 ? value.toFixed(1) : `${Math.round(value)}`, this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step }).width('100%')
@@ -65,7 +67,7 @@ export struct LumenStandardWorkflowRecipeControls {
   build() {
     Column({ space: 12 }) {
       if (this.kind === 'hdr') {
-        Text('合成模式').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('合成模式', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary).width('100%')
         Row({ space: 8 }) {
           this.choice('加权曝光融合', this.hdrMergeMode === 'natural-fusion',
@@ -75,9 +77,9 @@ export struct LumenStandardWorkflowRecipeControls {
         }.width('100%')
         this.slider('自然度', 'hdr-tone', this.hdrToneCompression, 0, 100)
         this.slider('运动去鬼影', 'hdr-deghost', this.hdrDeghostStrength, 0, 100)
-        Text(this.hdrMergeMode === 'natural-fusion'
+        Text(lumenText(this.hdrMergeMode === 'natural-fusion'
           ? '直接融合适曝区域，交付自然观感 PNG。'
-          : '同时交付显示预览 PNG 与 RGB Float32 PFM 合成缓存；当前输入精度取决于系统图像解码结果。')
+          : '同时交付显示预览 PNG 与 RGB Float32 PFM 合成缓存；当前输入精度取决于系统图像解码结果。', this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
       } else if (this.kind === 'focus-stack') {
         this.slider('边缘过渡', 'focus-smoothing', this.focusSmoothing, 0, 100)
@@ -85,10 +87,10 @@ export struct LumenStandardWorkflowRecipeControls {
         this.slider('缩星半径', 'star-radius', this.starRadius, 0.5, 8, 0.1)
         this.slider('缩星强度', 'star-strength', this.starStrength, 0, 100)
         this.slider('轨迹候选灵敏度', 'transient-sensitivity', this.transientSensitivity, 0, 100)
-        Text('3 张以上星空帧会按星空坐标配准后检测时序离群的细长轨迹；结果只称“轨迹候选”，不猜测飞机、卫星或流星。')
+        Text(lumenText('3 张以上星空帧会按星空坐标配准后检测时序离群的细长轨迹；结果只称“轨迹候选”，不猜测飞机、卫星或流星。', this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%').maxLines(3)
       } else if (this.kind === 'stack') {
-        Text(`目标 · ${this.stackIntentLabel()}`).fontSize(LUMEN_METRICS.fontSm)
+        Text(lumenText(`目标 · ${this.stackIntentLabel()}`, this.language)).fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.tokens().textSecondary).width('100%')
         Row({ space: 7 }) {
           this.choice('降噪', this.stackIntent === 'denoise', () => this.onStackIntentChange('denoise'))
@@ -103,20 +105,20 @@ export struct LumenStandardWorkflowRecipeControls {
         }.width('100%')
         if (this.stackIntent === 'denoise') {
           this.slider('离群值剔除', 'stack-outlier', this.stackOutlierRejection, 0, 100)
-          Text('围绕中位数剔除热像素、飞鸟和偶发运动，再对保留样本平均。')
+          Text(lumenText('围绕中位数剔除热像素、飞鸟和偶发运动，再对保留样本平均。', this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
         } else if (this.stackIntent === 'long-exposure') {
           this.slider('运动平滑', 'stack-motion-smoothing', this.stackMotionSmoothing, 0, 100)
           this.slider('单帧曝光（秒）', 'stack-frame-exposure', this.stackFrameExposureSeconds, 0.1, 60, 0.1)
-          Text(`当前选择约等效 ${(this.stackFrameExposureSeconds * Math.max(1, this.includedFrameCount)).toFixed(1)} 秒曝光`)
+          Text(lumenText(`当前选择约等效 ${(this.stackFrameExposureSeconds * Math.max(1, this.includedFrameCount)).toFixed(1)} 秒曝光`, this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
         } else if (this.stackIntent === 'remove-people') {
           this.slider('移动对象灵敏度', 'stack-object-sensitivity', this.stackObjectSensitivity, 0, 100)
-          Text('先从已配准序列识别运动区域；默认用中位背景移除，完成后可逐项改为保留并重新计算。')
+          Text(lumenText('先从已配准序列识别运动区域；默认用中位背景移除，完成后可逐项改为保留并重新计算。', this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
         } else {
           this.slider('轨迹断点修补', 'stack-gap-repair', this.stackTrailGapRepairRadius, 0, 3)
-          Text('最大值轨迹合成后，仅在双侧轨迹端点成立时修补小断点。')
+          Text(lumenText('最大值轨迹合成后，仅在双侧轨迹端点成立时修补小断点。', this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
         }
       }
@@ -127,6 +129,7 @@ export struct LumenStandardWorkflowRecipeControls {
 /** 所有专项工作流共用的输出色彩空间选择。 */
 @Component
 export struct LumenWorkflowOutputColorControls {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop profile: OutputColorProfile = 'sRGB';
   @Prop forceSrgb: boolean = false;
@@ -136,7 +139,7 @@ export struct LumenWorkflowOutputColorControls {
 
   @Builder
   private choice(label: string, profile: OutputColorProfile) {
-    Button(label).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).height(34).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.profile === profile ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(this.profile === profile ? this.tokens().accent : this.tokens().control)
       .borderRadius(LUMEN_METRICS.radiusSm).onClick(() => this.onSelect(profile))
@@ -144,12 +147,12 @@ export struct LumenWorkflowOutputColorControls {
 
   build() {
     Column({ space: 8 }) {
-      Text('输出色彩空间').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('输出色彩空间', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary).width('100%')
       if (this.forceSrgb) {
         Row({ space: 7 }) {
           this.choice('sRGB', 'sRGB')
-          Text('H.264 MP4 当前只安全交付 sRGB')
+          Text(lumenText('H.264 MP4 当前只安全交付 sRGB', this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
         }.width('100%')
       } else {
@@ -158,8 +161,8 @@ export struct LumenWorkflowOutputColorControls {
           this.choice('Display P3', 'Display P3')
           this.choice('Adobe RGB', 'Adobe RGB (1998)')
         }.width('100%')
-        Text(this.profile === 'sRGB' ? 'sRGB 支持超大成片的条带输出。'
-          : 'Display P3 与 Adobe RGB 适用于不超过 1200 万像素的成片；更大的结果请改用 sRGB。')
+        Text(lumenText(this.profile === 'sRGB' ? 'sRGB 支持超大成片的条带输出。'
+          : 'Display P3 与 Adobe RGB 适用于不超过 1200 万像素的成片；更大的结果请改用 sRGB。', this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%').maxLines(2)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

@@ -36,7 +36,8 @@ import {
 } from './WorkflowTaskPoolService';
 import {
   planWorkflowStripe,
-  WORKFLOW_MAX_SOURCE_PIXELS
+  WORKFLOW_MAX_SOURCE_PIXELS,
+  WORKFLOW_STRIPE_WORKING_BUDGET_BYTES
 } from './WorkflowStripeMath';
 import {
   applyLongExposureSmoothing,
@@ -405,10 +406,16 @@ export class StackWorkflowExecutor {
     const taskPoolEligible = motionDetection === undefined && stores.length <= 24;
     const baseWorkingBytesPerPixel = sampleBased ? stores.length * 4 + 20 :
       (method === 'average' ? 26 : 12);
+    // 工作线程提交前会创建紧凑输入副本，因此来源像素必须计两份；20 字节余量覆盖
+    // 输出、补缝快照、文件读写临时副本。大序列星轨逐帧读取时也按这份保守余量规划。
     const workingBytesPerPixel = taskPoolEligible
-      ? Math.max(baseWorkingBytesPerPixel, stores.length * 4 + 20)
-      : baseWorkingBytesPerPixel;
-    const plan = planWorkflowStripe(width, height, workingBytesPerPixel);
+      ? Math.max(baseWorkingBytesPerPixel, stores.length * 8 + 20)
+      : (intent === 'light-trails' ? Math.max(20, baseWorkingBytesPerPixel) : baseWorkingBytesPerPixel);
+    const trailRadius = Math.max(0, Math.min(3, Math.round(options.trailGapRepairRadius)));
+    const haloRows = intent === 'light-trails' && width > trailRadius * 2 && height > trailRadius * 2
+      ? trailRadius : 0;
+    const plan = planWorkflowStripe(width, height, workingBytesPerPixel,
+      WORKFLOW_STRIPE_WORKING_BUDGET_BYTES, haloRows);
     const stripeCount = Math.ceil(height / plan.rows);
     let target: fileIo.File | undefined = undefined;
     try {
@@ -418,22 +425,27 @@ export class StackWorkflowExecutor {
       let completedStripes = 0;
       for (let startRow = 0; startRow < height; startRow += plan.rows) {
         const rowCount = Math.min(plan.rows, height - startRow);
-        const pixelCount = width * rowCount;
+        // 补缝只看原始融合结果的半径邻域，不递归传播。读取两侧真实行即可得到与整图
+        // 相同的邻域；图像边界截断，不伪造重复行，也不把内部条带边界当成图像边界。
+        const readStartRow = Math.max(0, startRow - haloRows);
+        const readEndRow = Math.min(height, startRow + rowCount + haloRows);
+        const readRowCount = readEndRow - readStartRow;
+        const pixelCount = width * readRowCount;
         let output: Uint8Array;
         if (taskPoolEligible) {
           const samples: Uint8Array[] = [];
           for (let frameIndex = 0; frameIndex < stores.length; frameIndex += 1) {
-            samples.push(WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], startRow, rowCount));
+            samples.push(WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], readStartRow, readRowCount));
             await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
           }
           output = await StackWorkflowExecutor.fuseStackStripeInTaskPool(
-            context, envelope, samples, width, rowCount, method, intent, referenceIndex, options, state
+            context, envelope, samples, width, readRowCount, method, intent, referenceIndex, options, state
           );
         } else if (sampleBased) {
           output = new Uint8Array(pixelCount * 4);
           const samples: Uint8Array[] = [];
           for (let frameIndex = 0; frameIndex < stores.length; frameIndex += 1) {
-            samples.push(WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], startRow, rowCount));
+            samples.push(WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], readStartRow, readRowCount));
             await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
           }
           if (intent === 'denoise') {
@@ -444,7 +456,7 @@ export class StackWorkflowExecutor {
               removeMovingObjectsStripe(samples, output, pixelCount, options.objectSensitivity);
             } else {
               composeMotionObjectStripe(
-                samples, output, width, startRow, width, height, motionDetection,
+                samples, output, width, readStartRow, width, height, motionDetection,
                 envelope.task.parameters.stackMotionObjectDecisions, options.objectSensitivity
               );
             }
@@ -460,7 +472,7 @@ export class StackWorkflowExecutor {
             output.fill(255);
           }
           for (let frameIndex = 0; frameIndex < stores.length; frameIndex += 1) {
-            const sample = WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], startRow, rowCount);
+            const sample = WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], readStartRow, readRowCount);
             if (frameIndex === referenceIndex) {
               referenceStripe = sample;
             }
@@ -504,13 +516,16 @@ export class StackWorkflowExecutor {
           if (intent === 'long-exposure' && referenceStripe !== undefined) {
             applyLongExposureSmoothing(output, referenceStripe, options.motionSmoothing);
           } else if (intent === 'light-trails') {
-            repairTrailGapsStripe(output, width, rowCount, options.trailGapRepairRadius);
+            repairTrailGapsStripe(output, width, readRowCount, options.trailGapRepairRadius);
           }
         }
         if (!taskPoolEligible) {
           WorkflowRasterService.normalizeAlphaStripe(output);
         }
-        WorkflowExecutionRuntimeService.writeAllBytes(target.fd, output);
+        // 邻域参与计算但绝不重复落盘；视图不复制像素，底层写入可能产生的紧凑副本已计入预算。
+        const coreOffset = (startRow - readStartRow) * width * 4;
+        WorkflowExecutionRuntimeService.writeAllBytes(target.fd,
+          output.subarray(coreOffset, coreOffset + rowCount * width * 4));
         completedStripes += 1;
         await WorkflowExecutionRuntimeService.report(
           context, envelope, 'accumulate', completedStripes, stripeCount,

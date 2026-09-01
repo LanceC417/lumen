@@ -46,10 +46,10 @@ describe('S0 editor interaction contract', () => {
     assert.match(panelSource, /Math\.max\(minimum, Math\.min\(maximum, parsed\)\)/);
     assert.match(panelSource, /onResetSection/);
     assert.match(adjustmentControllerSource, /resetSection\(bridge: EditorAdjustmentPageBridge/);
-    assert.match(panelSource, /Button\('重置所有'\)/);
+    assert.match(panelSource, /Button\(lumenText\('重置所有', this\.language\)\)/);
     assert.match(adjustmentControllerSource, /resetAll\(bridge: EditorAdjustmentPageBridge/);
     assert.match(sessionServiceSource,
-      /resetAllLayerAdjustments[\s\S]*?defaultAdjustments\(AdjustmentPipelineService\.fromLayer\(layer\)\.toneModelVersion\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
+      /resetAllLayerAdjustments[\s\S]*?neutralAdjustmentsForLayer\(layer\)[\s\S]*?highlightBloom = 0[\s\S]*?gradientSmoothing = 0[\s\S]*?nextLayer\.lut = undefined/,
       'reset all preserves the engine and atomically clears hidden effects, LUT and visible sliders');
     assert.match(adjustmentControllerSource,
       /const resetSession = EditorAdjustmentController\.resetAll[\s\S]{0,520}resetNeutralPreview\(layerId, resetSession\)/,
@@ -145,7 +145,7 @@ describe('S0 editor interaction contract', () => {
       /const restoredSession = EditorSessionService\.cloneSession\(restore\.session\);[\s\S]*?restoredSession\.dirty = true/,
       'undo and redo must be persisted even when the historical snapshot was previously saved');
     assert.match(pageSource, /editorInspectorVisible && this\.chromeState\.viewportWidth >= 760/);
-    assert.match(foundationPanelsSource, /Button\('收起'\)/);
+    assert.match(foundationPanelsSource, /Button\(lumenText\('收起', this\.language\)\)/);
     assert.match(pageSource, /LumenEditorInspectorRevealButton/);
     assert.match(ambientChromeSource, /展开\$\{this\.label\}/);
   });
@@ -164,6 +164,6 @@ describe('S0 editor interaction contract', () => {
 
   test('公共图标按钮支持可读的无障碍标签', () => {
     assert.match(controlsSource, /accessibleLabel/);
-    assert.match(controlsSource, /accessibilityText\(this\.accessibleLabel/);
+    assert.match(controlsSource, /accessibilityText\(lumenText\(this\.accessibleLabel/);
   });
 });

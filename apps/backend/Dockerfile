@@ -22,6 +22,9 @@ FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=builder --chown=node:node /opt/lumen-backend/ ./
+# 空持久卷首次挂载会继承镜像目录权限，提前交给非 root 服务用户，避免启动写入失败。
+RUN mkdir -p /var/lib/lumen/feedback-attachments \
+    && chown node:node /var/lib/lumen /var/lib/lumen/feedback-attachments
 USER node
 EXPOSE 8787
 CMD ["node", "dist/main.js"]

@@ -57,9 +57,13 @@ export class EditorAdjustmentPageController {
     return requiresEditorRasterDraft(id);
   }
 
+  requiresSessionDraft(id: LumenAdjustmentControlId): boolean {
+    return this.requiresRasterDraft(id) || id === 'layer-opacity' || id === 'layer-crop';
+  }
+
   previewInteractive(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
     value: number, baseValue: number, begin: boolean): void {
-    if (!this.requiresRasterDraft(id)) return;
+    if (!this.requiresSessionDraft(id)) return;
     const session = bridge.getSession();
     const layerId = session.selectedLayerId;
     if (!this.canEdit(bridge, layerId)) return;
@@ -68,6 +72,26 @@ export class EditorAdjustmentPageController {
       const name = this.geometryName(id);
       if (name === '') return;
       draft = this.setGeometrySession(session, layerId, name, this.geometryStoredValue(id, value));
+    } else if (id.indexOf('curve-') === 0 || id.indexOf('hsl-') === 0 || id.indexOf('grading-') === 0) {
+      if (!bridge.gateAdvancedAdjustment()) return;
+      // 与正式提交共用纯命令；草稿不发布到会话，因此取消、切层和自动保存均看不到中间值。
+      if (id.indexOf('curve-') === 0) {
+        const input = id === 'curve-shadow' ? 0.25 : id === 'curve-midpoint' ? 0.5 : 0.75;
+        draft = EditorAdjustmentController.setCurveControl(session, layerId,
+          bridge.chrome.editorCurveChannel, input, value);
+      } else if (id.indexOf('hsl-') === 0) {
+        draft = EditorAdjustmentController.setHsl(session, layerId,
+          bridge.chrome.editorHslChannel, id.substring(4), value);
+      } else {
+        draft = EditorAdjustmentController.setColorGrading(session, layerId,
+          bridge.chrome.editorColorGradingZone, id.substring(8), value);
+      }
+    } else if (id === 'lut-strength') {
+      draft = EditorSessionService.setLayerLutStrength(session, layerId, value / 100);
+    } else if (id === 'layer-opacity') {
+      draft = EditorSessionService.setLayerOpacity(session, layerId, value / 100);
+    } else if (id === 'layer-crop') {
+      draft = EditorSessionService.setLayerCropPercent(session, layerId, value);
     } else {
       if ((id === 'texture' || id === 'clarity' || id === 'dehaze' || id === 'sharpening' ||
         id === 'noise-reduction' || id === 'vignette') && !bridge.gateAdvancedAdjustment()) return;
@@ -188,7 +212,7 @@ export class EditorAdjustmentPageController {
     );
   }
 
-  /** Resolve against the current session, not a @Builder snapshot or local thumb cache. */
+  /** 以当前会话计算约束，不读取过期的 Builder 快照或滑块缓存。 */
   constrainValue(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId, value: number): number {
     const input = id === 'curve-shadow' ? 0.25 : id === 'curve-midpoint' ? 0.5 :
       id === 'curve-highlight' ? 0.75 : -1;
@@ -200,19 +224,31 @@ export class EditorAdjustmentPageController {
     );
   }
 
-  /** Explicit, one-history-node migration; reopening old work never changes its appearance. */
+  hasLegacyAdjustments(bridge: EditorAdjustmentPageBridge): boolean {
+    const session = bridge.getSession();
+    const adjustments = EditorSessionService.getLayerAdjustments(session, session.selectedLayerId);
+    return adjustments.toneModelVersion !== 2 || adjustments.spatialModelVersion !== 2 ||
+      adjustments.hslModelVersion !== 2;
+  }
+
+  /** 仅在用户点按已说明外观变化的入口后迁移；三类处理共用一个可撤销历史节点。 */
   upgradeToneModel(bridge: EditorAdjustmentPageBridge): void {
     const session = bridge.getSession();
     const layerId = session.selectedLayerId;
     if (!this.canEdit(bridge, layerId)) return;
     const adjustments = EditorSessionService.getLayerAdjustments(session, layerId);
-    if (adjustments.toneModelVersion === 2) return;
+    if (adjustments.toneModelVersion === 2 && adjustments.spatialModelVersion === 2 &&
+      adjustments.hslModelVersion === 2) return;
+    if (adjustments.toneModelVersion !== 2) {
+      adjustments.toneCurve = normalizePhotographicMasterCurve(adjustments.toneCurve);
+    }
     adjustments.toneModelVersion = 2;
-    adjustments.toneCurve = normalizePhotographicMasterCurve(adjustments.toneCurve);
+    adjustments.spatialModelVersion = 2;
+    adjustments.hslModelVersion = 2;
     bridge.updateSession(EditorSessionService.setLayerAdjustments(session, layerId, adjustments), false);
     bridge.pushHistory();
     bridge.chrome.editorAdjustmentUiNonce += 1;
-    bridge.chrome.editorStatusMessage = '已升级保色引擎并重新解释光线参数；可撤销恢复旧版外观';
+    bridge.chrome.editorStatusMessage = '当前图层已使用新版光线、色彩与细节调整；可撤销恢复原有外观';
     setTimeout(() => bridge.requestFinalPreview(0), 0);
   }
 
@@ -290,6 +326,10 @@ export class EditorAdjustmentPageController {
 
   commit(bridge: EditorAdjustmentPageBridge, id: LumenAdjustmentControlId,
     rasterPreviewOnCommit: boolean, previewManagedByGesture: boolean = false): void {
+    if (!this.canEdit(bridge, bridge.getSession().selectedLayerId)) return;
+    if ((id.indexOf('curve-') === 0 || id.indexOf('hsl-') === 0 || id.indexOf('grading-') === 0 ||
+      id === 'texture' || id === 'clarity' || id === 'dehaze' || id === 'sharpening' ||
+      id === 'noise-reduction' || id === 'vignette') && !bridge.gateAdvancedAdjustment()) return;
     bridge.pushHistory();
     if (previewManagedByGesture) return;
     if (id !== 'layer-opacity' && (rasterPreviewOnCommit || bridge.selectedNeedsRasterPreview())) {

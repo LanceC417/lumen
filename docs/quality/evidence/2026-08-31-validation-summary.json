@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-08-31",
+  "baseline": "c957c80 + current uncommitted working tree",
+  "purpose": "本轮本地实现与验证记录，不是专业画质认证、生产部署或发行放行",
+  "artifact": {
+    "path": "apps/harmony/entry/build/default/outputs/default/entry-default-signed.hap",
+    "sha256": "73156f685bbe745f3652d0b255fead60e7de643a9ce4bf39914a2db16220c1e7",
+    "installed": true,
+    "device": "MatePadPro12_2",
+    "api": 24,
+    "system": "OpenHarmony-6.1.1.125"
+  },
+  "checks": [
+    {
+      "command": "pnpm check",
+      "status": "passed",
+      "harmony": {
+        "passed": 616,
+        "failed": 0,
+        "skipped": 0
+      },
+      "backend": {
+        "passed": 37,
+        "failed": 0,
+        "skipped": 1,
+        "skipReason": "默认检查不连接真实PostgreSQL；独立运行另验"
+      },
+      "admin": {
+        "passed": 6,
+        "failed": 0
+      },
+      "tools": {
+        "passed": 18,
+        "failed": 0
+      },
+      "typecheckWorkspaces": 3,
+      "architectureFiles": 392,
+      "logSha256": "3522decfe0477c8c5ad32a07c181101ce723d8ac1be93a5f46a852a2d94ad85a"
+    },
+    {
+      "command": "pnpm harmony:build:verify",
+      "status": "passed",
+      "cleanBuild": true,
+      "arkTsKnownIoWarnings": 365,
+      "warningBudget": 365,
+      "logSha256": "3e3aa0d8ef6098e00dcb30bb1be0fbd7fa82d34adf9089792cbfb206f784d7e9"
+    },
+    {
+      "command": "pnpm security:check && pnpm licenses:check && git diff --check",
+      "status": "passed"
+    },
+    {
+      "command": "pnpm --filter @lumen/backend test (LUMEN_TEST_POSTGRES_URL指向隔离Unix-socket测试库)；admin test；workspace typecheck；backend/admin build",
+      "status": "passed",
+      "backend": {
+        "passed": 38,
+        "failed": 0,
+        "skipped": 0
+      },
+      "admin": {
+        "passed": 6,
+        "failed": 0
+      },
+      "postgresVersion": "16.14",
+      "databaseIsolation": "临时实例，无TCP监听，结束已停止且无测试schema遗留；未连接业务数据库",
+      "logSha256": "ee889954100653289bc21e080a88c09ec6045093332f34db9972922217547574"
+    },
+    {
+      "command": "pnpm --registry=https://registry.npmjs.org --fetch-retries=0 --fetch-timeout=20000 audit --json",
+      "status": "passed-after-fix",
+      "includesDevDependencies": true,
+      "beforeAdvisories": 8,
+      "afterAdvisories": 0,
+      "lockSha256": "ca8f2ef62e14abc87468068f05a84f778bdf15060f15be208f75b2920c08f444",
+      "evidence": "2026-08-31-dependency-audit-after.json"
+    }
+  ],
+  "algorithmValidatedArtifactSha256": "d1cf906ab4464f342d7645d4aeb3990fdf747b4d3d1e1b802f4618876acc370f",
+  "uiFollowup": {
+    "scope": "首页入口、项目库导航、设置选中态与格式相机兼容性",
+    "artifactSha256": "9c72e49d3c1fca9848223ce05f3093d0c1d91a55ae504f972e1a4205565c8c75",
+    "settingsRuntimeTests": 22,
+    "compiledSelectionUpdatesVerified": true,
+    "installedKeepingData": true,
+    "ordinaryLaunchSucceeded": true,
+    "runningPidObserved": 6034,
+    "newFaultReportsObserved": false,
+    "deviceTouchOrVisualAcceptance": false,
+    "reason": "电脑操作工具能识别DevEco主窗口，不能识别独立MatePadPro12_2模拟器窗口；未冒充亲自点击通过"
+  },
+  "gallerySaveFollowup": {
+    "scope": "明确本机项目保存与图库新增副本，保留原位非破坏编辑为未落地核心目标",
+    "targetedTestsPassed": 13,
+    "installedKeepingData": true,
+    "ordinaryLaunchSucceeded": true,
+    "runningPidObserved": 18293,
+    "errorLevelLogEmptyAtObservation": true,
+    "newFaultReportsObserved": false,
+    "inPlaceGalleryEditingImplemented": false,
+    "platformBoundary": "API24公共SDK不开放图库原片与编辑数据完整读写；PhotoEditorExtension仅保证返回编辑成片，不能据此承诺同一图库条目与配方往返",
+    "launcherBadge": {
+      "sourceIconContainsComputerBadge": false,
+      "sourceAndHapDeviceTypes": ["tablet"],
+      "installedModuleDeviceTypes": ["tablet"],
+      "installedAbilityDeviceTypes": ["tablet"],
+      "installedDebug": true,
+      "installedContinuable": true,
+      "systemLauncherModule": "pad_sceneboard",
+      "badgeCauseConfirmed": false,
+      "codeFixApplied": false,
+      "status": "user-confirmed-resolved-after-reinstall",
+      "userVerification": {
+        "date": "2026-08-31",
+        "observedBy": "user",
+        "action": "重新安装应用",
+        "computerBadgeVisible": false,
+        "assistantVisualVerification": false
+      },
+      "boundary": "排查时系统桌面HAP不可读，未绕过权限；用户后续确认重装后角标消失，但无直接证据将原因归为缓存、debug、接续或PC支持"
+    }
+  },
+  "device": [
+    {
+      "evidence": "2026-08-31-workflow-api24.json",
+      "passed": 9,
+      "total": 10,
+      "scope": "320x240数学夹具的真实导入/执行/交付与模型精调；非触控/摄影画质",
+      "exception": "MP4系统无H.264编码能力；原全景还触发主线程6秒冻结，不能当性能通过"
+    },
+    {
+      "evidence": "2026-08-31-panorama-api24-final.json",
+      "passed": 1,
+      "total": 1,
+      "scope": "最终HAP修复后重跑，16,001ms，576x241，随后故障目录无新增冻结报告"
+    },
+    {
+      "evidence": "2026-08-31-adjustment-api24-final.json",
+      "passed": 33,
+      "total": 33,
+      "scope": "最终HAP真实像素自检；原图不变；9组空间/HSL非平场全幅预览/松手/PNG导出最大RGB差0"
+    }
+  ],
+  "freezeBeforeFix": {
+    "reason": "THREAD_BLOCK_6S",
+    "time": "2026-08-31 19:18:20",
+    "stack": [
+      "MultiBandBlendMath.sample",
+      "MultiBandBlendMath.reduce",
+      "MultiBandBlendMath.gaussianPyramid",
+      "MultiBandBlendMath.blendRgbaMultiBand",
+      "PanoramaBlendService.composePanoramaGraphStriped"
+    ],
+    "reportSha256": "af93091b85935f3acbe9b883202bb7d517cef2ce63a14477ec3f66815e02fe68",
+    "resolution": "多带与透明域恢复移到可取消TaskPool；缓冲转移、不克隆；旧内核金样逐字节一致"
+  },
+  "notVerified": [
+    "独立模拟器窗口逐屏点击/启动动画目视/真实触摸",
+    "真实相机RAW/ColorChecker/摄影画质",
+    "实体Pad大图峰值内存/能耗/温升/长任务",
+    "H.264硬件视频编码",
+    "线上身份/支付/反馈部署",
+    "下版本云盘/NAS/跨设备接续修图/免安装使用/碰一碰/专用外设",
+    "图库原位非破坏保存仅保留蓝图，等待官方支持后评估"
+  ]
+}

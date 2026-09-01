@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
 /**
@@ -6,6 +7,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
  */
 @Component
 export struct LumenNewCanvasDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 520;
   @Prop errorMessage: string = '';
@@ -21,7 +23,7 @@ export struct LumenNewCanvasDialog {
 
   @Builder
   private presetButton(label: string, width: number, height: number) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .height(34)
       .padding({ left: 12, right: 12 })
       .fontSize(LUMEN_METRICS.fontSm)
@@ -45,11 +47,11 @@ export struct LumenNewCanvasDialog {
         .onClick(() => this.onClose())
       Column() {
         Column({ space: 5 }) {
-          Text('新建画布')
+          Text(lumenText('新建画布', this.language))
             .fontSize(LUMEN_METRICS.fontXl)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
-          Text('横屏工作区会自动适合画布显示，导出保留这里设置的像素尺寸。')
+          Text(lumenText('横屏工作区会自动适合画布显示，导出保留这里设置的像素尺寸。', this.language))
             .fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textTertiary)
         }
@@ -67,7 +69,7 @@ export struct LumenNewCanvasDialog {
           .width('100%')
           Row({ space: 12 }) {
             Column({ space: 5 }) {
-              Text('宽度（像素）').width('100%').fontSize(LUMEN_METRICS.fontXs)
+              Text(lumenText('宽度（像素）', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.tokens().textTertiary)
               TextInput({ text: `${Math.round(this.canvasWidth)}` })
                 .width('100%')
@@ -84,7 +86,7 @@ export struct LumenNewCanvasDialog {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
             Column({ space: 5 }) {
-              Text('高度（像素）').width('100%').fontSize(LUMEN_METRICS.fontXs)
+              Text(lumenText('高度（像素）', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.tokens().textTertiary)
               TextInput({ text: `${Math.round(this.canvasHeight)}` })
                 .width('100%')
@@ -103,13 +105,13 @@ export struct LumenNewCanvasDialog {
           }
           .width('100%')
           Row({ space: LUMEN_METRICS.spaceSm }) {
-            Text('色彩空间').width(72).fontSize(LUMEN_METRICS.fontSm)
+            Text(lumenText('色彩空间', this.language)).width(72).fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textTertiary)
-            Text('sRGB').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+            Text(lumenText('sRGB', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
           }
           .width('100%')
-          Text(this.errorMessage === ''
-            ? '支持 64–30000 像素；默认采用风光常用 3:2 比例。' : this.errorMessage)
+          Text(lumenText(this.errorMessage === ''
+            ? '支持 64–30000 像素；默认采用风光常用 3:2 比例。' : this.errorMessage, this.language))
             .width('100%')
             .fontSize(LUMEN_METRICS.fontXs)
             .fontColor(this.errorMessage === '' ? this.tokens().textTertiary : this.tokens().danger)
@@ -121,14 +123,14 @@ export struct LumenNewCanvasDialog {
 
         Row({ space: LUMEN_METRICS.spaceSm }) {
           Blank()
-          Button('取消')
+          Button(lumenText('取消', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().textPrimary)
             .backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusMd)
             .onClick(() => this.onClose())
-          Button('创建')
+          Button(lumenText('创建', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().accentText)

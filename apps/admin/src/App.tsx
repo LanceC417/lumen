@@ -18,8 +18,9 @@ import type {
   SignedEntitlementToken,
   SubscriptionPlan
 } from "@lumen/shared";
-import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
+import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, requestBlob, requestJson } from "./api";
+import { AdminRequestScope } from './adminRequestScope';
 import { CommerceConfigFields } from "./components/CommerceConfigFields";
 import type {
   AdminAuditAction,
@@ -63,144 +64,11 @@ interface PendingGrant {
   summary: string[];
 }
 
-const sections: Array<{ id: SectionId; label: string; protected: boolean }> = [
-  { id: "dashboard", label: "数据看板", protected: true },
-  { id: "events", label: "运行事件", protected: true },
-  { id: "feedback", label: "反馈中心", protected: true },
-  { id: "entitlements", label: "权益支持", protected: true },
-  { id: "config", label: "远程配置", protected: false },
-  { id: "audit", label: "操作审计", protected: true }
-];
-
-const analyticsEventLabels: Record<AnalyticsEventName, string> = {
-  app_open: "应用启动",
-  project_create: "创建项目",
-  image_import: "导入图片",
-  raw_import: "导入 RAW",
-  raw_import_failed: "RAW 导入失败",
-  workflow_start: "风光任务开始",
-  workflow_success: "风光任务完成",
-  workflow_failed: "风光任务失败",
-  export_success: "导出完成",
-  export_failed: "导出失败",
-  delivery_failed: "结果交付失败",
-  subscription_trial_start: "开始 Pro 试用",
-  subscription_purchase_success: "Pro 购买完成",
-  feedback_submit: "提交反馈",
-  crash_report: "崩溃事件"
-};
-
-const failureEventNames: AnalyticsEventName[] = [
-  "raw_import_failed", "workflow_failed", "export_failed", "delivery_failed", "crash_report"
-];
-
-const analyticsStageLabels: Record<AnalyticsEventStage, string> = {
-  import: "导入",
-  probe: "探测",
-  develop: "RAW 显影",
-  preflight: "执行前检查",
-  align: "对齐",
-  merge: "合成",
-  render: "渲染",
-  encode: "编码",
-  deliver: "保存交付",
-  feedback: "反馈",
-  runtime: "运行时"
-};
-
-const workflowKindLabels: Record<AnalyticsWorkflowKind, string> = {
-  hdr: "HDR",
-  "focus-stack": "景深合成",
-  stack: "堆栈",
-  panorama: "全景拼接",
-  "milky-way-star-reduction": "银河缩星",
-  timelapse: "延时"
-};
-
-const failureCategoryLabels: Record<string, string> = {
-  unsupported_format: "格式不支持",
-  invalid_input: "输入无效",
-  permission_denied: "权限不足",
-  insufficient_storage: "存储空间不足",
-  memory_limit: "内存不足",
-  cancelled: "用户取消",
-  network_unavailable: "网络不可用",
-  decode_failed: "解码失败",
-  encode_failed: "编码失败",
-  alignment_failed: "对齐失败",
-  backend_rejected: "服务端拒绝",
-  corrupted_file: "文件损坏",
-  unknown: "未分类"
-};
-
-const feedbackStatusOptions: Array<{ value: FeedbackStatus | "all"; label: string }> = [
-  { value: "all", label: "全部状态" },
-  { value: "new", label: "待处理" },
-  { value: "viewed", label: "已查看" },
-  { value: "needMoreInfo", label: "需补充" },
-  { value: "confirmed", label: "已确认" },
-  { value: "fixing", label: "修复中" },
-  { value: "fixed", label: "已修复" },
-  { value: "closed", label: "已关闭" },
-  { value: "deferred", label: "已延期" }
-];
-
-const feedbackTypeOptions: Array<{ value: FeedbackType | "all"; label: string }> = [
-  { value: "all", label: "全部类型" },
-  { value: "suggestion", label: "产品建议" },
-  { value: "bug", label: "问题反馈" },
-  { value: "crash", label: "崩溃" },
-  { value: "rawCompatibility", label: "RAW 兼容" },
-  { value: "importExport", label: "导入导出" },
-  { value: "subscription", label: "订阅权益" },
-  { value: "other", label: "其他" }
-];
-
-const planOptions: Array<{ value: SubscriptionPlan; label: string }> = [
-  { value: "free", label: "Free（重置设备权益）" },
-  { value: "pro_monthly", label: "Pro 月度补偿" },
-  { value: "pro_yearly", label: "Pro 年度补偿" },
-  { value: "education", label: "教育权益" }
-];
-
-const featureFlagLabels: Record<keyof FeatureFlags, { title: string; description: string }> = {
-  enableAdvancedAdjustments: { title: "高级调整", description: "控制高级调色与局部调整能力。" },
-  enableMaskTools: { title: "蒙版工具", description: "控制蒙版与局部编辑入口。" },
-  enableLocalExport: { title: "本地导出", description: "控制设备本地静态图与序列导出。" },
-  enableCloudSync: { title: "云同步预留", description: "当前产品未交付云同步，默认应保持关闭。" },
-  enableAiEngine: { title: "AI 引擎预留", description: "仅用于接口预留，V1 不展示用户可见 AI 修图。" },
-  enableAiAgent: { title: "AI Agent 预留", description: "仅用于接口预留，V1 不允许自动执行工作流。" }
-};
-
-const planLimitLabels: Record<keyof PlanLimits, { title: string; suffix: string }> = {
-  freeMaxProjects: { title: "Free 最大项目数", suffix: "个" },
-  freeMaxLayers: { title: "Free 单项目最大图层", suffix: "层" },
-  freeMaxExportLongEdge: { title: "Free 导出最长边", suffix: "px" }
-};
-
-const auditActionLabels: Record<AdminAuditAction, string> = {
-  "feedback.update": "更新反馈",
-  "feedback.attachment.delete": "删除反馈附件",
-  "config.update": "发布配置",
-  "entitlement.grant": "发放权益",
-  "entitlement.reset": "重置权益"
-};
-
-const auditDetailLabels: Record<string, string> = {
-  status: "反馈状态",
-  handledBy: "处理人",
-  noteChanged: "处理备注变更",
-  attachmentId: "附件编号",
-  kind: "附件类型",
-  byteLength: "附件大小",
-  previousVersion: "原配置版本",
-  nextVersion: "新配置版本",
-  deviceId: "设备标识",
-  plan: "权益计划",
-  reason: "操作原因"
-};
+import { sections, analyticsEventLabels, failureEventNames, analyticsStageLabels, workflowKindLabels, failureCategoryLabels, feedbackStatusOptions, feedbackTypeOptions, planOptions, featureFlagLabels, planLimitLabels, auditActionLabels, auditDetailLabels } from './adminLabels';
 
 export function App() {
+  const requestScope = useRef(new AdminRequestScope()).current;
+  const publicRequestScope = useRef(new AdminRequestScope()).current;
   const [activeSection, setActiveSection] = useState<SectionId>("dashboard");
   const [adminToken, setAdminToken] = useState("");
   const [sessionState, setSessionState] = useState<SessionState>("idle");
@@ -271,6 +139,7 @@ export function App() {
 
   useEffect(() => {
     void loadRemoteConfig();
+    return () => { requestScope.invalidate(); publicRequestScope.invalidate(); };
   }, []);
 
   function handleAdminTokenChange(event: ChangeEvent<HTMLInputElement>) {
@@ -281,6 +150,7 @@ export function App() {
   }
 
   function clearProtectedData() {
+    requestScope.invalidate();
     setSummary(null);
     setEventRecords(null);
     setEventMatchedCount(null);
@@ -291,6 +161,22 @@ export function App() {
     setFeedbackHint("");
     setFeedbackAttachmentBusyId("");
     setEntitlementHint("");
+    setFeedbackStatusDraft(Object.create(null));
+    setFeedbackNoteDraft(Object.create(null));
+    setFeedbackOwnerDraft(Object.create(null));
+    setFeedbackKeyword('');
+    setEntitlementQuery(emptyEntitlementQuery());
+    setGrantDraft(emptyGrantDraft());
+    setPendingGrant(null);
+    setPendingConfigPublish(null);
+    setSummaryLoading(false);
+    setEventsLoading(false);
+    setFeedbackLoading(false);
+    setAuditLoading(false);
+    setEntitlementLoading(false);
+    setConfigSaving(false);
+    setGrantSaving(false);
+    setFeedbackSavingId('');
   }
 
   function expireSession(message = "管理员口令无效或已变更，请重新连接。") {
@@ -304,13 +190,16 @@ export function App() {
       setConnectionError("请输入管理员口令。口令只保存在当前页面内存中。");
       return;
     }
+    clearProtectedData();
     setSessionState("checking");
     setConnectionError("");
     setSummaryLoading(true);
+    const requestTicket = requestScope.begin('connectAdminSession');
     try {
       const nextSummary = await requestJson<DashboardSummary>("/admin/dashboard", {
-        headers: adminHeaders
+        headers: adminHeaders, signal: requestTicket.controller.signal
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setSummary(nextSummary);
       setSummaryError("");
       setSessionState("ready");
@@ -318,6 +207,7 @@ export function App() {
       // 避免仍捕获旧 sessionState 的闭包跳过反馈和审计加载。
       await Promise.all([loadEvents(undefined, true), loadFeedback(undefined, true), loadAudit(undefined, true)]);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       clearProtectedData();
       if (error instanceof ApiError && error.status === 401) {
         setSessionState("invalid");
@@ -327,7 +217,7 @@ export function App() {
         setConnectionError(errorMessage(error, "无法连接运维服务，请确认后端已启动。"));
       }
     } finally {
-      setSummaryLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setSummaryLoading(false);
     }
   }
 
@@ -337,19 +227,22 @@ export function App() {
     }
     setSummaryLoading(true);
     setSummaryError("");
+    const requestTicket = requestScope.begin('loadDashboard');
     try {
       const nextSummary = await requestJson<DashboardSummary>("/admin/dashboard", {
-        headers: adminHeaders
+        headers: adminHeaders, signal: requestTicket.controller.signal
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setSummary(nextSummary);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setSummaryError(errorMessage(error, "数据看板请求异常。"));
       }
     } finally {
-      setSummaryLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setSummaryLoading(false);
     }
   }
 
@@ -381,21 +274,24 @@ export function App() {
 
     setEventsLoading(true);
     setEventsError("");
+    const requestTicket = requestScope.begin('loadEvents');
     try {
       const endpoint = scope === "failures" ? "/admin/events/failures" : "/admin/events";
       const payload = await requestJson<AdminAnalyticsEventsResponse>(`${endpoint}?${query.toString()}`, {
-        headers: adminHeaders
+        headers: adminHeaders, signal: requestTicket.controller.signal
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setEventRecords(payload.items);
       setEventMatchedCount(payload.matchedCount);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setEventsError(errorMessage(error, "运行事件读取失败。"));
       }
     } finally {
-      setEventsLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setEventsLoading(false);
     }
   }
 
@@ -423,60 +319,70 @@ export function App() {
 
     setFeedbackLoading(true);
     setFeedbackError("");
+    const requestTicket = requestScope.begin('loadFeedback');
     try {
       const payload = await requestJson<{ items: FeedbackRecord[] }>(`/admin/feedback?${query.toString()}`, {
-        headers: adminHeaders
+        headers: adminHeaders, signal: requestTicket.controller.signal
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setFeedback(payload.items);
       setFeedbackStatusDraft(Object.create(null));
       setFeedbackNoteDraft(Object.create(null));
       setFeedbackOwnerDraft(Object.create(null));
       setRevealedContactIds(new Set());
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setFeedbackError(errorMessage(error, "反馈列表请求异常。"));
       }
     } finally {
-      setFeedbackLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setFeedbackLoading(false);
     }
   }
 
   async function updateFeedback(item: FeedbackRecord) {
+    if (sessionState !== 'ready') return;
     const nextStatus = feedbackStatusDraft[item.id] ?? item.status;
     const note = (feedbackNoteDraft[item.id] ?? item.note ?? "").trim();
     const handledBy = (feedbackOwnerDraft[item.id] ?? item.handledBy ?? "").trim();
     setFeedbackSavingId(item.id);
     setFeedbackHint("");
     setFeedbackError("");
+    const requestTicket = requestScope.begin('updateFeedback');
     try {
       const result = await requestJson<{ message: string }>(`/admin/feedback/${encodeURIComponent(item.id)}`, {
         method: "PATCH",
-        headers: jsonHeaders(adminHeaders),
+        headers: jsonHeaders(adminHeaders), signal: requestTicket.controller.signal,
         body: JSON.stringify({ status: nextStatus, note, handledBy })
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setFeedbackHint(`${item.id}：${result.message}`);
       await Promise.all([loadFeedback(), loadDashboard(), loadAudit()]);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setFeedbackError(errorMessage(error, `反馈 ${item.id} 更新失败。`));
       }
     } finally {
-      setFeedbackSavingId("");
+      if (requestScope.isCurrent(requestTicket)) setFeedbackSavingId("");
     }
   }
 
   async function downloadFeedbackAttachment(feedbackId: string, attachment: FeedbackAttachmentRef) {
+    if (sessionState !== 'ready') return;
     setFeedbackAttachmentBusyId(attachment.id);
     setFeedbackError("");
+    const requestTicket = requestScope.begin('downloadFeedbackAttachment');
     try {
       const blob = await requestBlob(
         `/admin/feedback/${encodeURIComponent(feedbackId)}/attachments/${encodeURIComponent(attachment.id)}`,
-        { headers: adminHeaders }
+        { headers: adminHeaders, signal: requestTicket.controller.signal }
       );
+      if (!requestScope.isCurrent(requestTicket)) return;
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
@@ -485,52 +391,61 @@ export function App() {
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setFeedbackError(errorMessage(error, `附件 ${attachment.fileName} 下载失败。`));
       }
     } finally {
-      setFeedbackAttachmentBusyId("");
+      if (requestScope.isCurrent(requestTicket)) setFeedbackAttachmentBusyId("");
     }
   }
 
   async function deleteFeedbackAttachment(feedbackId: string, attachment: FeedbackAttachmentRef) {
+    if (sessionState !== 'ready') return;
     if (!window.confirm(`确认永久删除附件“${attachment.fileName}”？删除后无法恢复。`)) {
       return;
     }
     setFeedbackAttachmentBusyId(attachment.id);
     setFeedbackError("");
     setFeedbackHint("");
+    const requestTicket = requestScope.begin('deleteFeedbackAttachment');
     try {
       await requestJson<{ deletedAt: string }>(
         `/admin/feedback/${encodeURIComponent(feedbackId)}/attachments/${encodeURIComponent(attachment.id)}`,
-        { method: "DELETE", headers: adminHeaders }
+        { method: "DELETE", headers: adminHeaders, signal: requestTicket.controller.signal }
       );
+      if (!requestScope.isCurrent(requestTicket)) return;
       setFeedbackHint(`${feedbackId}：附件 ${attachment.fileName} 已永久删除。`);
       await Promise.all([loadFeedback(), loadAudit()]);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setFeedbackError(errorMessage(error, `附件 ${attachment.fileName} 删除失败。`));
       }
     } finally {
-      setFeedbackAttachmentBusyId("");
+      if (requestScope.isCurrent(requestTicket)) setFeedbackAttachmentBusyId("");
     }
   }
 
   async function loadRemoteConfig() {
+    const requestScope = publicRequestScope;
     setConfigLoading(true);
     setConfigError("");
+    const requestTicket = requestScope.begin('loadRemoteConfig');
     try {
-      const config = await requestJson<RemoteConfig>("/config");
+      const config = await requestJson<RemoteConfig>("/config", { signal: requestTicket.controller.signal });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setRemoteConfig(config);
       setConfigDraft(createConfigDraft(config));
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       setConfigError(errorMessage(error, "远程配置读取失败，请确认后端服务已启动。"));
     } finally {
-      setConfigLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setConfigLoading(false);
     }
   }
 
@@ -561,33 +476,37 @@ export function App() {
   }
 
   async function confirmConfigPublish() {
-    if (pendingConfigPublish === null) {
+    if (pendingConfigPublish === null || sessionState !== 'ready') {
       return;
     }
     setConfigSaving(true);
     setConfigError("");
+    const requestTicket = requestScope.begin('confirmConfigPublish');
     try {
       const result = await requestJson<RemoteConfigResponse>("/admin/config", {
         method: "POST",
-        headers: jsonHeaders(adminHeaders),
+        headers: jsonHeaders(adminHeaders), signal: requestTicket.controller.signal,
         body: JSON.stringify(pendingConfigPublish.update)
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setPendingConfigPublish(null);
       setConfigHint(`配置 v${result.version} 已发布，生效时间 ${formatDateTime(result.updatedAt)}。`);
       await Promise.all([loadRemoteConfig(), loadAudit()]);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         setPendingConfigPublish(null);
         expireSession();
       } else if (error instanceof ApiError && error.status === 409) {
         setPendingConfigPublish(null);
         await loadRemoteConfig();
+        if (!requestScope.isCurrent(requestTicket)) return;
         setConfigError("线上配置版本已被其他管理员更新，页面已刷新。请重新核对差异后再发布。");
       } else {
         setConfigError(errorMessage(error, "远程配置发布失败。"));
       }
     } finally {
-      setConfigSaving(false);
+      if (requestScope.isCurrent(requestTicket)) setConfigSaving(false);
     }
   }
 
@@ -602,20 +521,24 @@ export function App() {
   }
 
   async function inspectEntitlementRequest(request: AdminEntitlementQueryRequest, successHint?: string) {
+    if (sessionState !== 'ready') return;
     setEntitlementLoading(true);
     setEntitlementError("");
     setEntitlementHint("");
     setEntitlementInspection(null);
+    const requestTicket = requestScope.begin('inspectEntitlementRequest');
     try {
       const payload = await requestJson<EntitlementInspectResponse>("/admin/entitlements/inspect", {
         method: "POST",
-        headers: jsonHeaders(adminHeaders),
+        headers: jsonHeaders(adminHeaders), signal: requestTicket.controller.signal,
         body: JSON.stringify(request)
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       const safeInspection = sanitizeEntitlementInspection(payload);
       setEntitlementInspection(safeInspection);
       setEntitlementHint(successHint ?? "已读取服务端权益记录。签名令牌不会在后台页面显示或留存。");
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else if (error instanceof ApiError && error.status === 404) {
@@ -624,7 +547,7 @@ export function App() {
         setEntitlementError(errorMessage(error, "权益查询失败。"));
       }
     } finally {
-      setEntitlementLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setEntitlementLoading(false);
     }
   }
 
@@ -659,18 +582,20 @@ export function App() {
   }
 
   async function confirmGrant() {
-    if (pendingGrant === null) {
+    if (pendingGrant === null || sessionState !== 'ready') {
       return;
     }
     const request = pendingGrant.request;
     setGrantSaving(true);
     setEntitlementError("");
+    const requestTicket = requestScope.begin('confirmGrant');
     try {
       const payload = await requestJson<SignedEntitlementToken>("/admin/entitlements/grant", {
         method: "POST",
-        headers: jsonHeaders(adminHeaders),
+        headers: jsonHeaders(adminHeaders), signal: requestTicket.controller.signal,
         body: JSON.stringify(request)
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setPendingGrant(null);
       const successHint = `${planLabel(payload.plan)} 已写入服务端，权益版本 ${payload.entitlementVersion}。签名令牌未在页面显示。`;
       const query: AdminEntitlementQueryRequest = { deviceId: request.deviceId };
@@ -682,6 +607,7 @@ export function App() {
       }
       await Promise.all([inspectEntitlementRequest(query, successHint), loadAudit()]);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         setPendingGrant(null);
         expireSession();
@@ -689,7 +615,7 @@ export function App() {
         setEntitlementError(errorMessage(error, "权益操作失败。"));
       }
     } finally {
-      setGrantSaving(false);
+      if (requestScope.isCurrent(requestTicket)) setGrantSaving(false);
     }
   }
 
@@ -700,19 +626,22 @@ export function App() {
     const limit = limitOverride ?? auditLimit;
     setAuditLoading(true);
     setAuditError("");
+    const requestTicket = requestScope.begin('loadAudit');
     try {
       const payload = await requestJson<{ items: AdminAuditRecord[] }>(`/admin/audit?limit=${limit}`, {
-        headers: adminHeaders
+        headers: adminHeaders, signal: requestTicket.controller.signal
       });
+      if (!requestScope.isCurrent(requestTicket)) return;
       setAuditRecords(payload.items);
     } catch (error) {
+      if (!requestScope.isCurrent(requestTicket)) return;
       if (isUnauthorized(error)) {
         expireSession();
       } else {
         setAuditError(errorMessage(error, "审计日志读取失败。"));
       }
     } finally {
-      setAuditLoading(false);
+      if (requestScope.isCurrent(requestTicket)) setAuditLoading(false);
     }
   }
 

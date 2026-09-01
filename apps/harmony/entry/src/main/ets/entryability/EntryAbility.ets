@@ -21,11 +21,11 @@ import { AnalyticsDeviceType } from '../services/backend/AnalyticsEventMath';
 import { RemoteAccessRepositoryService } from '../services/backend/RemoteAccessRepositoryService';
 import { CrashRecoveryService } from '../services/project/CrashRecoveryService';
 import { WorkflowNativeSmokeService } from '../services/dev/WorkflowNativeSmokeService';
+import { AppPreferencesService } from '../services/settings/AppPreferencesService';
 
 const LOG_DOMAIN = 0x0001;
 const LOG_TAG = 'LumenEntry';
-// AppStorage 中存储产品主题的键名。深色是专业工作区的首选形态，用户仍可在首页
-// 切换到完整浅色主题；系统颜色变化不应在编辑过程中擅自覆盖产品内选择。
+// 应用偏好在首页首帧前恢复；只在“跟随系统”时接受设备颜色变化。
 const STORAGE_KEY_DARK_MODE = 'lumenIsDarkMode';
 const PRODUCT_DEFAULT_DARK_MODE = true;
 const APP_VERSION = '0.2.0';
@@ -33,7 +33,7 @@ const APP_VERSION = '0.2.0';
 // EntryAbility 负责应用启动和窗口生命周期。编辑引擎初始化不要放在这里，
 // 这样启动更快，也方便后续单独测试 RAW 和渲染模块。
 //
-// 主题默认使用深色专业工作区；页面通过 @StorageLink 提供显式浅色切换。
+// UI 主题与照片色彩管线相互独立，不因界面外观改变工作像素。
 export default class EntryAbility extends UIAbility {
   // 持有主窗口引用，便于 onConfigurationUpdate 时刷新系统栏配色。
   private mainWindow: window.Window | null = null;
@@ -44,8 +44,7 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     // 启动时优先初始化本地原生能力挂接，避免进入页面后再做一次性探测。
-    // 启动即把系统颜色模式写入 AppStorage，页面层首帧就能拿到正确主题。
-    AppStorage.setOrCreate<boolean>(STORAGE_KEY_DARK_MODE, PRODUCT_DEFAULT_DARK_MODE);
+    AppPreferencesService.initialize(this.context);
     this.configureBackendEndpoint();
     this.registerRuntimeErrorObserver();
     void this.startAnalyticsSession();
@@ -85,8 +84,9 @@ export default class EntryAbility extends UIAbility {
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Lumen ability created');
   }
 
-  // 系统配置变化只刷新窗口材质；产品内主题选择保持稳定，避免编辑时突然换色。
+  // 系统配置回调也包含应用主动切换；由偏好策略决定是否采用系统主题，避免互相覆盖。
   onConfigurationUpdate(_newConfig: Configuration): void {
+    AppPreferencesService.refreshSystemTheme();
     const isDark = AppStorage.get<boolean>(STORAGE_KEY_DARK_MODE) ?? PRODUCT_DEFAULT_DARK_MODE;
     this.applySystemBarTheme(isDark);
     hilog.info(LOG_DOMAIN, LOG_TAG, 'Configuration updated, product dark mode: %{public}s', String(isDark));
@@ -224,9 +224,6 @@ export default class EntryAbility extends UIAbility {
   private analyticsDeviceType(): AnalyticsDeviceType {
     if (deviceInfo.deviceType === 'tablet') {
       return 'pad';
-    }
-    if (deviceInfo.deviceType === '2in1') {
-      return 'pc';
     }
     return 'unknown';
   }

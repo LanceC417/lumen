@@ -13,11 +13,14 @@ const home = readFileSync(new URL(
 ), 'utf8');
 
 describe('S0 single-photo import contract', () => {
-  test('首页把系统图库作为主来源并保留文件次入口', () => {
-    assert.match(home, /title: '打开照片'/);
-    assert.match(home, /action: \(\): void => this\.onAction\('gallery'\)/);
-    assert.match(home, /label: '从文件打开'/);
-    assert.match(home, /action: \(\): void => this\.onAction\('import'\)/);
+  test('首页图库和文件是同等主入口，不展示禁用 RAW 占位或格式工程说明', () => {
+    for (const [label, action] of [['从图库打开', 'gallery'], ['从文件打开', 'import']]) {
+      assert.match(home, new RegExp(`LumenHomeActionTile\\(\\{[^}]*title: '${label}'[^}]*isEnabled: this\\.importEnabled,[^}]*this\\.onAction\\('${action}'\\)`));
+    }
+    assert.doesNotMatch(home, /RAW 显影 · 暂未开放|this\.rawReleaseReady|RAW 相机兼容性/);
+    assert.doesNotMatch(home, /workflows\[0\]\.availabilityNotice/);
+    assert.match(home, /detail: '选择图库中的照片'/);
+    assert.match(home, /detail: '浏览设备与云盘中的照片'/);
     assert.match(service, /PhotoViewPicker\(\)\.select/);
   });
 

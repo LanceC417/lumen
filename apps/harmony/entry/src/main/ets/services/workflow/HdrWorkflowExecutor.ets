@@ -38,8 +38,8 @@ import {
   planWorkflowStripe,
   WORKFLOW_MAX_SOURCE_PIXELS
 } from './WorkflowStripeMath';
-import { toneMapHdrChannel } from './HdrToneMapMath';
-import { hdrRelativeExposureScale } from './HdrExposureMath';
+import { toneMapHdrRgb } from './HdrToneMapMath';
+import { hdrDeghostWeight, hdrMotionBrightness, hdrRelativeExposureScale } from './HdrExposureMath';
 import {
   applyLongExposureSmoothing,
   removeMovingObjectsStripe,
@@ -107,6 +107,8 @@ export class HdrWorkflowExecutor {
     state.height = crop.height;
     const referenceIndex = WorkflowRasterService.referenceIndex(envelope, prepared);
     const referenceMean = Math.max(0.0001, prepared.thumbnails[referenceIndex].linearMean);
+    const exposureScales: number[] = prepared.thumbnails.map((thumbnail: LumaThumbnail): number =>
+      hdrRelativeExposureScale(thumbnail.linearMean, referenceMean));
     const deghost = (envelope.task.parameters.hdrDeghostStrength === undefined
       ? 50 : envelope.task.parameters.hdrDeghostStrength) / 100;
     const compression = (envelope.task.parameters.hdrToneCompression === undefined
@@ -126,7 +128,8 @@ export class HdrWorkflowExecutor {
       let radianceOutputPath = '';
       if (mergeMode === 'natural-fusion') {
         await HdrWorkflowExecutor.mergeNaturalExposureFusionStriped(
-          context, envelope, stores, referenceIndex, deghost, compression, rawOutput, deghostMapRaw, state
+          context, envelope, stores, referenceIndex, exposureScales,
+          deghost, compression, rawOutput, deghostMapRaw, state
         );
       } else {
         const radiancePath = WorkflowExecutionRuntimeService.scratchPath(state, 'hdr-radiance', 'f32');
@@ -205,7 +208,7 @@ export class HdrWorkflowExecutor {
   ): Promise<number> {
     const width = stores[0].width;
     const height = stores[0].height;
-    const plan = planWorkflowStripe(width, height, 44);
+    const plan = planWorkflowStripe(width, height, 48);
     const stripeCount = Math.ceil(height / plan.rows);
     let logLuminanceSum = 0;
     let target: fileIo.File | undefined = undefined;
@@ -227,6 +230,7 @@ export class HdrWorkflowExecutor {
         const accumWeight = new Float32Array(pixelCount);
         const suppressionEvidence = new Float32Array(pixelCount);
         const reference = WorkflowExecutionRuntimeService.readRawRows(stores[referenceIndex], startRow, rowCount);
+        const referenceBrightness = HdrWorkflowExecutor.referenceMotionBrightness(reference);
         for (let frameIndex = 0; frameIndex < stores.length; frameIndex += 1) {
           const frame = frameIndex === referenceIndex
             ? reference
@@ -236,24 +240,25 @@ export class HdrWorkflowExecutor {
           );
           for (let pixel = 0; pixel < pixelCount; pixel += 1) {
             const offset = pixel * 4;
+            if (frame[offset + 3] === 0) continue;
             const r = frame[offset] / 255;
             const g = frame[offset + 1] / 255;
             const b = frame[offset + 2] / 255;
+            const linearR = WorkflowRasterService.srgbToLinear(r);
+            const linearG = WorkflowRasterService.srgbToLinear(g);
+            const linearB = WorkflowRasterService.srgbToLinear(b);
             const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             const centered = luma - 0.5;
             let weight = Math.exp(-(centered * centered) / 0.08) + 0.001;
-            if (frameIndex !== referenceIndex) {
-              const referenceLuma = WorkflowRasterService.luma(
-                reference[offset], reference[offset + 1], reference[offset + 2]
-              ) / 255;
-              const difference = Math.abs(referenceLuma - luma);
-              const remainingWeight = 1 / (1 + difference * difference * 24 * deghost);
+            if (frameIndex !== referenceIndex && reference[offset + 3] !== 0) {
+              const remainingWeight = hdrDeghostWeight(referenceBrightness[pixel],
+                0.2126 * linearR + 0.7152 * linearG + 0.0722 * linearB, exposureScale, deghost);
               weight *= remainingWeight;
               suppressionEvidence[pixel] = Math.max(suppressionEvidence[pixel], 1 - remainingWeight);
             }
-            accumR[pixel] += WorkflowRasterService.srgbToLinear(r) / exposureScale * weight;
-            accumG[pixel] += WorkflowRasterService.srgbToLinear(g) / exposureScale * weight;
-            accumB[pixel] += WorkflowRasterService.srgbToLinear(b) / exposureScale * weight;
+            accumR[pixel] += linearR / exposureScale * weight;
+            accumG[pixel] += linearG / exposureScale * weight;
+            accumB[pixel] += linearB / exposureScale * weight;
             accumWeight[pixel] += weight;
           }
           await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
@@ -314,6 +319,7 @@ export class HdrWorkflowExecutor {
     envelope: WorkflowExecutionEnvelope,
     stores: RawRasterStore[],
     referenceIndex: number,
+    exposureScales: number[],
     deghost: number,
     naturalness: number,
     rawOutput: string,
@@ -322,7 +328,7 @@ export class HdrWorkflowExecutor {
   ): Promise<void> {
     const width = stores[0].width;
     const height = stores[0].height;
-    const plan = planWorkflowStripe(width, height, 36);
+    const plan = planWorkflowStripe(width, height, 40);
     const stripeCount = Math.ceil(height / plan.rows);
     let target: fileIo.File | undefined = undefined;
     let deghostTarget: fileIo.File | undefined = undefined;
@@ -343,6 +349,7 @@ export class HdrWorkflowExecutor {
         const accumWeight = new Float32Array(pixelCount);
         const suppressionEvidence = new Float32Array(pixelCount);
         const reference = WorkflowExecutionRuntimeService.readRawRows(stores[referenceIndex], startRow, rowCount);
+        const referenceBrightness = HdrWorkflowExecutor.referenceMotionBrightness(reference);
         for (let frameIndex = 0; frameIndex < stores.length; frameIndex += 1) {
           const frame = frameIndex === referenceIndex
             ? reference
@@ -355,6 +362,9 @@ export class HdrWorkflowExecutor {
             const r = frame[offset] / 255;
             const g = frame[offset + 1] / 255;
             const b = frame[offset + 2] / 255;
+            const linearR = WorkflowRasterService.srgbToLinear(r);
+            const linearG = WorkflowRasterService.srgbToLinear(g);
+            const linearB = WorkflowRasterService.srgbToLinear(b);
             const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             const centered = luma - 0.5;
             const wellExposed = Math.exp(-(centered * centered) / 0.08) + 0.002;
@@ -367,18 +377,16 @@ export class HdrWorkflowExecutor {
               // 自然度越高，越多保留参考帧的中间调和局部反差；0 仍是完整多帧融合。
               weight *= 1 + Math.max(0, Math.min(1, naturalness)) * 1.5;
             }
-            if (frameIndex !== referenceIndex) {
-              const referenceLuma = WorkflowRasterService.luma(
-                reference[offset], reference[offset + 1], reference[offset + 2]
-              ) / 255;
-              const difference = Math.abs(referenceLuma - luma);
-              const remainingWeight = 1 / (1 + difference * difference * 24 * deghost);
+            if (frameIndex !== referenceIndex && reference[offset + 3] !== 0) {
+              const remainingWeight = hdrDeghostWeight(referenceBrightness[pixel],
+                0.2126 * linearR + 0.7152 * linearG + 0.0722 * linearB,
+                exposureScales[frameIndex], deghost);
               weight *= remainingWeight;
               suppressionEvidence[pixel] = Math.max(suppressionEvidence[pixel], 1 - remainingWeight);
             }
-            accumR[pixel] += WorkflowRasterService.srgbToLinear(r) * weight;
-            accumG[pixel] += WorkflowRasterService.srgbToLinear(g) * weight;
-            accumB[pixel] += WorkflowRasterService.srgbToLinear(b) * weight;
+            accumR[pixel] += linearR * weight;
+            accumG[pixel] += linearG * weight;
+            accumB[pixel] += linearB * weight;
             accumWeight[pixel] += weight;
           }
           await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
@@ -431,6 +439,19 @@ export class HdrWorkflowExecutor {
         }
       }
     }
+  }
+
+  static referenceMotionBrightness(reference: Uint8Array): Float32Array {
+    // 每条带只缓存一份参考亮度；额外 4 B/像素计入两种融合模式的 48/40 B 条带预算。
+    const brightness = new Float32Array(reference.length / 4);
+    for (let pixel = 0; pixel < brightness.length; pixel += 1) {
+      const offset = pixel * 4;
+      brightness[pixel] = hdrMotionBrightness(
+        0.2126 * WorkflowRasterService.srgbToLinear(reference[offset] / 255) +
+        0.7152 * WorkflowRasterService.srgbToLinear(reference[offset + 1] / 255) +
+        0.0722 * WorkflowRasterService.srgbToLinear(reference[offset + 2] / 255));
+    }
+    return brightness;
   }
 
   static deghostDiagnosticStripe(suppression: Float32Array): Uint8Array {
@@ -504,6 +525,7 @@ export class HdrWorkflowExecutor {
     const key = 0.18 + (1 - compression) * 0.18;
     const shoulder = 0.8 + compression * 3.2;
     const scale = key / Math.max(0.0001, logAverage);
+    const mapped: number[] = [0, 0, 0];
     let target: fileIo.File | undefined = undefined;
     try {
       target = fileIo.openSync(
@@ -525,15 +547,16 @@ export class HdrWorkflowExecutor {
           const r = radiance[sourceOffset] * scale;
           const g = radiance[sourceOffset + 1] * scale;
           const b = radiance[sourceOffset + 2] * scale;
+          toneMapHdrRgb(r, g, b, shoulder, mapped);
           const targetOffset = pixel * 4;
           output[targetOffset] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(toneMapHdrChannel(r, shoulder)) * 255
+            WorkflowRasterService.linearToSrgb(mapped[0]) * 255
           );
           output[targetOffset + 1] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(toneMapHdrChannel(g, shoulder)) * 255
+            WorkflowRasterService.linearToSrgb(mapped[1]) * 255
           );
           output[targetOffset + 2] = WorkflowRasterService.byte(
-            WorkflowRasterService.linearToSrgb(toneMapHdrChannel(b, shoulder)) * 255
+            WorkflowRasterService.linearToSrgb(mapped[2]) * 255
           );
           output[targetOffset + 3] = 255;
         }

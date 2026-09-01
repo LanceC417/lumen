@@ -18,6 +18,15 @@ export const LUMEN_EXTERNAL_IMPORT_MAX_FILE_BYTES: number = 4 * 1024 * 1024 * 10
 export const LUMEN_EXTERNAL_IMPORT_MAX_INBOX_BYTES: number = 8 * 1024 * 1024 * 1024;
 export const LUMEN_EXTERNAL_IMPORT_MIN_FREE_BYTES: number = 1024 * 1024 * 1024;
 
+/** 收件箱和导入库都使用平铺文件；恢复回执不能通过 ../、子目录或根目录别名越界。 */
+export function isDirectExternalImportFile(directory: string, path: string): boolean {
+  const prefix = `${directory}/`;
+  if (typeof path !== 'string' || !path.startsWith(prefix)) return false;
+  const name = path.substring(prefix.length);
+  return name !== '' && name !== '.' && name !== '..' &&
+    name.indexOf('/') < 0 && name.indexOf('\\') < 0 && name.indexOf('\0') < 0;
+}
+
 export type ExternalImportByteBudgetDecision =
   'accepted' | 'empty' | 'invalid-size' | 'file-too-large' | 'inbox-too-large' | 'storage-reserve';
 

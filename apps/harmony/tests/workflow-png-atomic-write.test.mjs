@@ -52,11 +52,17 @@ function fixture(failure = '') {
       handles.set(fd, path);
       return { fd };
     },
-    closeSync() {},
+    closeSync(file) { events.push('close'); handles.delete(file.fd); },
     fsyncSync() { events.push('fsync'); },
-    accessSync: (path) => files.has(path),
+    accessSync(path) {
+      if (failure === 'cleanup-access') throw new Error('injected cleanup access failure');
+      return files.has(path);
+    },
     statSync: (path) => ({ size: files.get(typeof path === 'number' ? handles.get(path) : path).length }),
-    unlinkSync(path) { events.push(`unlink:${path}`); files.delete(path); },
+    unlinkSync(path) {
+      if (failure === 'cleanup-unlink') throw new Error('injected cleanup unlink failure');
+      events.push(`unlink:${path}`); files.delete(path);
+    },
     moveFileSync(from, to) {
       events.push('commit');
       assert.deepEqual(files.get(to), original, '提交前不能改写已有结果');
@@ -66,16 +72,17 @@ function fixture(failure = '') {
   };
   const image = {
     PixelMapFormat: { RGBA_8888: 0 }, AlphaType: { UNPREMUL: 0 },
-    async createPixelMap() { return { async release() {} }; },
+    async createPixelMap() { return { async release() { events.push('release-pixel'); } }; },
     createImagePacker() {
       return {
         async packToFile(_pixelMap, fd) {
           events.push('pack');
           assert.deepEqual(files.get('/result.png'), original);
-          files.set(handles.get(fd), failure === 'pack' ? encoded.subarray(0, 20) : encoded);
-          if (failure === 'pack') throw new Error('injected encoder failure');
+          const failPack = failure === 'pack' || failure.startsWith('cleanup-');
+          files.set(handles.get(fd), failPack ? encoded.subarray(0, 20) : encoded);
+          if (failPack) throw new Error('injected encoder failure');
         },
-        async release() {}
+        async release() { events.push('release-packer'); }
       };
     }
   };
@@ -100,7 +107,7 @@ function fixture(failure = '') {
       }
     }
   });
-  return { subject, files, events, original, encoded };
+  return { subject, files, events, original, encoded, handles };
 }
 
 describe('workflow PNG atomic write fault injection', () => {
@@ -121,6 +128,19 @@ describe('workflow PNG atomic write fault injection', () => {
       assert.deepEqual(state.files.get('/result.png'), state.original);
       assert.equal(state.files.size, 1);
       assert.equal(state.events.includes('commit'), false);
+    });
+  }
+
+  for (const failure of ['cleanup-access', 'cleanup-unlink']) {
+    test(`${failure}不覆盖编码主错误，仍释放图像/编码器和文件句柄`, async () => {
+      const state = fixture(failure);
+      await assert.rejects(state.subject.writePng('/result.png', new Uint8Array(4), 1, 1, 'sRGB'),
+        (error) => error.code === 'OUTPUT_ENCODE_FAILED' && /injected encoder failure/.test(error.message));
+      assert.deepEqual(state.files.get('/result.png'), state.original);
+      assert.equal(state.events.includes('commit'), false);
+      assert.equal(state.events.includes('release-packer'), true);
+      assert.equal(state.events.includes('release-pixel'), true);
+      assert.equal(state.handles.size, 0);
     });
   }
 

@@ -91,8 +91,8 @@ describe('风光选材与复核工作台展示', () => {
     const openIndex = row.indexOf('.onClick(() => this.onOpenWorkbench())');
     const statusActionsIndex = row.indexOf("if (this.job.status === 'succeeded')");
     assert.ok(openIndex >= 0 && openIndex < statusActionsIndex);
-    assert.match(row, /Text\('查看工作台 →'\)/);
-    assert.match(row, /accessibilityText\(`\$\{this\.title\}，\$\{this\.statusLabel\}，打开工作台`\)/);
+    assert.match(row, /Text\(lumenText\('查看工作台 →', this\.language\)\)/);
+    assert.match(row, /accessibilityText\(`\$\{lumenText\(this\.title, this\.language\)\}, \$\{lumenText\(this\.statusLabel, this\.language\)\}, \$\{\s*lumenText\('打开工作台', this\.language\)\}`\)/);
     assert.match(home, /onOpenWorkbench: \(\): void => this\.onJobAction\('open-workbench', item\.job\)/);
     assert.match(home, /export type LumenHomeJobActionId[\s\S]*?'open-workbench'/);
     assert.match(row, /this\.job\.status !== 'running'/);
@@ -122,7 +122,7 @@ describe('风光选材与复核工作台展示', () => {
     assert.match(start, /busy: this\.inFlight/);
     assert.match(start, /isEnabled: this\.primaryEnabled && !this\.inFlight/);
     assert.match(start, /alignItems\(HorizontalAlign\.Start\)\.enabled\(!this\.inFlight\)/);
-    assert.match(start, /private inspectorPane\(\)[\s\S]*?Text\(this\.statusMessage\)/);
+    assert.match(start, /private inspectorPane\(\)[\s\S]*?Text\(lumenText\(this\.statusMessage, this\.language\)\)/);
     assert.match(row, /enabled\(!this\.busy && this\.asset\.state === 'available'\)/);
     assert.ok((row.match(/enabled\(!this\.busy\)/g) ?? []).length >= 4);
   });

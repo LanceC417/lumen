@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test, { describe } from 'node:test';
 import {
   blendRgbaMultiBand,
@@ -82,5 +83,40 @@ test('宽全景会降低金字塔层数，但halo和核心行始终保持硬内�
     assert.ok(width * (plan.coreRows + plan.haloRows * 2) <= 1_048_576);
   }
   assert.throws(() => planMultiBandStripes(100000, 4000, 5, 1_048_576), /too wide/);
+});
+
+test('有界取消检查不改变任何像素，且可在卷积中途而非整条带结束时停止', () => {
+  const width = 257, height = 33;
+  const left = Uint8Array.from({ length: width * height * 4 }, (_, i) => (i * 17) % 256);
+  const right = Uint8Array.from(left, (value) => 255 - value);
+  const mask = new Uint8Array(width * height).fill(137);
+  const options = { levels: 5, maximumPixels: width * height };
+  const expected = blendRgbaMultiBand(left, right, mask, width, height, options);
+  let checkpoints = 0;
+  const actual = blendRgbaMultiBand(left, right, mask, width, height, options,
+    { checkpoint: () => { checkpoints++; } });
+  assert.equal(Buffer.compare(actual, expected), 0);
+  assert.ok(checkpoints > 100);
+  // 前十次包含首幅转换；该阈值落在第一座高斯金字塔的 5×5 卷积阶段。
+  let cancelledAt = 0;
+  assert.throws(() => blendRgbaMultiBand(left, right, mask, width, height, options, {
+    checkpoint: () => { if (++cancelledAt === 15) throw new Error('cancelled in pyramid'); }
+  }), /cancelled in pyramid/);
+  assert.equal(cancelledAt, 15);
+});
+
+test('线程迁移保持修复前生产内核的固定像素金样', () => {
+  // 金样由修复前生产文件 Git blob a93d3eb 执行同一确定性输入生成，而非由当前内核自证。
+  for (const [width, height, digest] of [
+    [1, 1, 'e437062d34ffa8c942caf237e225535fd9c3813cd635244b17f46a2ed671277a'],
+    [97, 53, 'd599d05b19149a3200cc7225183f58f78ff962c04f63d78ae2b08ad38960b570'],
+    [576, 240, '19d2e35f72688d24932bd08808799a84e3b20c2717fa6767e7e63c757aa22be0']
+  ]) {
+    const left = Uint8Array.from({ length: width * height * 4 }, (_, i) => (i * 17) % 256);
+    const right = Uint8Array.from(left, (value) => 255 - value);
+    const result = blendRgbaMultiBand(left, right, new Uint8Array(width * height).fill(137), width, height,
+      { levels: 5, maximumPixels: width * height }, { checkpoint() {} });
+    assert.equal(createHash('sha256').update(result).digest('hex'), digest, `${width}×${height}`);
+  }
 });
 });

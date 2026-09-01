@@ -23,7 +23,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: 8787
-      DATABASE_URL: postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      # 连接串由部署者编码后提供，不能把含 @/#/% 的随机密码直接拼入 URL。
+      DATABASE_URL: ${DATABASE_URL:?请提供已正确编码的 PostgreSQL 连接串}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-20}
       # Compose 内网由 PostgreSQL 原生网络隔离；公网 TLS 在外层网关终止。
       DATABASE_SSL_MODE: disable

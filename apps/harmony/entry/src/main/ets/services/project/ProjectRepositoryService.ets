@@ -169,22 +169,43 @@ export class ProjectRepositoryService {
     return stored === undefined ? undefined : ProjectRepositoryService.copyForPersistence(stored.session);
   }
 
-  /** 不改变 lastOpenedAt 的只读引用快照，供项目级联和存储回收使用。 */
+  /** 事务确认只检查正文存在性；JSON 不可读不能等同于项目已经删除。 */
+  static projectExists(context: common.Context, projectId: string): boolean {
+    ProjectRepositoryService.assertValidProjectId(projectId);
+    try {
+      return fileIo.accessSync(ProjectRepositoryService.getProjectPath(context, projectId));
+    } catch (_error) {
+      // 上层据此保留 unknown 状态；不能把权限/存储异常折叠成 false 后清空会话。
+      throw new Error('暂时无法确认项目是否已删除');
+    }
+  }
+
+  /** 回收专用的完整引用快照：任何不可读或待恢复项目都会中止扫描，不能当作“零引用”。 */
   static collectReferencedAssetUris(context: common.Context, excludingProjectId?: string): string[] {
     ProjectRepositoryService.ensureDirectories(context);
     const referenced: string[] = [];
     const directory = ProjectRepositoryService.getProjectDirectory(context);
+    let quarantined: string[];
+    try {
+      quarantined = fileIo.listFileSync(ProjectRepositoryService.getQuarantineDirectory(context));
+    } catch (_error) {
+      throw new Error('无法读取待恢复项目记录，暂缓素材回收');
+    }
+    for (let index = 0; index < quarantined.length; index++) {
+      // 首页可能已隔离损坏正文；隔离是保留恢复依据，不代表它引用的原片可以删除。
+      if (quarantined[index].endsWith('.corrupt')) throw new Error('存在待恢复项目，暂缓素材回收');
+    }
     const fileNames = fileIo.listFileSync(directory);
     for (let fileIndex = 0; fileIndex < fileNames.length; fileIndex++) {
       const fileName = fileNames[fileIndex];
       if (!fileName.endsWith(PROJECT_FILE_SUFFIX)) {
         continue;
       }
-      const stored = ProjectRepositoryService.readAndValidate(`${directory}/${fileName}`);
-      if (stored === undefined || (excludingProjectId !== undefined &&
-        stored.manifest.projectId === excludingProjectId)) {
-        continue;
-      }
+      const expectedId = fileName.substring(0, fileName.length - PROJECT_FILE_SUFFIX.length);
+      if (expectedId === excludingProjectId) continue;
+      const stored = ProjectRepositoryService.readAndValidate(`${directory}/${fileName}`, expectedId);
+      // 预检与正式扫描是不同次I/O；即使预检成功，这次失败也必须向回收事务传播。
+      if (stored === undefined) throw new Error('项目引用读取不完整，暂缓素材回收');
       const projectUris = ProjectRepositoryService.collectSessionAssetUris(stored.session);
       for (let uriIndex = 0; uriIndex < projectUris.length; uriIndex++) {
         if (referenced.indexOf(projectUris[uriIndex]) < 0) {
@@ -373,12 +394,12 @@ export class ProjectRepositoryService {
           // 保留最初的写入错误。
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
+      try {
+        if (fileIo.accessSync(temporaryPath)) {
           fileIo.unlinkSync(temporaryPath);
-        } catch (cleanupError) {
-          // 临时文件名不会被项目列表识别，下次保存仍可安全重试。
         }
+      } catch (cleanupError) {
+        // 访问或删除失败均不能覆盖写入主错误；临时文件不会被项目列表识别，可安全重试。
       }
       throw new Error(`项目文件写入失败：${ProjectRepositoryService.formatError(error as Error)}`);
     }
@@ -813,9 +834,16 @@ export class ProjectRepositoryService {
       return;
     }
     // 任一兄弟项目暂时不可读时，宁可延迟回收也不能把它仍引用的共享资产误删。
-    if (!ProjectRepositoryService.allProjectSnapshotsReadable(context)) return;
-    const referenced = ProjectRepositoryService.collectReferencedAssetUris(context);
-    const historyReferenced = ProjectHistoryRepositoryService.collectReferencedAssetUris(context);
+    let referenced: string[];
+    let historyReferenced: string[];
+    try {
+      if (!ProjectRepositoryService.allProjectSnapshotsReadable(context)) return;
+      referenced = ProjectRepositoryService.collectReferencedAssetUris(context);
+      historyReferenced = ProjectHistoryRepositoryService.collectReferencedAssetUris(context);
+    } catch (_error) {
+      // 正式项目已删除；引用复查失败只延后资产回收，不能误报项目删除失败或猜测资产无引用。
+      return;
+    }
     for (let historyIndex = 0; historyIndex < historyReferenced.length; historyIndex++) {
       if (referenced.indexOf(historyReferenced[historyIndex]) < 0) {
         referenced.push(historyReferenced[historyIndex]);
@@ -829,11 +857,11 @@ export class ProjectRepositoryService {
       const candidate = candidates[candidateIndex];
       const isOwned = candidate.startsWith(assetDirectoryPrefix) || candidate.startsWith(blankLayerPrefix) ||
         candidate.startsWith(maskDirectoryPrefix);
-      if (!isOwned || referenced.indexOf(candidate) >= 0 || !fileIo.accessSync(candidate)) {
+      if (!isOwned || referenced.indexOf(candidate) >= 0) {
         continue;
       }
       try {
-        fileIo.unlinkSync(candidate);
+        if (fileIo.accessSync(candidate)) fileIo.unlinkSync(candidate);
       } catch (_error) {
         // 项目本身已安全删除；无法回收的沙箱资产留待后续存储维护重试。
       }

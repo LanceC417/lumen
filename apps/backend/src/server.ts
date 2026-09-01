@@ -1,4 +1,6 @@
 import Fastify from "fastify";
+import type { Writable } from 'node:stream';
+import { errorLogSummary, requestLogSummary } from './security/logPrivacy';
 import { readEnv, type BackendEnv } from "./config/env";
 import { registerEntitlementRoutes } from "./routes/entitlements";
 import { registerFeedbackRoutes } from "./routes/feedback";
@@ -28,6 +30,7 @@ export interface LumenServerOptions {
   env?: BackendEnv;
   clock?: () => Date;
   logger?: boolean;
+  logStream?: Writable;
   commerceProvider?: CommerceVerificationProvider;
   publicRequestLimits?: readonly PublicRequestLimitRule[];
   repository?: BackendRepository;
@@ -37,8 +40,13 @@ export function createLumenServer(options: LumenServerOptions = {}) {
   const env = options.env ?? readEnv();
   const clock = options.clock ?? (() => new Date());
   const server = Fastify({
-    logger: options.logger ?? true,
+    logger: (options.logger ?? true) ? {
+      ...(options.logStream === undefined ? {} : { stream: options.logStream }),
+      serializers: { req: requestLogSummary, err: errorLogSummary }
+    } : false,
     bodyLimit: 256 * 1024,
+    requestTimeout: 120_000,
+    connectionTimeout: 60_000,
     requestIdHeader: false,
     trustProxy: env.trustedProxyHops ?? 0
   });
@@ -48,6 +56,19 @@ export function createLumenServer(options: LumenServerOptions = {}) {
     options.publicRequestLimits ?? DEFAULT_PUBLIC_REQUEST_LIMITS,
     () => clock().getTime()
   );
+
+  server.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: '接口不存在' }));
+  server.setErrorHandler((error, request, reply) => {
+    const candidate = (error as { statusCode?: number }).statusCode;
+    const statusCode = typeof candidate === 'number' && Number.isInteger(candidate) &&
+      candidate >= 400 && candidate <= 599 ? candidate : 500;
+    if (statusCode >= 500) request.log.error({ err: error }, 'API request failed');
+    // 框架解析异常可能包含请求正文片段，数据库异常可能包含 SQL/路径，均不回传原文。
+    return reply.code(statusCode).send({
+      error: statusCode >= 500 ? '服务暂时不可用，请稍后重试' : '请求格式无效或超过限制',
+      requestId: request.id
+    });
+  });
 
   server.addHook("onRequest", async (request, reply) => {
     await enforcePublicRequestLimit(publicRequestGuard, request, reply);
@@ -116,6 +137,8 @@ function resolveRepository(
       max: env.databasePoolMax ?? 20,
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
+      statement_timeout: 15_000,
+      idle_in_transaction_session_timeout: 15_000,
       ssl: env.databaseSsl === true ? { rejectUnauthorized: true } : false
     }, clock);
   }

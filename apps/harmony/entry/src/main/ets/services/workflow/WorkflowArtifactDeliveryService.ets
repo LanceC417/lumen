@@ -89,7 +89,6 @@ export class WorkflowArtifactDeliveryService {
     }
     try {
       await WorkflowArtifactDeliveryService.copyExactPng(sourceUri, destination, sourceBytes);
-      WorkflowArtifactDeliveryService.validatePng(destination, sourceBytes);
       return {
         status: '完成',
         message: '原尺寸 PNG 成片已保存并通过完整性复检',
@@ -97,7 +96,6 @@ export class WorkflowArtifactDeliveryService {
         bytesWritten: sourceBytes
       };
     } catch (error) {
-      WorkflowArtifactDeliveryService.clearPartialDestination(destination);
       return WorkflowArtifactDeliveryService.pngFailure(error as WorkflowArtifactDeliveryError);
     }
   }
@@ -118,7 +116,6 @@ export class WorkflowArtifactDeliveryService {
         return { status: '失败', message: '保存位置不能覆盖任务中的 32F HDR 源文件' };
       }
       await WorkflowArtifactDeliveryService.copyExact(sourceUri, destination, sourceBytes);
-      WorkflowArtifactDeliveryService.validatePfm(destination, sourceBytes);
       return {
         status: '完成',
         message: '32F HDR 合成缓存已保存到选定位置',
@@ -193,21 +190,23 @@ export class WorkflowArtifactDeliveryService {
     expectedBytes: number): Promise<void> {
     let source: fileIo.File | undefined = undefined;
     let destination: fileIo.File | undefined = undefined;
+    let ownsEmptyDestination = false;
     try {
       source = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
       try {
-        destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      } catch (_error) {
-        try {
-          destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
-          fileIo.truncateSync(destination.fd, 0);
-        } catch (error) {
-          const businessError = error as BusinessError;
-          throw new WorkflowArtifactDeliveryError(
-            'DESTINATION_OPEN_FAILED', '选定的保存位置不可写', businessError.code
-          );
-        }
+        destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
+      } catch (error) {
+        const businessError = error as BusinessError;
+        throw new WorkflowArtifactDeliveryError(
+          'DESTINATION_OPEN_FAILED', '选定的保存位置不可写', businessError.code
+        );
       }
+      // 先读元信息再取得本次写入所有权；禁止使用 TRUNC 打开用户目标。
+      if (fileIo.statSync(destination.fd).size !== 0) {
+        throw new WorkflowArtifactDeliveryError('INVALID_DESTINATION',
+          '保存目标已有内容，为保护现有文件未写入；请选择新文件名');
+      }
+      ownsEmptyDestination = true;
       await fileIo.copyFile(source.fd, destination.fd, 0);
       fileIo.fsyncSync(destination.fd);
       const destinationSize = fileIo.statSync(destination.fd).size;
@@ -217,7 +216,11 @@ export class WorkflowArtifactDeliveryService {
           `PNG 复制后字节数不一致（应为 ${expectedBytes}，实为 ${destinationSize}）`
         );
       }
+      WorkflowArtifactDeliveryService.validatePng(destinationUri, expectedBytes);
     } catch (error) {
+      if (ownsEmptyDestination && destination !== undefined) {
+        WorkflowArtifactDeliveryService.clearPartialDestination(destination);
+      }
       if (error instanceof WorkflowArtifactDeliveryError) {
         throw error;
       }
@@ -295,21 +298,24 @@ export class WorkflowArtifactDeliveryService {
   private static async copyExact(sourceUri: string, destinationUri: string, expectedBytes: number): Promise<void> {
     let source: fileIo.File | undefined = undefined;
     let destination: fileIo.File | undefined = undefined;
+    let ownsEmptyDestination = false;
     try {
       source = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
-      try {
-        destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      } catch (_error) {
-        destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
-        fileIo.truncateSync(destination.fd, 0);
+      destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
+      if (fileIo.statSync(destination.fd).size !== 0) {
+        throw new Error('保存目标已有内容，为保护现有文件未写入；请选择新文件名');
       }
+      ownsEmptyDestination = true;
       await fileIo.copyFile(source.fd, destination.fd, 0);
       fileIo.fsyncSync(destination.fd);
       if (fileIo.statSync(destination.fd).size !== expectedBytes) {
         throw new Error('32F HDR 复制后字节数不一致');
       }
+      WorkflowArtifactDeliveryService.validatePfm(destinationUri, expectedBytes);
     } catch (error) {
-      WorkflowArtifactDeliveryService.clearPartialDestination(destinationUri);
+      if (ownsEmptyDestination && destination !== undefined) {
+        WorkflowArtifactDeliveryService.clearPartialDestination(destination);
+      }
       throw error as Error;
     } finally {
       if (source !== undefined) {
@@ -327,20 +333,12 @@ export class WorkflowArtifactDeliveryService {
     }
   }
 
-  private static clearPartialDestination(destinationUri: string): void {
-    let cleanup: fileIo.File | undefined = undefined;
+  private static clearPartialDestination(destination: fileIo.File): void {
     try {
-      cleanup = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
-      fileIo.truncateSync(cleanup.fd, 0);
-      fileIo.fsyncSync(cleanup.fd);
+      // 只操作已经确认为空且由本次写入的 FD，不能按 URI 重新打开另一个文件清理。
+      fileIo.truncateSync(destination.fd, 0);
+      fileIo.fsyncSync(destination.fd);
     } catch (_error) {
-    } finally {
-      if (cleanup !== undefined) {
-        try {
-          fileIo.closeSync(cleanup);
-        } catch (_error) {
-        }
-      }
     }
   }
 

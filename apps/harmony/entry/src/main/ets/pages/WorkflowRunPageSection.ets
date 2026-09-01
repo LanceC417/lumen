@@ -1,4 +1,5 @@
 import { LumenHomeJobActionId, LumenHomeJobPresentation } from '../components/LumenHomeComponents';
+import { lumenText } from '../constants/LumenI18n';
 import { LumenWorkflowRunDialog } from '../components/LumenWorkflowRunDialog';
 import { WorkflowPageState } from './IndexPageState';
 import { WorkflowWorkbenchPageBridge, WorkflowWorkbenchPageController } from './WorkflowWorkbenchPageController';
@@ -6,6 +7,7 @@ import { WorkflowWorkbenchPageBridge, WorkflowWorkbenchPageController } from './
 /** 页面级装配：工作台关闭只隐藏界面，不中止处理；所有任务动作回到既有控制器。 */
 @Component
 export struct WorkflowRunPageSection {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @ObjectLink state: WorkflowPageState;
   @Prop isDarkMode: boolean = true;
   @Prop viewportWidth: number = 1280;
@@ -65,8 +67,8 @@ export struct WorkflowRunPageSection {
       this.workbench(this.selected()!)
     } else {
       Column({ space: 16 }) {
-        Text('任务已不存在，请返回任务列表查看。').fontColor(Color.White)
-        Button('返回任务列表').onClick(() => WorkflowWorkbenchPageController.close(this.state))
+        Text(lumenText('任务已不存在，请返回任务列表查看。', this.language)).fontColor(Color.White)
+        Button(lumenText('返回任务列表', this.language)).onClick(() => WorkflowWorkbenchPageController.close(this.state))
       }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor('#151619')
     }
   }

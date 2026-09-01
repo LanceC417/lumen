@@ -3,6 +3,7 @@ import {
   WorkflowExecutionError,
   WorkflowExecutionRuntimeService
 } from './WorkflowExecutionRuntimeService';
+import { sampleStarBackgroundLinearRgb, starEncodeLinear, starLinearChannel } from './StarColorMath';
 
 const ROWS_PER_YIELD: number = 16;
 const MAX_STAR_COUNT: number = 120_000;
@@ -111,10 +112,15 @@ export class StarReductionWorkflowService {
     const output = new Uint8Array(pixels);
     const mask = new Uint8Array(width * height);
     const effectiveRadius = Math.max(1, Math.ceil(radius * 1.8));
+    const backgroundRgb = new Float32Array(3);
     for (let starIndex = 0; starIndex < stars.length; starIndex += 1) {
+      if (starIndex % 128 === 0) {
+        await WorkflowExecutionRuntimeService.cooperate(context, jobId, outputDirectory);
+      }
       const star = stars[starIndex];
       const contrast = Math.max(0.01, star.peak - star.background);
-      const backgroundByte = star.background * 255;
+      if (!sampleStarBackgroundLinearRgb(pixels, width, height, star.x, star.y,
+        Math.max(3, Math.ceil(radius * 2)), Math.min(star.peak, star.background + 0.1), backgroundRgb)) continue;
       for (let dy = -effectiveRadius; dy <= effectiveRadius; dy += 1) {
         for (let dx = -effectiveRadius; dx <= effectiveRadius; dx += 1) {
           const distance = Math.sqrt(dx * dx + dy * dy);
@@ -128,6 +134,7 @@ export class StarReductionWorkflowService {
           }
           const pixel = y * width + x;
           const source = pixel * 4;
+          if (pixels[source + 3] === 0) continue;
           const sourceLuma = StarReductionWorkflowService.luma(
             pixels[source], pixels[source + 1], pixels[source + 2]
           ) / 255;
@@ -136,7 +143,7 @@ export class StarReductionWorkflowService {
           }
           const normalizedDistance = distance / effectiveRadius;
           const radialSuppression = 0.25 + 0.75 * Math.sin(normalizedDistance * Math.PI / 2);
-          const localStrength = strength * radialSuppression *
+          const localStrength = Math.max(0, Math.min(1, strength)) * radialSuppression *
             Math.min(1, (sourceLuma - star.background) / contrast);
           const maskValue = StarReductionWorkflowService.byte(localStrength * 255);
           if (maskValue <= mask[pixel]) {
@@ -144,15 +151,12 @@ export class StarReductionWorkflowService {
           }
           mask[pixel] = maskValue;
           for (let channel = 0; channel < 3; channel += 1) {
-            const sourceValue = pixels[source + channel];
-            output[source + channel] = StarReductionWorkflowService.byte(
-              sourceValue + (backgroundByte - sourceValue) * localStrength
+            const sourceValue = starLinearChannel(pixels[source + channel]);
+            output[source + channel] = starEncodeLinear(
+              sourceValue + (backgroundRgb[channel] - sourceValue) * localStrength
             );
           }
         }
-      }
-      if (starIndex % 128 === 0) {
-        await WorkflowExecutionRuntimeService.cooperate(context, jobId, outputDirectory);
       }
     }
     return { pixels: output, mask };
@@ -191,8 +195,9 @@ export class StarReductionWorkflowService {
         }
         const target = (y * width + x) * 4;
         for (let channel = 0; channel < 3; channel += 1) {
-          output[target + channel] = StarReductionWorkflowService.byte(
-            original[target + channel] * (1 - blend) + reduced[target + channel] * blend
+          output[target + channel] = starEncodeLinear(
+            starLinearChannel(original[target + channel]) * (1 - blend) +
+            starLinearChannel(reduced[target + channel]) * blend
           );
         }
       }
@@ -251,6 +256,7 @@ export class StarReductionWorkflowService {
     const clampedX = Math.max(0, Math.min(width - 1, x));
     const clampedY = Math.max(0, Math.min(height - 1, y));
     const index = (clampedY * width + clampedX) * 4;
+    if (pixels[index + 3] === 0) return 0;
     return StarReductionWorkflowService.luma(pixels[index], pixels[index + 1], pixels[index + 2]);
   }
 

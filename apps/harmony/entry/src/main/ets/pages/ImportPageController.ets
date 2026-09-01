@@ -89,6 +89,10 @@ export class ImportPageController {
         ImportService.discardManagedAsset(asset);
         throw new Error('IMPORT_CANCELLED');
       }
+      // 处理进度可以临时借用编辑画布，但导入归属必须取实际入口，不能追加到上次会话。
+      if (this.taskOriginView === 'home' || this.taskOriginView === 'projects') {
+        bridge.setCurrentView(this.taskOriginView);
+      }
       await this.publishResult(bridge, asset, '文件导入已取消', 'file_picker');
     } catch (error) {
       if ((error as Error).message === 'IMPORT_CANCELLED') {
@@ -96,7 +100,7 @@ export class ImportPageController {
       } else {
         bridge.state.importMessage = ImportService.formatImportError(error as Error);
       }
-      if (this.taskOriginView === 'home') bridge.setCurrentView('home');
+      if (this.taskOriginView === 'home' || this.taskOriginView === 'projects') bridge.setCurrentView(this.taskOriginView);
     } finally {
       this.finishFileTask(bridge, generation);
       bridge.state.activeImportAction = '';
@@ -140,7 +144,7 @@ export class ImportPageController {
     bridge.state.importStage = stage;
     bridge.state.importMessage = stage;
     bridge.chrome.editorStatusMessage = stage;
-    if (this.taskOriginView === 'home') bridge.setCurrentView('editor');
+    if (this.taskOriginView === 'home' || this.taskOriginView === 'projects') bridge.setCurrentView('editor');
     if (!firstStage) return;
     this.fiveSecondTimer = setTimeout((): void => {
       if (generation !== this.taskGeneration || this.cancelRequested) return;
@@ -243,7 +247,7 @@ export class ImportPageController {
     bridge.state.rawProbeMessage = ready.isRawCandidate ? 'RAW 已导入，可立即读取照片信息' : '图片已导入';
     bridge.state.rawProbeResult = EMPTY_RAW_RESULT;
     bridge.state.rawProbeRevision += 1;
-    const createdProject = bridge.getCurrentView() === 'home';
+    const createdProject = bridge.getCurrentView() === 'home' || bridge.getCurrentView() === 'projects';
     if (createdProject) bridge.createProjectFromAsset(ready);
     else if (bridge.getCurrentView() === 'editor') bridge.appendAsset(ready);
     else void bridge.saveProject();

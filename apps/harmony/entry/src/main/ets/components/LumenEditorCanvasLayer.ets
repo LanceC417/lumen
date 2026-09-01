@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { image } from '@kit.ImageKit';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { EditorCanvasInteractiveState } from '../models/EditorCanvasInteractiveState';
@@ -10,6 +11,7 @@ import { LumenEditorCropOverlay } from './LumenEditorCropOverlay';
  */
 @Component
 export struct LumenEditorCanvasLayer {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @ObjectLink interactiveState: EditorCanvasInteractiveState;
   @Prop isDarkMode: boolean = true;
   @Prop layer: EditorLayer;
@@ -279,7 +281,6 @@ export struct LumenEditorCanvasLayer {
       // 选中态由图层面板表达；画布不再绘制与竖图边缘不匹配的蓝框。
       .border({ width: 0, color: Color.Transparent })
       .position({ x: this.displayedX(), y: this.displayedY() })
-      .onMouse((event: MouseEvent) => this.onMouseSelect(event))
       .onClick(() => this.onSelect())
     }
   }
@@ -288,6 +289,7 @@ export struct LumenEditorCanvasLayer {
 /** 完整合成图像覆盖在画布上时，透明热区继续接收图层选择与拖动。 */
 @Component
 export struct LumenEditorLayerGestureOverlay {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop layer: EditorLayer;
   onMouseSelect: (event: MouseEvent) => void = () => {};
   onSelect: () => void = () => {};
@@ -305,7 +307,6 @@ export struct LumenEditorLayerGestureOverlay {
       .rotate({ x: 0, y: 0, z: 1, angle: this.layer.rotation })
       .border({ width: 0, color: Color.Transparent })
       .position({ x: this.layer.x, y: this.layer.y })
-      .onMouse((event: MouseEvent) => this.onMouseSelect(event))
       .onClick(() => this.onSelect())
   }
 }
@@ -313,6 +314,7 @@ export struct LumenEditorLayerGestureOverlay {
 /** 空文档提示是纯展示组件，不包含导入或项目创建逻辑。 */
 @Component
 export struct LumenEmptyCanvasHint {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop documentWidth: number = 0;
   @Prop documentHeight: number = 0;
@@ -324,20 +326,21 @@ export struct LumenEmptyCanvasHint {
 
   build() {
     Column({ space: LUMEN_METRICS.spaceSm }) {
-      Text('新建画布').fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+      Text(lumenText('新建画布', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textSecondary).maxLines(1)
-      Text(`${this.documentWidth} x ${this.documentHeight} · ${this.colorProfile}`)
+      Text(lumenText(`${this.documentWidth} x ${this.documentHeight} · ${this.colorProfile}`, this.language))
         .fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary).maxLines(1)
-      Text('从“导入”开始，或添加空白图层组织画面。')
+      Text(lumenText('从“导入”开始，或添加空白图层组织画面。', this.language))
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).maxLines(1)
     }
     .justifyContent(FlexAlign.Center).width('100%').height('100%')
   }
 }
 
-/** 桌面右键菜单只表达可用动作；页面继续负责权限判断之外的业务执行。 */
+/** 保留动作菜单实现供未来复用；当前触屏版本不绑定右键入口。 */
 @Component
 export struct LumenEditorCanvasContextMenu {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop inspectorVisible: boolean = true;
   @Prop chromeVisible: boolean = true;
   @Prop hasSelectedLayer: boolean = false;
@@ -357,27 +360,25 @@ export struct LumenEditorCanvasContextMenu {
 
   build() {
     Menu() {
-      MenuItem({ content: '适合画布', labelInfo: 'Ctrl + 0' }).onClick(() => this.onFitCanvas())
-      MenuItem({ content: '放大画布', labelInfo: 'Ctrl + +' }).onClick(() => this.onZoomIn())
-      MenuItem({ content: '缩小画布', labelInfo: 'Ctrl + -' }).onClick(() => this.onZoomOut())
-      MenuItem({ content: this.inspectorVisible ? '隐藏检查器' : '显示检查器', labelInfo: 'Tab' })
+      MenuItem({ content: lumenText('适合画布', this.language) }).onClick(() => this.onFitCanvas())
+      MenuItem({ content: lumenText('放大画布', this.language) }).onClick(() => this.onZoomIn())
+      MenuItem({ content: lumenText('缩小画布', this.language) }).onClick(() => this.onZoomOut())
+      MenuItem({ content: lumenText(this.inspectorVisible ? '隐藏检查器' : '显示检查器', this.language) })
         .onClick(() => this.onToggleInspector())
       if (this.hasSelectedLayer) {
-        MenuItem({ content: '打开所选图层检查器', labelInfo: '双击图层' })
+        MenuItem({ content: lumenText('打开所选图层检查器', this.language) })
           .onClick(() => this.onOpenInspector())
         if (this.hasWorkflowRecipe) {
           if (this.canManualTakeover) {
-            MenuItem({ content: '进入手动接管' }).onClick(() => this.onManualTakeover())
+            MenuItem({ content: lumenText('进入手动接管', this.language) }).onClick(() => this.onManualTakeover())
           }
-          MenuItem({ content: '重新打开合成配方' }).onClick(() => this.onReopenRecipe())
+          MenuItem({ content: lumenText('重新打开合成配方', this.language) }).onClick(() => this.onReopenRecipe())
         }
-        MenuItem({ content: '复制所选图层', labelInfo: 'Ctrl + D' })
+        MenuItem({ content: lumenText('复制所选图层', this.language) })
           .onClick(() => this.onDuplicateLayer())
-        MenuItem({ content: '删除所选图层', labelInfo: 'Delete' })
+        MenuItem({ content: lumenText('删除所选图层', this.language) })
           .enabled(this.canDeleteLayer).onClick(() => this.onDeleteLayer())
       }
-      MenuItem({ content: '滚轮平移 · Ctrl + 滚轮缩放', labelInfo: '空格 + 拖拽平移' })
-        .enabled(false)
     }
   }
 }
@@ -514,6 +515,7 @@ export interface LumenEditorCanvasActions {
  */
 @Component
 export struct LumenEditorCanvasSurface {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @ObjectLink interactiveState: EditorCanvasInteractiveState;
   @Prop state: LumenEditorCanvasSurfaceState;
   actions: LumenEditorCanvasActions = {
@@ -661,7 +663,7 @@ export struct LumenEditorCanvasSurface {
           if (this.state.compositePreviewStale) {
             Row({ space: 6 }) {
               LoadingProgress().width(13).height(13).color('#FFFFFF')
-              Text('正在更新合成').fontSize(10).fontColor('#FFFFFF')
+              Text(lumenText('正在更新合成', this.language)).fontSize(10).fontColor('#FFFFFF')
             }
             .padding({ left: 9, right: 9, top: 6, bottom: 6 })
             .borderRadius(10).backgroundColor('#99000000').position({ x: 12, y: 12 })
@@ -673,9 +675,9 @@ export struct LumenEditorCanvasSurface {
         } else if (this.state.awaitingCompositePreview) {
           Column({ space: 10 }) {
             LoadingProgress().width(28).height(28).color(this.tokens().accent)
-            Text(this.state.previewMessage === '' ? '正在生成合成预览' : this.state.previewMessage)
+            Text(lumenText(this.state.previewMessage === '' ? '正在生成合成预览' : this.state.previewMessage, this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
-            Button('取消', { type: ButtonType.Normal })
+            Button(lumenText('取消', this.language), { type: ButtonType.Normal })
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
               .height(48).padding({ left: 14, right: 14 }).borderRadius(10)
               .backgroundColor(this.tokens().control)
@@ -694,7 +696,7 @@ export struct LumenEditorCanvasSurface {
         if (this.state.awaitingAdjustmentPreview) {
           Row({ space: 6 }) {
             LoadingProgress().width(13).height(13).color('#FFFFFF')
-            Text('正在生成高清预览').fontSize(10).fontColor('#FFFFFF')
+            Text(lumenText('正在生成高清预览', this.language)).fontSize(10).fontColor('#FFFFFF')
           }
           .padding({ left: 9, right: 9, top: 6, bottom: 6 })
           .borderRadius(10).backgroundColor('#99000000').position({ x: 12, y: 12 })
@@ -721,12 +723,12 @@ export struct LumenEditorCanvasSurface {
             .hitTestBehavior(HitTestMode.Transparent)
           Column({ space: 6 }) {
             if (this.state.showHighlightClippingWarning) {
-              Text(`▲ 高光警告 ${(this.state.highlightClippingRatio * 100).toFixed(1)}%`)
+              Text(lumenText(`▲ 高光警告 ${(this.state.highlightClippingRatio * 100).toFixed(1)}%`, this.language))
                 .fontSize(12).fontColor('#FFFFFFFF').padding({ left: 9, right: 9, top: 6, bottom: 6 })
                 .borderRadius(8).backgroundColor('#CC9B2634')
             }
             if (this.state.showShadowClippingWarning) {
-              Text(`▼ 阴影警告 ${(this.state.shadowClippingRatio * 100).toFixed(1)}%`)
+              Text(lumenText(`▼ 阴影警告 ${(this.state.shadowClippingRatio * 100).toFixed(1)}%`, this.language))
                 .fontSize(12).fontColor('#FFFFFFFF').padding({ left: 9, right: 9, top: 6, bottom: 6 })
                 .borderRadius(8).backgroundColor('#CC24558E')
             }
@@ -748,18 +750,18 @@ export struct LumenEditorCanvasSurface {
             if (!this.state.importCancelRequested) {
               LoadingProgress().width(28).height(28).color(this.tokens().accent)
             }
-            Text(this.state.importCancelRequested ? '正在取消导入' : this.state.importStage)
+            Text(lumenText(this.state.importCancelRequested ? '正在取消导入' : this.state.importStage, this.language))
               .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text(this.state.importMessage).fontSize(LUMEN_METRICS.fontXs)
+            Text(lumenText(this.state.importMessage, this.language)).fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textSecondary).textAlign(TextAlign.Center).maxLines(3)
             if (this.state.importCanChooseWait) {
-              Button('继续等待', { type: ButtonType.Normal }).height(48).padding({ left: 20, right: 20 })
+              Button(lumenText('继续等待', this.language), { type: ButtonType.Normal }).height(48).padding({ left: 20, right: 20 })
                 .fontColor('#FFFFFF').backgroundColor(this.tokens().accent).borderRadius(10)
                 .onClick(() => this.actions.onContinueImport())
             }
             if (this.state.importCanCancel) {
-              Button(this.state.importCanChooseWait ? '取消并返回' : '取消', { type: ButtonType.Normal })
+              Button(lumenText(this.state.importCanChooseWait ? '取消并返回' : '取消', this.language), { type: ButtonType.Normal })
                 .height(48).padding({ left: 20, right: 20 }).fontColor(this.tokens().textSecondary)
                 .backgroundColor(this.tokens().control).borderRadius(10)
                 .onClick(() => this.actions.onCancelImport())
@@ -771,13 +773,13 @@ export struct LumenEditorCanvasSurface {
         if (this.state.requiresCompositePreview &&
           (this.state.previewPhase === 'failed' || this.state.previewPhase === 'cancelled')) {
           Column({ space: 8 }) {
-            Text(this.state.previewPhase === 'failed' ? '预览未完成' : '预览已取消')
+            Text(lumenText(this.state.previewPhase === 'failed' ? '预览未完成' : '预览已取消', this.language))
               .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text(this.state.previewMessage === '' ? '暂时无法生成合成预览' : this.state.previewMessage)
+            Text(lumenText(this.state.previewMessage === '' ? '暂时无法生成合成预览' : this.state.previewMessage, this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
               .textAlign(TextAlign.Center).constraintSize({ maxWidth: 320 }).maxLines(3)
-            Button('重试', { type: ButtonType.Normal })
+            Button(lumenText('重试', this.language), { type: ButtonType.Normal })
               .fontSize(LUMEN_METRICS.fontSm).fontColor('#FFFFFF')
               .height(48).padding({ left: 20, right: 20 }).borderRadius(12)
               .backgroundColor(this.tokens().accent)
@@ -824,9 +826,6 @@ export struct LumenEditorCanvasSurface {
     .backgroundColor(this.tokens().workspace)
     .onClick(() => this.actions.onCanvasClick())
     .onTouch((event: TouchEvent) => this.actions.onCanvasTouch(event))
-    .onMouse((event: MouseEvent) => { if (!this.state.cropEditing) this.actions.onCanvasMouse(event); })
-    .onAxisEvent((event: AxisEvent) => { if (!this.state.cropEditing) this.actions.onCanvasAxis(event); })
-    .bindContextMenu(this.contextMenu, ResponseType.RightClick)
     .gesture(
       GestureGroup(GestureMode.Parallel,
         // 浏览模式遵循系统照片应用：单指平移视口、双指缩放。图层变换仅由显式工具触发，

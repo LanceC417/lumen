@@ -53,6 +53,8 @@ export function requiresEditorRasterDraft(controlId: string): boolean {
     controlId === 'temperature' || controlId === 'tint' || controlId === 'vibrance' || controlId === 'saturation' ||
     controlId === 'texture' || controlId === 'clarity' || controlId === 'dehaze' ||
     controlId === 'sharpening' || controlId === 'noise-reduction' || controlId === 'vignette' ||
+    controlId.indexOf('curve-') === 0 || controlId.indexOf('hsl-') === 0 ||
+    controlId.indexOf('grading-') === 0 || controlId === 'lut-strength' ||
     controlId.indexOf('geometry-') === 0;
 }
 

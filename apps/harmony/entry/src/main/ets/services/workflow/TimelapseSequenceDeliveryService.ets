@@ -54,7 +54,7 @@ class TimelapseSequenceCopyFailure extends Error {
  *
  * 系统 DocumentViewPicker 一次接收所有目标文件名；只有它返回数量完全一致、
  * 非空且互不重复的 URI 后才开始写入。每帧使用 FD 到 FD 复制、fsync、字节数
- * 与 PNG 签名复核。单帧失败不会伪装成全序列成功，其半成品会删除或至少清空。
+ * 与 PNG 签名复核。失败只清空本次接管的空目标所产生的半成品，不清理未知目标。
  */
 export class TimelapseSequenceDeliveryService {
   static async pickAndSave(
@@ -151,8 +151,8 @@ export class TimelapseSequenceDeliveryService {
 
     const destinationError = TimelapseSequenceDeliveryService.validateDestinations(plans, destinations);
     if (destinationError !== undefined) {
-      const extraTargets = TimelapseSequenceDeliveryService.cleanupRejectedDestinations(
-        plans, destinations, items, destinationError
+      const extraTargets = TimelapseSequenceDeliveryService.describeRejectedDestinations(
+        destinations, items, destinationError
       );
       return TimelapseSequenceDeliveryService.summarize(
         job.jobId, items, destinationError.code, destinationError.message,
@@ -172,11 +172,13 @@ export class TimelapseSequenceDeliveryService {
         items[index].message = '已写入并通过 PNG 完整性校验';
       } catch (error) {
         const copyFailure = error as TimelapseSequenceCopyFailure;
-        items[index].status = copyFailure.cleanupStatus === '无法清理' ? '清理失败' : '已清理';
+        items[index].status = copyFailure.cleanupStatus === '未改动'
+          ? '未写入' : copyFailure.cleanupStatus === '无法清理' ? '清理失败' : '已清理';
         items[index].cleanupStatus = copyFailure.cleanupStatus;
         items[index].errorCode = copyFailure.deliveryError.code;
         items[index].systemErrorCode = copyFailure.deliveryError.systemErrorCode;
-        items[index].message = copyFailure.cleanupStatus === '无法清理'
+        items[index].message = copyFailure.cleanupStatus === '未改动'
+          ? `${copyFailure.deliveryError.message}；未改动保存目标` : copyFailure.cleanupStatus === '无法清理'
           ? `${copyFailure.deliveryError.message}；系统未允许清理目标，请在文件管理中删除该半成品`
           : `${copyFailure.deliveryError.message}；该帧半成品${copyFailure.cleanupStatus}`;
       }
@@ -269,10 +271,12 @@ export class TimelapseSequenceDeliveryService {
     let source: fileIo.File | undefined = undefined;
     let destination: fileIo.File | undefined = undefined;
     let failure: TimelapseSequenceDeliveryError | undefined = undefined;
+    let ownsEmptyDestination = false;
+    let cleanupStatus: TimelapseSequenceDeliveryCleanupStatus = '未改动';
     try {
       source = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
       destination = TimelapseSequenceDeliveryService.openWritableDestination(destinationUri);
-      fileIo.truncateSync(destination.fd, 0);
+      ownsEmptyDestination = true;
       await fileIo.copyFile(source.fd, destination.fd, 0);
       fileIo.fsyncSync(destination.fd);
 
@@ -295,6 +299,15 @@ export class TimelapseSequenceDeliveryService {
         TimelapseSequenceDeliveryService.wrapError(
           'COPY_FAILED', '无法将序列帧写入选定位置', error as BusinessError
         );
+      if (ownsEmptyDestination && destination !== undefined) {
+        try {
+          fileIo.truncateSync(destination.fd, 0);
+          fileIo.fsyncSync(destination.fd);
+          cleanupStatus = '已清空';
+        } catch (_cleanupError) {
+          cleanupStatus = '无法清理';
+        }
+      }
     } finally {
       if (source !== undefined) {
         try {
@@ -309,7 +322,6 @@ export class TimelapseSequenceDeliveryService {
         }
       }
     }
-    const cleanupStatus = TimelapseSequenceDeliveryService.cleanupDestination(destinationUri);
     throw new TimelapseSequenceCopyFailure(
       cleanupStatus,
       failure === undefined
@@ -319,44 +331,36 @@ export class TimelapseSequenceDeliveryService {
   }
 
   private static openWritableDestination(destinationUri: string): fileIo.File {
+    let destination: fileIo.File | undefined = undefined;
     try {
-      return fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-    } catch (_truncationModeError) {
-      let destination: fileIo.File;
-      try {
-        destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
-      } catch (error) {
-        throw TimelapseSequenceDeliveryService.wrapError(
-          'DESTINATION_OPEN_FAILED', '无法打开选定的保存位置', error as BusinessError
-        );
+      destination = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
+      if (fileIo.statSync(destination.fd).size !== 0) {
+        throw new TimelapseSequenceDeliveryError('INVALID_DESTINATION',
+          '保存目标已有内容，为保护现有文件未写入；请选择新文件名');
       }
-      try {
-        fileIo.truncateSync(destination.fd, 0);
-        return destination;
-      } catch (error) {
+      return destination;
+    } catch (error) {
+      if (destination !== undefined) {
         try {
           fileIo.closeSync(destination);
         } catch (_closeError) {
         }
-        throw TimelapseSequenceDeliveryService.wrapError(
-          'DESTINATION_OPEN_FAILED', '选定的保存位置不可写', error as BusinessError
-        );
       }
+      if (error instanceof TimelapseSequenceDeliveryError) throw error;
+      throw TimelapseSequenceDeliveryService.wrapError(
+        'DESTINATION_OPEN_FAILED', '无法打开选定的保存位置', error as BusinessError
+      );
     }
   }
 
-  private static cleanupRejectedDestinations(
-    plans: TimelapseSequenceFramePlan[],
+  private static describeRejectedDestinations(
     destinations: string[],
     items: TimelapseSequenceDeliveryItemResult[],
     error: TimelapseSequenceDeliveryError
   ): TimelapseSequenceDeliveryExtraTargetResult[] {
-    const sourceUris = new Set<string>();
-    const cleanupByUri = new Map<string, TimelapseSequenceDeliveryCleanupStatus>();
     const extraTargets: TimelapseSequenceDeliveryExtraTargetResult[] = [];
-    for (let index = 0; index < plans.length; index += 1) {
-      sourceUris.add(plans[index].sourceUri);
-    }
+    // 目标数量/去重检查失败时还没有开始写入，不能把选择器返回 URI 当成本次半成品。
+    // 即使 URI 对应空文件，也没有足够证据证明可以删除它；保留并逐项报告。
     for (let index = 0; index < items.length; index += 1) {
       items[index].errorCode = error.code;
       items[index].systemErrorCode = error.systemErrorCode;
@@ -367,62 +371,24 @@ export class TimelapseSequenceDeliveryService {
       }
       const destination = destinations[index].trim();
       items[index].destinationUri = destination;
-      if (destination === '' || sourceUris.has(destination)) {
-        items[index].cleanupStatus = '未创建';
-        continue;
-      }
-      const existingCleanup = cleanupByUri.get(destination);
-      if (existingCleanup !== undefined) {
-        items[index].cleanupStatus = existingCleanup;
-        items[index].status = existingCleanup === '无法清理' ? '清理失败' : '已清理';
-        continue;
-      }
-      const cleanupStatus = TimelapseSequenceDeliveryService.cleanupDestination(destination);
-      cleanupByUri.set(destination, cleanupStatus);
-      items[index].cleanupStatus = cleanupStatus;
-      items[index].status = cleanupStatus === '无法清理' ? '清理失败' : '已清理';
+      items[index].cleanupStatus = destination === '' ? '未创建' : '未改动';
     }
-    // 极端情况下系统可能返回多余目标；同样清理，但不虚构其对应的工作流帧。
+    const reported = new Set<string>();
+    for (let index = 0; index < items.length && index < destinations.length; index += 1) {
+      reported.add(destinations[index].trim());
+    }
     for (let index = items.length; index < destinations.length; index += 1) {
       const destination = destinations[index].trim();
-      if (destination !== '' && !sourceUris.has(destination) && !cleanupByUri.has(destination)) {
-        const cleanupStatus = TimelapseSequenceDeliveryService.cleanupDestination(destination);
-        cleanupByUri.set(destination, cleanupStatus);
+      if (destination !== '' && !reported.has(destination)) {
+        reported.add(destination);
         extraTargets.push({
           destinationUri: destination,
-          cleanupStatus,
-          message: cleanupStatus === '无法清理'
-            ? '系统返回了多余目标且不允许清理，请在文件管理中删除该空文件'
-            : `系统返回了多余目标，${cleanupStatus}`
+          cleanupStatus: '未改动',
+          message: '系统返回了多余目标；未开始写入，已保留原有内容'
         });
       }
     }
     return extraTargets;
-  }
-
-  private static cleanupDestination(destinationUri: string): TimelapseSequenceDeliveryCleanupStatus {
-    let opened: fileIo.File | undefined = undefined;
-    let truncated = false;
-    try {
-      opened = fileIo.openSync(destinationUri, fileIo.OpenMode.READ_WRITE);
-      fileIo.truncateSync(opened.fd, 0);
-      fileIo.fsyncSync(opened.fd);
-      truncated = true;
-    } catch (_error) {
-    } finally {
-      if (opened !== undefined) {
-        try {
-          fileIo.closeSync(opened);
-        } catch (_closeError) {
-        }
-      }
-    }
-    try {
-      fileIo.unlinkSync(destinationUri);
-      return '已删除';
-    } catch (_error) {
-      return truncated ? '已清空' : '无法清理';
-    }
   }
 
   private static createPendingItems(plans: TimelapseSequenceFramePlan[]): TimelapseSequenceDeliveryItemResult[] {

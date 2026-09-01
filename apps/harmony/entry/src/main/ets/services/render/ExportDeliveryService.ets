@@ -28,6 +28,7 @@ const PNG_SIGNATURE: number[] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
 /** 系统分享和用户确认式图库保存。只有系统明确回报完成时才返回“完成”。 */
 export class ExportDeliveryService {
+  private static galleryCopySequence: number = 0;
   static async viewImage(context: common.UIAbilityContext, sourceUri: string,
     format: CanvasExportFormat): Promise<string> {
     await ExportDeliveryService.validateImage(sourceUri, format);
@@ -98,14 +99,19 @@ export class ExportDeliveryService {
         resolve(result);
       };
 
-      controller.on('shareCompleted', completedCallback);
-      controller.on('dismiss', dismissCallback);
-      controller.show(context, {
-        selectionMode: systemShare.SelectionMode.SINGLE,
-        previewMode: systemShare.SharePreviewMode.DETAIL
-      }).catch((error: BusinessError): void => {
-        finish(ExportDeliveryService.failureResult('系统分享', sourceUri, error));
-      });
+      try {
+        controller.on('shareCompleted', completedCallback);
+        controller.on('dismiss', dismissCallback);
+        controller.show(context, {
+          selectionMode: systemShare.SelectionMode.SINGLE,
+          previewMode: systemShare.SharePreviewMode.DETAIL
+        }).catch((error: BusinessError): void => {
+          finish(ExportDeliveryService.failureResult('系统分享', sourceUri, error));
+        });
+      } catch (error) {
+        // on/show也可同步抛错；Promise自动拒绝不会释放已经注册的监听，必须走同一结算出口。
+        finish(ExportDeliveryService.failureResult('系统分享', sourceUri, error as BusinessError));
+      }
     });
   }
 
@@ -117,8 +123,10 @@ export class ExportDeliveryService {
   ): Promise<ExportDeliveryResult> {
     await ExportDeliveryService.validateImage(sourceUri, format);
     const prepared = await ExportDeliveryService.prepareGallerySource(context, sourceUri, format);
-    const helper = photoAccessHelper.getPhotoAccessHelper(context);
+    let helper: photoAccessHelper.PhotoAccessHelper | undefined = undefined;
     try {
+      // 获取系统图库服务也可能失败，必须纳入临时副本的同一个清理事务。
+      helper = photoAccessHelper.getPhotoAccessHelper(context);
       const config: photoAccessHelper.PhotoCreationConfig = {
         title: ExportDeliveryService.safeTitle(title),
         fileNameExtension: ExportDeliveryService.extension(format),
@@ -143,10 +151,7 @@ export class ExportDeliveryService {
     } catch (error) {
       return ExportDeliveryService.failureResult('保存到图库', sourceUri, error as BusinessError);
     } finally {
-      try {
-        await helper.release();
-      } catch (_error) {
-      }
+      if (helper !== undefined) try { await helper.release(); } catch (_error) {}
       if (prepared.cleanupPath !== undefined) {
         try {
           fileIo.unlinkSync(prepared.cleanupPath);
@@ -222,14 +227,18 @@ export class ExportDeliveryService {
     if (!fileIo.accessSync(directory)) {
       fileIo.mkdirSync(directory);
     }
-    const destination = `${directory}/delivery-${Date.now()}.${ExportDeliveryService.extension(format)}`;
+    // 同一毫秒内连续发起两次图库保存时，各自拥有独立副本，不能互相清理在用文件。
+    ExportDeliveryService.galleryCopySequence += 1;
+    const destination = `${directory}/delivery-${Date.now()}-${ExportDeliveryService.galleryCopySequence}.${
+      ExportDeliveryService.extension(format)}`;
     let source: fileIo.File | undefined = undefined;
     try {
       source = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
+      const expectedSize = fileIo.statSync(source.fd).size;
       await fileIo.copyFile(source.fd, destination, 0);
       const copied = await fileIo.stat(destination);
-      if (copied.size <= 0) {
-        throw new Error('缓存副本为空');
+      if (expectedSize <= 0 || copied.size !== expectedSize) {
+        throw new Error('缓存副本不完整');
       }
       return { uri: fileUri.getUriFromPath(destination), cleanupPath: destination };
     } catch (error) {

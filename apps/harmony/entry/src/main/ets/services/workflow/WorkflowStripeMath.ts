@@ -31,22 +31,31 @@ export interface WorkflowPanoramaBounds {
 /**
  * 以工作缓冲字节数而非整图像素数规划条带。即使中值堆栈达到合同上限的 500 帧，
  * 每条带也会自动收窄，而不会把所有帧或整图统计量同时放进堆内存。
+ * haloRows 用于需要上下邻域的后处理：rows 只计最终写出的核心行，stripePixels / workingBytes
+ * 则包含两侧邻域的最坏情况，不能先用满预算再额外追加邻域缓冲。整图已可容纳时不重复预留。
  */
 export function planWorkflowStripe(
   width: number,
   height: number,
   workingBytesPerPixel: number,
-  workingBudgetBytes: number = WORKFLOW_STRIPE_WORKING_BUDGET_BYTES
+  workingBudgetBytes: number = WORKFLOW_STRIPE_WORKING_BUDGET_BYTES,
+  haloRows: number = 0
 ): WorkflowStripePlan {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
     !Number.isFinite(workingBytesPerPixel) || workingBytesPerPixel <= 0 ||
+    !Number.isInteger(haloRows) || haloRows < 0 ||
     !Number.isFinite(workingBudgetBytes) || workingBudgetBytes < width * workingBytesPerPixel) {
     throw new RangeError('Workflow stripe dimensions or memory budget are invalid');
   }
   const budgetPixels = Math.max(1, Math.floor(workingBudgetBytes / workingBytesPerPixel));
   const stripePixelsLimit = Math.min(WORKFLOW_MAX_STRIPE_PIXELS, budgetPixels);
-  const rows = Math.max(1, Math.min(height, Math.floor(stripePixelsLimit / width)));
-  const stripePixels = width * rows;
+  const availableRows = Math.max(1, Math.min(height, Math.floor(stripePixelsLimit / width)));
+  const rows = availableRows === height ? height : availableRows - haloRows * 2;
+  if (rows < 1) {
+    // 无法容纳一个核心行及完整邻域时必须拒绝，不能静默截短邻域而改变星轨结果。
+    throw new RangeError('条带内存预算不足以容纳核心行及完整邻域');
+  }
+  const stripePixels = width * Math.min(height, rows + haloRows * 2);
   return {
     rows,
     stripePixels,

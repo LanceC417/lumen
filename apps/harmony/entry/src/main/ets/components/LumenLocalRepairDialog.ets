@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
 export type LumenLocalRepairMode = 'heal' | 'clone';
@@ -6,6 +7,7 @@ export type LumenLocalRepairNumberId = 'radius' | 'hardness' | 'opacity';
 /** 局部修复工作台视图；像素采样、笔触执行和撤销资产均由页面服务层处理。 */
 @Component
 export struct LumenLocalRepairDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 1000;
   @Prop previewWidth: number = 700;
@@ -48,7 +50,7 @@ export struct LumenLocalRepairDialog {
 
   @Builder
   private choice(label: string, selected: boolean, action: () => void) {
-    Button(label).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontSm)
+    Button(lumenText(label, this.language)).layoutWeight(1).height(34).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(selected ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(selected ? this.tokens().accent : this.tokens().control)
       .borderRadius(10).onClick(() => action())
@@ -59,9 +61,9 @@ export struct LumenLocalRepairDialog {
     minimum: number, maximum: number) {
     Column({ space: 5 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(`${Math.round(value)}`).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
+        Text(lumenText(`${Math.round(value)}`, this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
       }.width('100%')
       Slider({ value, min: minimum, max: maximum, step: 1 }).width('100%')
         .selectedColor(this.tokens().accent).onChange((nextValue: number) => this.onNumberChange(id, nextValue))
@@ -70,7 +72,7 @@ export struct LumenLocalRepairDialog {
 
   @Builder
   private ghost(label: string, action: () => void) {
-    Button(label).height(36).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
+    Button(lumenText(label, this.language)).height(36).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
       .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
       .borderRadius(10).onClick(() => action())
   }
@@ -100,7 +102,7 @@ export struct LumenLocalRepairDialog {
           Column({ space: 10 }) {
             Progress({ value: this.progress, total: 100, type: ProgressType.Linear })
               .width(240).height(4).color(this.tokens().accent)
-            Text(`${this.phase === '' ? '处理中' : this.phase} · ${this.progress}%`)
+            Text(lumenText(`${this.phase === '' ? '处理中' : this.phase} · ${this.progress}%`, this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
           }.justifyContent(FlexAlign.Center).width(this.previewWidth).height(this.previewHeight)
             .backgroundColor('#66000000')
@@ -108,16 +110,16 @@ export struct LumenLocalRepairDialog {
       }.width(this.previewWidth).height(this.previewHeight).borderRadius(12).clip(true)
         .backgroundColor('#111418').border({ width: 1, color: this.tokens().borderStrong })
       Row() {
-        Text(this.pickingSource ? '轻点照片设置取样点' :
-          (this.mode === 'clone' ? '固定取样偏移' : '邻近区域自动取样'))
+        Text(lumenText(this.pickingSource ? '轻点照片设置取样点' :
+          (this.mode === 'clone' ? '固定取样偏移' : '邻近区域自动取样'), this.language))
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.pickingSource ? this.tokens().accent : this.tokens().textSecondary)
         Blank()
-        Text(`${this.imageWidth} × ${this.imageHeight}`).fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(`${this.imageWidth} × ${this.imageHeight}`, this.language)).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textTertiary)
       }.width('100%')
       if (this.message !== '') {
-        Text(this.message).width('100%').fontSize(LUMEN_METRICS.fontXs)
+        Text(lumenText(this.message, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.message.includes('失败') || this.message.includes('无法')
             ? this.tokens().danger : this.tokens().textSecondary).maxLines(2)
       }
@@ -128,34 +130,34 @@ export struct LumenLocalRepairDialog {
   private controls() {
     Scroll() {
       Column({ space: 12 }) {
-        Text('工具').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('工具', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         Row({ space: 8 }) {
           this.choice('修复', this.mode === 'heal', () => this.onModeChange('heal'))
           this.choice('克隆', this.mode === 'clone', () => this.onModeChange('clone'))
         }.width('100%')
         if (this.mode === 'clone') {
-          Button(this.pickingSource ? '请在照片上轻点' : '重新设置取样点').width('100%').height(40)
+          Button(lumenText(this.pickingSource ? '请在照片上轻点' : '重新设置取样点', this.language)).width('100%').height(40)
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().accentText)
             .backgroundColor(this.tokens().accent).borderRadius(10)
             .enabled(!this.busy && !this.pickingSource).onClick(() => this.onBeginSourcePick())
           if (this.sourceReady) {
-            Text(`取样 · ${Math.round(this.sourceX)}, ${Math.round(this.sourceY)}`).width('100%')
+            Text(lumenText(`取样 · ${Math.round(this.sourceX)}, ${Math.round(this.sourceY)}`, this.language)).width('100%')
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }
         }
         Divider().color(this.tokens().divider)
-        Text('笔刷').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('笔刷', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         this.slider('直径', 'radius', this.brushRadius * 2, 4, 400)
         this.slider('硬度', 'hardness', this.brushHardness, 0, 100)
         this.slider('不透明度', 'opacity', this.brushOpacity, 1, 100)
         Divider().color(this.tokens().divider)
-        Text(this.mode === 'clone'
+        Text(lumenText(this.mode === 'clone'
           ? '克隆会保持取样点与笔触起点的相对距离，适合移除重复物体或复制纹理。'
-          : '修复会自动选择邻近纹理并融合亮度与颜色，适合传感器灰尘、飞鸟和小型杂物。')
+          : '修复会自动选择邻近纹理并融合亮度与颜色，适合传感器灰尘、飞鸟和小型杂物。', this.language))
           .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(5)
-        Text('处理发生在图层原始像素上，现有调色、蒙版、几何与混合参数会完整保留。')
+        Text(lumenText('处理发生在图层原始像素上，现有调色、蒙版、几何与混合参数会完整保留。', this.language))
           .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(4)
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ right: 4 })
     }.width(280).height(this.previewHeight).scrollable(ScrollDirection.Vertical).scrollBar(BarState.Auto)
@@ -167,9 +169,9 @@ export struct LumenLocalRepairDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text(this.mode === 'clone' ? '克隆像素' : '局部修复').fontSize(LUMEN_METRICS.fontXl)
+            Text(lumenText(this.mode === 'clone' ? '克隆像素' : '局部修复', this.language)).fontSize(LUMEN_METRICS.fontXl)
               .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
-            Text('直接触摸照片完成取样与涂抹；每次笔触都会生成可撤销的新像素资产。')
+            Text(lumenText('直接触摸照片完成取样与涂抹；每次笔触都会生成可撤销的新像素资产。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
           }.alignItems(HorizontalAlign.Start)
           Blank()

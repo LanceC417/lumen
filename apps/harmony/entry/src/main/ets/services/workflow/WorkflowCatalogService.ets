@@ -6,6 +6,7 @@ import {
   WorkflowStageContract
 } from '../../models/LandscapeWorkflow';
 import { util } from '@kit.ArkTS';
+import { resolvePanoramaProjection } from './PanoramaProjectionPolicy';
 import {
   isWorkflowRawExtension,
   workflowAllowsMixedDimensions,
@@ -282,8 +283,18 @@ export class WorkflowCatalogService {
         if (parameters.panoramaProjection !== 'auto' && parameters.panoramaProjection !== 'perspective' &&
           parameters.panoramaProjection !== 'cylindrical' && parameters.panoramaProjection !== 'spherical') {
           diagnostics.push(WorkflowCatalogService.error(
-            'PANORAMA_PROJECTION_INVALID', subjectId, '全景投影方式无效', '重新选择自动、透视、柱面或球面投影。'
+            'PANORAMA_PROJECTION_INVALID', subjectId, '全景投影方式无效', '重新选择自动或透视平面投影。'
           ));
+        } else {
+          const projection = resolvePanoramaProjection(parameters.panoramaProjection);
+          if (projection.notice !== '') {
+            const warning = WorkflowCatalogService.error(
+              'PANORAMA_PROJECTION_LEGACY_FALLBACK', subjectId, projection.notice,
+              '如需重新计算，请确认透视平面输出；相机标定投影将在验证后开放。'
+            );
+            warning.severity = 'warning';
+            diagnostics.push(warning);
+          }
         }
         if (typeof parameters.panoramaCropToContent !== 'boolean') {
           diagnostics.push(WorkflowCatalogService.error(

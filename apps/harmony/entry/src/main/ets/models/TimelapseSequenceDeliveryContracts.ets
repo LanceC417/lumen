@@ -8,7 +8,7 @@ export type TimelapseSequenceDeliveryItemStatus =
   '已清理' |
   '清理失败';
 
-export type TimelapseSequenceDeliveryCleanupStatus = '未创建' | '已删除' | '已清空' | '无法清理';
+export type TimelapseSequenceDeliveryCleanupStatus = '未创建' | '未改动' | '已删除' | '已清空' | '无法清理';
 
 export type TimelapseSequenceDeliveryErrorCode =
   'INVALID_JOB' |

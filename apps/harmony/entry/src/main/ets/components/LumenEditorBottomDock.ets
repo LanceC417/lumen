@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { LumenIcon } from './LumenIcon';
 
@@ -20,6 +21,7 @@ export type LumenEditorDockActionId =
 
 @Component
 export struct LumenEditorBottomDock {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop group: LumenEditorDockGroup = 'adjust';
   @Prop expanded: boolean = false;
@@ -46,7 +48,7 @@ export struct LumenEditorBottomDock {
       Column({ space: 2 }) {
         LumenIcon({ name: iconName, iconSize: 21,
           color: this.group === value ? this.tokens().iconActive : this.tokens().icon })
-        Text(this.group === value && !this.inspectorVisible ? `展开${label}` : label)
+        Text(lumenText(this.group === value && !this.inspectorVisible ? `展开${label}` : label, this.language))
           .fontSize(10)
           .fontColor(this.group === value ? this.tokens().iconActive : this.tokens().textTertiary)
       }

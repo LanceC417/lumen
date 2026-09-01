@@ -11,6 +11,7 @@ import { ImageColorProfileService } from './ImageColorProfileService';
 import { GeometryPipelineService } from './GeometryPipelineService';
 import { createLuminanceHistogram, LuminanceHistogram } from './HistogramMath';
 import { normalizedPriorityRegion } from './AdjustmentTileMath';
+import { photographicSpatialScale } from './PhotographicSpatialMath';
 
 const PREVIEW_DIRECTORY_NAME: string = 'lumen-previews';
 const MINIMUM_LONG_EDGE: number = 64;
@@ -101,7 +102,8 @@ async function adjustmentPreviewWorker(
   reuseGlobalStage: boolean,
   priorityCenterX: number,
   priorityCenterY: number,
-  tileSize: number
+  tileSize: number,
+  spatialScale: number
 ): Promise<ArrayBuffer> {
   const histogramBinCount = 64;
   const workerHeaderBytes = 16;
@@ -143,7 +145,7 @@ async function adjustmentPreviewWorker(
     }
   }
   await AdjustmentPipelineService.applyAfterGlobalStage(
-    pixels, outputWidth, outputHeight, layer, checkpoint, false
+    pixels, outputWidth, outputHeight, layer, checkpoint, false, { spatialScale }
   );
   if (taskpool.Task.isCanceled()) {
     throw new Error('LUMEN_ADJUSTMENT_PREVIEW_CANCELLED');
@@ -291,7 +293,8 @@ export class AdjustmentPreviewService {
         token,
         !reuseGlobalStage && !GeometryPipelineService.isNeutral(layer.geometry),
         reuseGlobalStage,
-        policy
+        policy,
+        photographicSpatialScale(target.width, target.height)
       );
       pixels = workerResult.pixels;
       const previewWidth = workerResult.width;
@@ -455,7 +458,8 @@ export class AdjustmentPreviewService {
     token: AdjustmentPreviewToken,
     applyGeometry: boolean,
     reuseGlobalStage: boolean,
-    policy: AdjustmentPreviewRenderPolicy
+    policy: AdjustmentPreviewRenderPolicy,
+    spatialScale: number
   ): Promise<PreviewWorkerResult> {
     if (token.cancelled) {
       throw new AdjustmentPreviewError('CANCELLED', '精调预览已取消');
@@ -473,7 +477,8 @@ export class AdjustmentPreviewService {
       reuseGlobalStage,
       policy.priorityCenterX,
       policy.priorityCenterY,
-      policy.tileSize
+      policy.tileSize,
+      spatialScale
     );
     try {
       task.setTransferList([transferable]);
@@ -937,15 +942,17 @@ export class AdjustmentPreviewService {
   }
 
   private static openSource(uri: string): PreviewSourceHandle {
+    let file: fileIo.File | undefined = undefined;
     try {
-      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       const source = image.createImageSource(file.fd);
       if (source !== undefined) {
         return { source, file };
       }
-      fileIo.closeSync(file);
     } catch (_error) {
     }
+    // 解码器构造失败不代表文件未打开；关闭描述符后才能安全尝试 URI 回退。
+    if (file !== undefined) try { fileIo.closeSync(file); } catch (_error) {}
     const source = image.createImageSource(uri);
     if (source === undefined) {
       throw new AdjustmentPreviewError('INVALID_SOURCE', '无法打开精调预览源图像', true);

@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
 /** 调色检查器向页面提交的稳定动作标识；页面仍是项目文档的唯一写入者。 */
@@ -101,10 +102,12 @@ const EMPTY_VALUES: LumenEditorAdjustmentValues = {
 
 @Component
 export struct LumenEditorAdjustmentPanel {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop section: string = 'tone';
   @Prop curveChannel: string = 'master';
   @Prop toneModelVersion: number = 2;
+  @Prop hasLegacyAdjustments: boolean = false;
   @Prop hslChannel: string = 'blue';
   @Prop gradingZone: string = 'midtones';
   @Prop locked: boolean = false;
@@ -190,12 +193,15 @@ export struct LumenEditorAdjustmentPanel {
   @State private localValuesRevision: number = 0;
   @State private exactControlId: string = '';
   @State private exactControlText: string = '';
+  @State private exactExternalRevision: number = -1;
   @State private exactValueHint: string = '';
   // 部分 API 23 设备点按 Slider 会连续发送 Click 与 End；同值只允许提交一个历史节点。
   @State private lastCommittedControlId: string = '';
   @State private lastCommittedControlValue: number = 0;
+  @State private lastCommittedExternalRevision: number = -1;
   @State private activeGestureControlId: string = '';
   @State private activeGestureBaseValue: number = 0;
+  @State private activeGestureExternalRevision: number = -1;
   @State private advancedOpticsExpanded: boolean = false;
   onSelectSection: (section: string) => void = (_section: string): void => {};
   onSelectCurveChannel: (channel: string) => void = (_channel: string): void => {};
@@ -247,6 +253,7 @@ export struct LumenEditorAdjustmentPanel {
     const displayed = this.cachedControlValue(id, value, resetValue);
     this.exactControlId = id;
     this.exactControlText = displayed.toFixed(decimals);
+    this.exactExternalRevision = this.externalValueRevision;
     this.exactValueHint = '';
   }
 
@@ -337,24 +344,52 @@ export struct LumenEditorAdjustmentPanel {
       id === 'texture' || id === 'clarity' || id === 'dehaze' || id === 'sharpening' ||
       id === 'noise-reduction' || id === 'vignette' || id === 'glow' ||
       id === 'highlight-bloom' || id === 'gradient-smoothing' || id.indexOf('geometry-') === 0 ||
+      id.indexOf('curve-') === 0 || id.indexOf('hsl-') === 0 || id.indexOf('grading-') === 0 ||
+      id === 'lut-strength' || id === 'layer-opacity' || id === 'layer-crop' ||
       id === 'layer-x' || id === 'layer-y' || id === 'layer-scale' || id === 'layer-rotation';
   }
 
   private acceptControlCommit(id: LumenAdjustmentControlId, value: number): boolean {
-    if (this.lastCommittedControlId === id && Math.abs(this.lastCommittedControlValue - value) < 0.000001) {
+    if (this.lastCommittedExternalRevision === this.externalValueRevision &&
+      this.lastCommittedControlId === id && Math.abs(this.lastCommittedControlValue - value) < 0.000001) {
       return false;
     }
     this.lastCommittedControlId = id;
     this.lastCommittedControlValue = value;
+    this.lastCommittedExternalRevision = this.externalValueRevision;
     return true;
   }
 
   private handleSliderChange(id: LumenAdjustmentControlId, requestedValue: number, baseValue: number,
     mode: SliderChangeMode, rasterPreviewOnCommit: boolean, interactiveRasterPreview: boolean): void {
+    if (this.locked) {
+      if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+        this.activeGestureControlId = '';
+        this.liveControlId = '';
+        this.onFinishLivePreview();
+      }
+      return;
+    }
+    // Moving/End 必须持有当前 Begin 的控件和上下文；无主、重复结束或其它控件的迟到事件均丢弃。
+    // 新 Begin/Click 可以接管，旧控件随后结束时不能再终止或覆盖新手势。
+    if (mode !== SliderChangeMode.Begin && mode !== SliderChangeMode.Click &&
+      (this.activeGestureControlId !== id || this.activeGestureExternalRevision !== this.externalValueRevision)) {
+      if (mode === SliderChangeMode.End && this.activeGestureControlId === id) {
+        this.activeGestureControlId = '';
+        this.liveControlId = '';
+        this.onFinishLivePreview();
+      }
+      return;
+    }
     const nextValue = this.onConstrainValue(id, requestedValue);
     if (mode === SliderChangeMode.Begin) {
+      // 去重只保留本次手势的完成回调，不得永久禁用曾经提交过的目标值。
+      this.lastCommittedControlId = '';
+    }
+    if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Click) {
       this.activeGestureControlId = id;
       this.activeGestureBaseValue = baseValue;
+      this.activeGestureExternalRevision = this.externalValueRevision;
     }
     const gestureBase = mode !== SliderChangeMode.Click && this.activeGestureControlId === id ?
       this.activeGestureBaseValue : baseValue;
@@ -366,10 +401,12 @@ export struct LumenEditorAdjustmentPanel {
       this.rememberControlValue(id, nextValue);
     }
     if (!this.supportsDeferredLive(id)) {
-      if (!completed || accepted) this.onValueChange(id, nextValue);
+      // 这些控件的 Moving 已写入会话；拖回起点也要恢复真实参数，不能仅让滑块回零。
+      const restoreStart = mode === SliderChangeMode.End && !changed;
+      if (!completed || accepted || restoreStart) this.onValueChange(id, nextValue);
       if (accepted) {
         this.onCommit(id, rasterPreviewOnCommit);
-      } else if (!completed && interactiveRasterPreview && rasterPreviewOnCommit) {
+      } else if ((!completed || restoreStart) && interactiveRasterPreview && rasterPreviewOnCommit) {
         this.onInteractivePreview();
       }
     } else if (accepted) {
@@ -392,7 +429,13 @@ export struct LumenEditorAdjustmentPanel {
   private commitExactEdit(label: string, id: LumenAdjustmentControlId, minimum: number,
     maximum: number, step: number, decimals: number, baseValue: number,
     rasterPreviewOnCommit: boolean): void {
-    if (this.exactControlId !== id) return;
+    if (this.exactControlId !== id || this.locked) return;
+    // 失焦可能晚于图层或色段切换；输入框属于打开时的上下文，不能提交给新的目标。
+    if (this.exactExternalRevision >= 0 && this.exactExternalRevision !== this.externalValueRevision) {
+      this.exactControlId = '';
+      this.exactControlText = '';
+      return;
+    }
     const parsed = Number(this.exactControlText.trim());
     if (!Number.isFinite(parsed) || this.exactControlText.trim() === '') {
       this.exactValueHint = `${label}：请输入有效数值`;
@@ -402,6 +445,9 @@ export struct LumenEditorAdjustmentPanel {
     const bounded = Math.max(minimum, Math.min(maximum, parsed));
     const snapped = step > 0 ? minimum + Math.round((bounded - minimum) / step) * step : bounded;
     const nextValue = this.onConstrainValue(id, Number(snapped.toFixed(decimals)));
+    // 数值输入是独立命令，不能继承上一次 Slider 的 Click/End 去重记录。
+    this.activeGestureControlId = '';
+    this.lastCommittedControlId = '';
     this.publishLiveValue(id, nextValue);
     this.rememberControlValue(id, nextValue);
     if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, nextValue, baseValue, true);
@@ -417,6 +463,8 @@ export struct LumenEditorAdjustmentPanel {
     rasterPreviewOnCommit: boolean): void {
     if (this.locked) return;
     const nextValue = this.onConstrainValue(id, resetValue);
+    this.activeGestureControlId = '';
+    this.lastCommittedControlId = '';
     this.publishLiveValue(id, nextValue);
     this.rememberControlValue(id, nextValue);
     if (this.supportsDeferredLive(id)) this.onLiveValueChange(id, nextValue, currentValue, true);
@@ -494,7 +542,7 @@ export struct LumenEditorAdjustmentPanel {
 
   @Builder
   private sectionTab(label: string, value: string) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .layoutWeight(1)
       .height(48)
       .fontSize(LUMEN_METRICS.fontSm)
@@ -510,7 +558,7 @@ export struct LumenEditorAdjustmentPanel {
   @Builder
   private choiceButton(label: string, value: string, selected: string,
     action: (value: string) => void, weighted: boolean = true) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .layoutWeight(weighted ? 1 : 0)
       .height(30)
       .padding({ left: weighted ? 0 : 10, right: weighted ? 0 : 10 })
@@ -532,7 +580,7 @@ export struct LumenEditorAdjustmentPanel {
     interactiveRasterPreview: boolean = false) {
     Column({ space: 3 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
           .gesture(TapGesture({ fingers: 1, count: 2 }).onAction(() => {
             this.resetControl(id, value, resetValue, rasterPreviewOnCommit);
           }))
@@ -583,16 +631,19 @@ export struct LumenEditorAdjustmentPanel {
   }
 
   @Builder
+  private adjustmentUpgrade() {
+    Text(lumenText('当前照片保留原有调整效果。使用新版光线、色彩与细节处理可能改变外观；仅作用于当前图层，可撤销。', this.language))
+      .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+    Button(lumenText('使用新版调整', this.language)).height(44).width('100%')
+      .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().accentText)
+      .backgroundColor(this.tokens().accent).borderRadius(10).enabled(!this.locked)
+      .onClick(() => this.onUpgradeToneModel())
+  }
+
+  @Builder
   private toneControls() {
-    if (this.toneModelVersion !== 2) {
-      Text('旧版配方保持原貌；升级会重新解释光线参数，可撤销。')
-        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
-      Button('升级保色引擎').height(40).width('100%')
-        .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().accentText)
-        .backgroundColor(this.tokens().accent).borderRadius(10).enabled(!this.locked)
-        .onClick(() => this.onUpgradeToneModel())
-    } else {
-      Text('保色光线引擎 · 亮度优先').width('100%').fontSize(LUMEN_METRICS.fontXs)
+    if (this.toneModelVersion === 2) {
+      Text(lumenText('光线调整 · 保持色彩关系', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.tokens().textSecondary)
     }
     this.precisionSlider('曝光', 'exposure', this.exposureValue, -3, 3, ' EV', 0.1, 1)
@@ -603,7 +654,7 @@ export struct LumenEditorAdjustmentPanel {
     this.precisionSlider('白色色阶', 'whites', this.whitesValue, -100, 100)
     this.precisionSlider('黑色色阶', 'blacks', this.blacksValue, -100, 100)
     if (!this.basicOnly) {
-      Text('主曲线 / RGB 通道曲线').width('100%').fontSize(LUMEN_METRICS.fontSm)
+      Text(lumenText('主曲线 / RGB 通道曲线', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
         .fontColor(this.tokens().textSecondary)
       Row({ space: 6 }) {
         this.choiceButton('主', 'master', this.curveChannel, this.onSelectCurveChannel)
@@ -611,10 +662,10 @@ export struct LumenEditorAdjustmentPanel {
         this.choiceButton('G', 'green', this.curveChannel, this.onSelectCurveChannel)
         this.choiceButton('B', 'blue', this.curveChannel, this.onSelectCurveChannel)
       }.width('100%')
-      Text(this.curveChannel === 'master' && this.toneModelVersion === 2
+      Text(lumenText(this.curveChannel === 'master' && this.toneModelVersion === 2
         ? '保色亮度曲线 · 输出受相邻节点约束，避免明暗反转'
         : this.curveChannel === 'master' ? '旧版 RGB 主曲线 · 可改变饱和度与色相'
-        : '独立颜色通道 · 用于主动调色，允许反转')
+        : '独立颜色通道 · 用于主动调色，允许反转', this.language))
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
       this.precisionSlider('暗部输入 25% → 输出', 'curve-shadow', this.values.curveShadow,
         0, 100, '%', 1, 0, 25, true, true)
@@ -634,23 +685,23 @@ export struct LumenEditorAdjustmentPanel {
     if (!this.basicOnly) {
       Row({ space: 8 }) {
       Column({ space: 2 }) {
-        Text('3D LUT').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
-        Text(this.values.lutApplied ? this.values.lutName : '未应用')
+        Text(lumenText('3D LUT', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(this.values.lutApplied ? this.values.lutName : lumenText('未应用', this.language))
           .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Button(this.values.lutApplied ? '更换' : '选择')
+      Button(lumenText(this.values.lutApplied ? '更换' : '选择', this.language))
         .height(32).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textPrimary)
         .borderRadius(10).backgroundColor(this.tokens().control).onClick(() => this.onOpenLut())
       if (this.values.lutApplied) {
-        Button('移除').height(32).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().danger)
+        Button(lumenText('移除', this.language)).height(32).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().danger)
           .borderRadius(10).backgroundColor(this.tokens().dangerBg).onClick(() => this.onClearLut())
       }
     }.width('100%')
     if (this.values.lutApplied) {
       this.precisionSlider('LUT 强度', 'lut-strength', this.values.lutStrength, 0, 100, '%', 1, 0, 100, true, true)
     }
-    Text('HSL 色段').width('100%').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+    Text(lumenText('HSL 色段', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
     Scroll() {
       Row({ space: 6 }) {
         this.choiceButton('红', 'red', this.hslChannel, this.onSelectHslChannel, false)
@@ -666,7 +717,7 @@ export struct LumenEditorAdjustmentPanel {
     this.precisionSlider('色相', 'hsl-hue', this.values.hslHue, -180, 180, '°', 1, 0, 0, true, true)
     this.precisionSlider('色段饱和度', 'hsl-saturation', this.values.hslSaturation, -100, 100, '', 1, 0, 0, true, true)
     this.precisionSlider('色段明度', 'hsl-luminance', this.values.hslLuminance, -100, 100, '', 1, 0, 0, true, true)
-    Text('三向色彩分级').width('100%').fontSize(LUMEN_METRICS.fontSm)
+    Text(lumenText('三向色彩分级', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.tokens().textSecondary).margin({ top: 6 })
     Row({ space: 6 }) {
       this.choiceButton('阴影', 'shadows', this.gradingZone, this.onSelectGradingZone)
@@ -689,18 +740,18 @@ export struct LumenEditorAdjustmentPanel {
     this.precisionSlider('锐化', 'sharpening', this.sharpeningValue, 0, 100, '', 1, 0, 0, true, true)
     this.precisionSlider('降噪', 'noise-reduction', this.noiseReductionValue, 0, 100, '', 1, 0, 0, true, true)
     this.precisionSlider('暗角', 'vignette', this.vignetteValue, -100, 100, '', 1, 0, 0, true, true)
-    Text('风光光效').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+    Text(lumenText('风光光效', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
       .fontColor(this.tokens().textPrimary).margin({ top: 6 })
     this.precisionSlider('Orton 柔光', 'glow', this.glowValue, 0, 100, '%')
     this.precisionSlider('高光扩散', 'highlight-bloom', this.highlightBloomValue, 0, 100, '%')
     this.precisionSlider('天空 / 雾气渐变平滑', 'gradient-smoothing', this.gradientSmoothingValue, 0, 100, '%')
-    Button(this.clipEnabled ? `✓ 剪贴到下方 · ${this.clipBaseName}` : `剪贴到下方 · ${this.clipBaseName}`)
+    Button(lumenText(this.clipEnabled ? `✓ 剪贴到下方 · ${this.clipBaseName}` : `剪贴到下方 · ${this.clipBaseName}`, this.language))
       .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm)
       .fontColor(this.clipEnabled ? this.tokens().accentText : this.tokens().textPrimary)
       .backgroundColor(this.clipEnabled ? this.tokens().accent : this.tokens().control)
       .borderRadius(10).enabled(this.canClip || this.clipEnabled).onClick(() => this.onToggleClip())
     this.precisionSlider('图层不透明度', 'layer-opacity', this.values.layerOpacity, 0, 100, '%', 1, 0, 100, false, false)
-    Button(`混合模式 · ${this.blendModeLabel}`)
+    Button(lumenText(`混合模式 · ${this.blendModeLabel}`, this.language))
       .width('100%').height(42).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
       .backgroundColor(this.tokens().control).borderRadius(10).onClick(() => this.onCycleBlendMode())
   }
@@ -712,7 +763,7 @@ export struct LumenEditorAdjustmentPanel {
 
   @Builder
   private cropRatioButton(label: string, width: number, height: number) {
-    Button(label)
+    Button(lumenText(label, this.language))
       .height(48)
       .padding({ left: 12, right: 12 })
       .fontSize(LUMEN_METRICS.fontSm)
@@ -728,7 +779,7 @@ export struct LumenEditorAdjustmentPanel {
   @Builder
   private geometryControls() {
     if (this.basicOnly) {
-      Text('在画布上拖动四边或四角裁切；拖动框内可移动取景范围。')
+      Text(lumenText('在画布上拖动四边或四角裁切；拖动框内可移动取景范围。', this.language))
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
       Scroll() {
         Row({ space: 6 }) {
@@ -741,14 +792,14 @@ export struct LumenEditorAdjustmentPanel {
       }.width('100%').height(48).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
       Row() {
         Column({ space: 3 }) {
-          Text('当前取景范围').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-          Text(`${Math.max(4, 100 - this.cropLeftValue - this.cropRightValue).toFixed(0)}% × ` +
-            `${Math.max(4, 100 - this.cropTopValue - this.cropBottomValue).toFixed(0)}%`)
+          Text(lumenText('当前取景范围', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+          Text(lumenText(`${Math.max(4, 100 - this.cropLeftValue - this.cropRightValue).toFixed(0)}% × ` +
+            `${Math.max(4, 100 - this.cropTopValue - this.cropBottomValue).toFixed(0)}%`, this.language))
             .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
         }.alignItems(HorizontalAlign.Start)
         Blank()
-        Button('恢复完整画面', { type: ButtonType.Normal })
+        Button(lumenText('恢复完整画面', this.language), { type: ButtonType.Normal })
           .height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
           .borderRadius(10).onClick(() => this.onApplyCropRatio(0, 0))
@@ -757,13 +808,13 @@ export struct LumenEditorAdjustmentPanel {
       .borderRadius(12).backgroundColor(this.tokens().panelMuted)
       this.precisionSlider('旋转', 'layer-rotation', this.cropRotationValue, -180, 180, '°')
       Row({ space: 8 }) {
-        Button('左转 90°').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('左转 90°', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textPrimary).borderRadius(10).backgroundColor(this.tokens().control)
           .onClick(() => {
             this.onValueChange('layer-rotation', this.cropRotationValue - 90);
             this.onCommit('layer-rotation', true);
           })
-        Button('右转 90°').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('右转 90°', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textPrimary).borderRadius(10).backgroundColor(this.tokens().control)
           .onClick(() => {
             this.onValueChange('layer-rotation', this.cropRotationValue + 90);
@@ -771,32 +822,32 @@ export struct LumenEditorAdjustmentPanel {
           })
       }.width('100%')
       Row({ space: 8 }) {
-        Button('取消裁切').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('取消裁切', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().control)
           .borderRadius(10).onClick(() => this.onCancelCrop())
-        Button('应用裁切').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
+        Button(lumenText('应用裁切', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().accentText).backgroundColor(this.tokens().accent)
           .borderRadius(10).onClick(() => this.onApplyCrop())
       }.width('100%')
     } else {
-      Text('镜头校正').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('镜头校正', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary)
-      Text('取景范围请使用底部“裁切”；这里校正镜头畸变、边缘色散与透视。')
+      Text(lumenText('取景范围请使用底部“裁切”；这里校正镜头畸变、边缘色散与透视。', this.language))
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-      Text('镜头畸变：左右微调，观察靠近画面边缘的直线是否恢复笔直。')
+      Text(lumenText('镜头畸变：左右微调，观察靠近画面边缘的直线是否恢复笔直。', this.language))
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
       this.precisionSlider('镜头畸变', 'geometry-k1', this.geometryK1Value, -1, 1, '', 0.01, 2)
-      Text('色边校正：放大高反差边缘后微调，只对齐色彩通道，不改变整体色温。')
+      Text(lumenText('色边校正：放大高反差边缘后微调，只对齐色彩通道，不改变整体色温。', this.language))
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
       this.precisionSlider('红—青色边偏移', 'geometry-red-scale', this.geometryRedScaleValue,
         -5, 5, '‰', 0.1, 1, 0)
       this.precisionSlider('蓝—黄色边偏移', 'geometry-blue-scale', this.geometryBlueScaleValue,
         -5, 5, '‰', 0.1, 1, 0)
-      Text('镜头暗角补偿：只提亮镜头造成的暗边；风格化暗角请到“细节”。')
+      Text(lumenText('镜头暗角补偿：只提亮镜头造成的暗边；风格化暗角请到“细节”。', this.language))
         .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
       this.precisionSlider('镜头暗角补偿', 'geometry-vignette-amount',
         this.geometryVignetteAmountValue, 0, 100, '%', 1, 0)
-      Button(this.advancedOpticsExpanded ? '收起高级镜头模型' : '高级镜头模型')
+      Button(lumenText(this.advancedOpticsExpanded ? '收起高级镜头模型' : '高级镜头模型', this.language))
         .width('100%').height(44).fontSize(LUMEN_METRICS.fontXs)
         .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().panelMuted)
         .borderRadius(10).onClick(() => {
@@ -804,7 +855,7 @@ export struct LumenEditorAdjustmentPanel {
         })
       if (this.advancedOpticsExpanded) {
         Column({ space: 8 }) {
-          Text('仅用于镜头标定或复杂边角畸变；普通修图使用“镜头畸变”即可。')
+          Text(lumenText('仅用于镜头标定或复杂边角畸变；普通修图使用“镜头畸变”即可。', this.language))
             .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           this.precisionSlider('边缘畸变微调', 'geometry-k2', this.geometryK2Value, -1, 1, '', 0.01, 2)
           this.precisionSlider('边角畸变微调', 'geometry-k3', this.geometryK3Value, -0.5, 0.5, '', 0.01, 2)
@@ -814,7 +865,7 @@ export struct LumenEditorAdjustmentPanel {
             this.geometryVignetteFalloffValue, 0.25, 8, '', 0.05, 2, 2)
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
-      Text('透视与拉平').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('透视与拉平', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary).padding({ top: 8 })
       this.precisionSlider('地平线', 'geometry-horizon', this.geometryHorizonValue, -45, 45, '°', 0.1, 1)
       this.precisionSlider('垂直透视', 'geometry-vertical-perspective',
@@ -822,7 +873,7 @@ export struct LumenEditorAdjustmentPanel {
       this.precisionSlider('水平透视', 'geometry-horizontal-perspective',
         this.geometryHorizontalPerspectiveValue, -75, 75, '%')
       this.precisionSlider('校正缩放', 'geometry-scale', this.geometryScaleValue, 50, 200, '%', 1, 0, 100)
-      Text('图层变换').width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+      Text(lumenText('图层变换', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
         .fontColor(this.tokens().textPrimary).padding({ top: 8 })
       this.precisionSlider('水平位置', 'layer-x', this.layerXValue, -900, 900)
       this.precisionSlider('垂直位置', 'layer-y', this.layerYValue, -600, 600)
@@ -835,11 +886,11 @@ export struct LumenEditorAdjustmentPanel {
   private histogram() {
     Column({ space: 7 }) {
       Row() {
-        Text('RGB 直方图').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        Text(lumenText('RGB 直方图', this.language)).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
           .fontColor(this.tokens().textPrimary)
         Blank()
         if (this.histogramBusy) {
-          Text('更新中').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+          Text(lumenText('更新中', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
         }
       }.width('100%')
       if (this.histogramBins.length > 0) {
@@ -864,35 +915,35 @@ export struct LumenEditorAdjustmentPanel {
         .width('100%').height(94).clip(true)
         .borderRadius(10).backgroundColor('#FF252529')
         Row({ space: 12 }) {
-          Text(`R ${(this.histogramRedMean * 100).toFixed(1)}%`).fontSize(10).fontColor('#FFFF6573')
-          Text(`G ${(this.histogramGreenMean * 100).toFixed(1)}%`).fontSize(10).fontColor('#FF57D77B')
-          Text(`B ${(this.histogramBlueMean * 100).toFixed(1)}%`).fontSize(10).fontColor('#FF67ADFF')
+          Text(lumenText(`R ${(this.histogramRedMean * 100).toFixed(1)}%`, this.language)).fontSize(10).fontColor('#FFFF6573')
+          Text(lumenText(`G ${(this.histogramGreenMean * 100).toFixed(1)}%`, this.language)).fontSize(10).fontColor('#FF57D77B')
+          Text(lumenText(`B ${(this.histogramBlueMean * 100).toFixed(1)}%`, this.language)).fontSize(10).fontColor('#FF67ADFF')
         }.width('100%').justifyContent(FlexAlign.Center)
       } else {
         if (this.exactValueHint !== '') {
-          Text(this.exactValueHint).width('100%').fontSize(LUMEN_METRICS.fontXs)
+          Text(lumenText(this.exactValueHint, this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
             .fontColor(this.tokens().textSecondary).padding(8).borderRadius(8)
             .backgroundColor(this.tokens().panelMuted)
         }
         Row() {
-          Text(this.histogramBusy ? '正在读取当前预览…' : '当前预览暂无直方图')
+          Text(lumenText(this.histogramBusy ? '正在读取当前预览…' : '当前预览暂无直方图', this.language))
             .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
         }.width('100%').height(94).justifyContent(FlexAlign.Center)
           .backgroundColor(this.tokens().workspace).borderRadius(10)
       }
       Row({ space: 8 }) {
-        Text(`阴影裁切 ${(this.shadowClippingRatio * 100).toFixed(1)}%`)
+        Text(lumenText(`阴影裁切 ${(this.shadowClippingRatio * 100).toFixed(1)}%`, this.language))
           .fontSize(10).fontColor(this.shadowClippingRatio > 0.001 ? this.tokens().warning : this.tokens().textTertiary)
-        Text(`高光裁切 ${(this.highlightClippingRatio * 100).toFixed(1)}%`)
+        Text(lumenText(`高光裁切 ${(this.highlightClippingRatio * 100).toFixed(1)}%`, this.language))
           .fontSize(10).fontColor(this.highlightClippingRatio > 0.001 ? this.tokens().warning : this.tokens().textTertiary)
       }.width('100%')
       Row({ space: 8 }) {
-        Button(this.showShadowClippingWarning ? '阴影警告：开' : '阴影警告：关')
+        Button(lumenText(this.showShadowClippingWarning ? '阴影警告：开' : '阴影警告：关', this.language))
           .layoutWeight(1).height(48).fontSize(11)
           .fontColor(this.showShadowClippingWarning ? '#FFFFFF' : this.tokens().textSecondary)
           .borderRadius(9).backgroundColor(this.showShadowClippingWarning ? '#315E9B' : this.tokens().control)
           .onClick(() => this.onToggleShadowClippingWarning())
-        Button(this.showHighlightClippingWarning ? '高光警告：开' : '高光警告：关')
+        Button(lumenText(this.showHighlightClippingWarning ? '高光警告：开' : '高光警告：关', this.language))
           .layoutWeight(1).height(48).fontSize(11)
           .fontColor(this.showHighlightClippingWarning ? '#FFFFFF' : this.tokens().textSecondary)
           .borderRadius(9).backgroundColor(this.showHighlightClippingWarning ? '#9B3B45' : this.tokens().control)
@@ -905,17 +956,17 @@ export struct LumenEditorAdjustmentPanel {
     Column({ space: 9 }) {
       if (!this.available) {
         Column({ space: 8 }) {
-          Text('当前对象不可调整')
+          Text(lumenText('当前对象不可调整', this.language))
             .fontSize(LUMEN_METRICS.fontMd).fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
-          Text('请选择一张照片或调整图层后再继续。')
+          Text(lumenText('请选择一张照片或调整图层后再继续。', this.language))
             .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         }
         .width('100%').padding(14).borderRadius(12).backgroundColor(this.tokens().panelMuted)
         .alignItems(HorizontalAlign.Start)
       } else {
         if (this.locked) {
-          Text('当前图层已锁定，请在「图层」中选择可编辑图层或解锁。')
+          Text(lumenText('当前图层已锁定，请在「图层」中选择可编辑图层或解锁。', this.language))
             .width('100%').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().warning)
             .padding(12).borderRadius(10).backgroundColor(this.tokens().panelMuted)
         }
@@ -929,6 +980,7 @@ export struct LumenEditorAdjustmentPanel {
           }
           .width('100%').height(52).padding(2).borderRadius(12).backgroundColor(this.tokens().control)
         }
+        if (this.hasLegacyAdjustments && !this.basicOnly) this.adjustmentUpgrade()
         if (this.section === 'tone') {
           this.toneControls()
         } else if (this.section === 'color') {
@@ -939,16 +991,16 @@ export struct LumenEditorAdjustmentPanel {
           this.geometryControls()
         }
         if (this.section === 'geometry') {
-          Button(this.basicOnly ? '重置裁切与旋转' : '重置光学与几何')
+          Button(lumenText(this.basicOnly ? '重置裁切与旋转' : '重置光学与几何', this.language))
             .width('100%').height(48).fontSize(LUMEN_METRICS.fontSm)
             .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control)
             .borderRadius(10).onClick(() => this.onResetSection())
         } else {
           Row({ space: 8 }) {
-            Button('重置本组').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+            Button(lumenText('重置本组', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control)
               .borderRadius(10).onClick(() => this.onResetSection())
-            Button('重置所有').layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
+            Button(lumenText('重置所有', this.language)).layoutWeight(1).height(48).fontSize(LUMEN_METRICS.fontSm)
               .fontColor(this.tokens().textPrimary).backgroundColor(this.tokens().panelStrong)
               .borderRadius(10).onClick(() => this.resetAllControls())
           }.width('100%')

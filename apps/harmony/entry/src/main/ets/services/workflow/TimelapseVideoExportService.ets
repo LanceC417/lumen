@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import nativeVideo from 'liblumen_video.so';
+import { ImageColorProfileService } from '../render/ImageColorProfileService';
 import {
   TimelapseFrameSortMode,
   TimelapseVideoBackground,
@@ -364,8 +365,10 @@ export class TimelapseVideoExportService {
           height: swapsAxes ? outputSize.width : outputSize.height
         },
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        desiredColorSpace: ImageColorProfileService.workingSrgb(),
         editable: true
       });
+      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
       await TimelapseVideoExportService.applyOrientation(pixelMap, descriptor.orientation);
       const info = await pixelMap.getImageInfo();
       if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888 ||

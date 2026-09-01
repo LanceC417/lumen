@@ -4,7 +4,7 @@ export const IMPLEMENTED_LANDSCAPE_WORKFLOWS: readonly string[] = [
 ];
 
 export const WORKFLOW_LOCAL_VALIDATION_NOTICE =
-  '开发验证：仅调试构建可执行。样片画质、性能与目标设备验收尚未完成；请保留原片，并复核输出。RAW 原片仍受独立门禁限制。';
+  '请使用已显影的 JPEG 或 PNG 照片。保留原片，并在导出前检查合成细节。';
 
 export interface WorkflowAvailability {
   implemented: boolean;
@@ -24,9 +24,9 @@ export function resolveWorkflowAvailability(kind: string, debugBuild: boolean): 
     releaseReady: false,
     localValidationEnabled,
     canStart: localValidationEnabled,
-    statusLabel: localValidationEnabled ? '开发验证' : implemented ? '筹备中' : '不可用',
+    statusLabel: localValidationEnabled ? '可用' : implemented ? '筹备中' : '不可用',
     reason: localValidationEnabled ? WORKFLOW_LOCAL_VALIDATION_NOTICE : implemented
-      ? '正在完成样片、性能与成片质量门禁；当前发行构建不开放此工作流。'
+      ? '此版本暂未开放此功能。'
       : '当前没有可执行的本地工作流。'
   };
 }

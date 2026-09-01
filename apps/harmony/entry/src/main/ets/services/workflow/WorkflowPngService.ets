@@ -54,11 +54,12 @@ export class WorkflowPngService {
       // 崩溃/暂停只会留下 .part；既有完成帧在完整编码与校验前保持不变。
       fileIo.moveFileSync(temporaryPath, path, 0);
     } catch (error) {
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
+      try {
+        if (fileIo.accessSync(temporaryPath)) {
           fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
         }
+      } catch (_cleanupError) {
+        // 文件访问本身也可能失败；清理异常不能覆盖最初的编码错误，finally 仍须释放资源。
       }
       const message = (error as Error).message;
       throw new WorkflowExecutionError(

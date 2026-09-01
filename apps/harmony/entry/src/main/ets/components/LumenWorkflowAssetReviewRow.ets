@@ -1,3 +1,4 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { WorkflowAsset } from '../models/LandscapeWorkflow';
 import { workflowWorkbenchQualityPercent } from '../models/WorkflowWorkbenchPresentation';
@@ -11,6 +12,7 @@ import { LumenIcon } from './LumenIcon';
  */
 @Component
 export struct LumenWorkflowAssetReviewRow {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop asset: WorkflowAsset;
   @Prop previewUri: string = '';
@@ -33,12 +35,12 @@ export struct LumenWorkflowAssetReviewRow {
   build() {
     Column({ space: 8 }) {
       Row({ space: 9 }) {
-        Button(this.asset.included ? '✓' : '').width(30).height(30).padding(0)
+        Button(lumenText(this.asset.included ? '✓' : '', this.language)).width(44).height(44).padding(0)
           .fontSize(LUMEN_METRICS.fontSm)
           .fontColor(this.asset.included ? this.tokens().accentText : this.tokens().textTertiary)
           .backgroundColor(this.asset.included ? this.tokens().accent : this.tokens().control)
           .borderRadius(8).enabled(!this.busy && this.asset.state === 'available')
-          .accessibilityText(`${this.asset.included ? '排除' : '加入'} ${this.asset.displayName}`)
+          .accessibilityText(`${lumenText(this.asset.included ? '排除此素材' : '加入素材', this.language)} ${this.asset.displayName}`)
           .onClick(() => this.onToggleIncluded(this.asset.assetId))
         Row({ space: 9 }) {
           Stack() {
@@ -52,7 +54,7 @@ export struct LumenWorkflowAssetReviewRow {
             Text(this.asset.displayName).fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
               .fontColor(this.asset.included ? this.tokens().textPrimary : this.tokens().textTertiary)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.asset.pixelWidth > 0 ? `${this.asset.pixelWidth} × ${this.asset.pixelHeight}` : '无法读取尺寸')
+            Text(lumenText(this.asset.pixelWidth > 0 ? `${this.asset.pixelWidth} × ${this.asset.pixelHeight}` : '无法读取尺寸', this.language))
               .fontSize(10).fontColor(this.tokens().textTertiary).maxLines(1)
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }.layoutWeight(1).onClick(() => this.onPreview(this.asset.assetId))
@@ -62,34 +64,37 @@ export struct LumenWorkflowAssetReviewRow {
           Progress({ value: workflowWorkbenchQualityPercent(this.asset.qualityAnalysis?.qualityScore),
             total: 100, type: ProgressType.Linear }).layoutWeight(1).height(3)
             .color(this.asset.included ? this.tokens().success : this.tokens().textDisabled)
-          Text(`${workflowWorkbenchQualityPercent(this.asset.qualityAnalysis?.qualityScore)} 分`)
+          Text(lumenText(`${workflowWorkbenchQualityPercent(this.asset.qualityAnalysis?.qualityScore)} 分`, this.language))
             .fontSize(10).fontColor(this.tokens().textTertiary)
         }
         .width('100%')
       }
-      Text(this.qualityLabel).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
+      Text(lumenText(this.qualityLabel, this.language)).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .onClick(() => this.onPreview(this.asset.assetId))
-      Row({ space: 5 }) {
-        if (this.asset.included) {
-          Button(this.referenceAssetId === this.asset.assetId ? '参考帧' : '设为参考')
-            .height(30).padding({ left: 8, right: 8 }).fontSize(10)
+      if (this.asset.included) {
+        Row({ space: 5 }) {
+          Button(lumenText(this.referenceAssetId === this.asset.assetId ? '参考帧' : '设为参考', this.language))
+            .layoutWeight(1).height(44).padding({ left: 6, right: 6 }).fontSize(10)
             .fontColor(this.referenceAssetId === this.asset.assetId ? this.tokens().accent : this.tokens().textSecondary)
             .backgroundColor(this.referenceAssetId === this.asset.assetId ? this.tokens().warningBg : this.tokens().control)
             .borderRadius(7).enabled(!this.busy).onClick(() => this.onChooseReference(this.asset.assetId))
           if (this.milkyWay) {
-            Button(this.milkyWayRoleLabel).height(30).padding({ left: 8, right: 8 }).fontSize(10)
+            Button(lumenText(this.milkyWayRoleLabel, this.language)).layoutWeight(1).height(44)
+              .padding({ left: 6, right: 6 }).fontSize(10)
               .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control).borderRadius(7)
               .enabled(!this.busy).onClick(() => this.onCycleMilkyWayRole(this.asset.assetId))
           }
-        }
+        }.width('100%')
+      }
+      Row({ space: 5 }) {
         Blank()
-        Button('↑').width(30).height(30).padding(0).fontSize(14).fontColor(this.tokens().textSecondary)
-          .backgroundColor(this.tokens().control).borderRadius(7).accessibilityText('向前移动素材')
+        Button(lumenText('↑', this.language)).width(44).height(44).padding(0).fontSize(14).fontColor(this.tokens().textSecondary)
+          .backgroundColor(this.tokens().control).borderRadius(7).accessibilityText(lumenText('向前移动素材', this.language))
           .enabled(!this.busy)
           .onClick(() => this.onMove(this.asset.assetId, -1))
-        Button('↓').width(30).height(30).padding(0).fontSize(14).fontColor(this.tokens().textSecondary)
-          .backgroundColor(this.tokens().control).borderRadius(7).accessibilityText('向后移动素材')
+        Button(lumenText('↓', this.language)).width(44).height(44).padding(0).fontSize(14).fontColor(this.tokens().textSecondary)
+          .backgroundColor(this.tokens().control).borderRadius(7).accessibilityText(lumenText('向后移动素材', this.language))
           .enabled(!this.busy)
           .onClick(() => this.onMove(this.asset.assetId, 1))
       }.width('100%')

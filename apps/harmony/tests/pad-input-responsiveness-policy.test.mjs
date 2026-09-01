@@ -219,7 +219,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   const sliderChange = methodBody(adjustmentPanel, 'private handleSliderChange(', 'private commitExactEdit(');
   assert.match(precisionSlider, /interactiveRasterPreview: boolean = false/,
     'legacy controls opt into raster rendering explicitly; deferred tone controls use the separate live-draft route');
-  assert.match(sliderChange, /else if \(!completed && interactiveRasterPreview && rasterPreviewOnCommit\)/,
+  assert.match(sliderChange, /else if \(\(!completed \|\| restoreStart\) && interactiveRasterPreview && rasterPreviewOnCommit\)/,
     'pixel-changing controls must opt into coalesced raster work while moving');
   assert.match(sliderChange, /this\.onInteractivePreview\(\)/,
     'interactive raster controls must forward their latest-only preview request to the page coordinator');
@@ -236,7 +236,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     /if \(draftSession !== undefined\) this\.interactiveDraftSession = draftSession;/,
     'each raster-control sample must replace the previous transient draft');
   assert.match(documentController,
-    /if \(draftSession !== undefined\) this\.requestInteractivePreview\(bridge\);/,
+    /if \(draftSession !== undefined\) \{\s+if \(rasterDraft\) this\.requestInteractivePreview\(bridge\);/,
     'the latest tone and optics draft must drive one bounded raster-preview request');
   assert.match(documentController,
     /interactiveAdjustmentBaseValue = bridge\.preview\.interactiveAdjustmentValue/,
@@ -320,7 +320,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   assert.match(page,
     /commit\(this\.editorAdjustmentPageBridge\(\), id, rasterPreviewOnCommit,\s*this\.previewState\.interactiveAdjustmentActive\)/,
     'the page must suppress duplicate commit scheduling only when a live gesture owns settlement');
-  assert.match(page, /onFinishLivePreview: \(\) => this\.editorDocumentPageController\.settleInteractiveAdjustment/,
+  assert.match(page, /onFinishLivePreview: \(\) => this\.editorDocumentPageController\.cancelInteractiveAdjustment/,
     'a no-op End must leave the live-preview state without creating a history operation');
   assert.match(adjustmentController,
     /resetSection[\s\S]{0,560}setTimeout\(\(\) => bridge\.requestFinalPreview\(0\), 0\)/,
@@ -340,9 +340,12 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   assert.match(documentController,
     /resetNeutralAdjustmentPreview[\s\S]{0,900}clearWarningOverlays\(bridge\)[\s\S]{0,520}neutralHistogramCache\.get[\s\S]{0,180}publishHistogramSnapshot/,
     'neutral reset must synchronously remove stale warnings and restore the cached neutral histogram');
-  assert.match(documentController,
-    /AdjustmentPipelineService\.isNeutral\(layer\)[\s\S]{0,500}rememberNeutralHistogram/,
-    'only neutral source/geometry histogram results may populate the reset cache');
+  const histogramRequest = methodBody(documentController, 'private requestHistogram(', 'private neutralHistogramKey(');
+  assert.match(histogramRequest,
+    /const neutralKey = layer !== undefined && AdjustmentPipelineService\.isNeutral\(layer\)\s*\? this\.neutralHistogramKey\(uri, layer\) : '';/,
+    'only neutral source/geometry results receive a reset-cache key');
+  assert.match(histogramRequest, /if \(neutralKey !== ''\) this\.rememberNeutralHistogram\(neutralKey, result\);/,
+    'non-neutral results cannot populate the neutral reset cache');
   assert.match(previewRequest,
     /!EditorPreviewCoordinator\.needsRasterPreview\(selectedLayer\)[\s\S]{0,560}cancelAdjustment\(selectedLayer\.id\)[\s\S]{0,120}onAdjustmentRemoved/,
     'a neutral reset must cancel obsolete precision work and reveal the immutable display proxy immediately');
@@ -443,8 +446,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'the Pad Dock must remain above the full-canvas gesture surface');
 
   const moduleProfile = source('../entry/src/main/module.json5');
-  assert.match(moduleProfile, /"deviceTypes"\s*:\s*\["tablet",\s*"2in1"\]/,
-    'the native package must explicitly target both V1 device classes');
+  assert.match(moduleProfile, /"deviceTypes"\s*:\s*\["tablet"\]/,
+    'the current package targets only the verified tablet interaction surface');
 
   const appProfile = source('../AppScope/app.json5');
   assert.match(appProfile, /"versionCode"\s*:\s*6/,
@@ -500,6 +503,8 @@ test('a gesture-managed commit records history once and leaves the only preview 
   const document = readFileSync(new URL(
     '../entry/src/main/ets/pages/EditorDocumentPageController.ets', import.meta.url), 'utf8');
   const commitMethod = adjustment.slice(adjustment.indexOf('  commit('), adjustment.indexOf('  requestInteractive('));
+  const canEditMethod = adjustment.slice(adjustment.indexOf('  private canEdit('), adjustment.indexOf('  private setBasic('));
+  const structuredMethod = document.slice(document.indexOf('  hasStructuredLayers('), document.indexOf('  layerNeedsRasterPreview('));
   const settleMethod = document.slice(document.indexOf('  settleInteractiveAdjustment('),
     document.indexOf('  private scheduleInteractiveHistogram('));
   const timers = [];
@@ -509,14 +514,16 @@ test('a gesture-managed commit records history once and leaves the only preview 
   const dependencies = {
     setTimeout: (callback, delay) => { timers.push({ callback, delay }); return timers.length; },
     clearTimeout() {},
+    EditorPageQuery: { layerLocked: () => false },
     EditorPreviewCoordinator: {
       selectedDisplayLayer: (session) => session.document.layers[0],
-      needsRasterPreview: (layer) => layer.contrast !== 0
+      needsRasterPreview: (layer) => layer.contrast !== 0,
+      hasStructuredLayers: () => false
     }
   };
-  const Commit = runInNewContext(stripTypeScriptTypes(`class Commit {\n${commitMethod}\n}\nCommit;`), dependencies);
-  const Settle = runInNewContext(stripTypeScriptTypes(`class Settle {\n${settleMethod}\n}\nSettle;`), dependencies);
-  const committed = { document: { layers: [{ id: 'galaxy-primary', contrast: 50 }] } };
+  const Commit = runInNewContext(stripTypeScriptTypes(`class Commit {\n${commitMethod}\n${canEditMethod}\n}\nCommit;`), dependencies);
+  const Settle = runInNewContext(stripTypeScriptTypes(`class Settle {\n${settleMethod}\n${structuredMethod}\n}\nSettle;`), dependencies);
+  const committed = { selectedLayerId: 'galaxy-primary', document: { layers: [{ id: 'galaxy-primary', contrast: 50 }] } };
   const bridge = {
     getSession: () => committed,
     preview: { interactiveAdjustmentActive: true, interactiveAdjustmentSettling: false }, chrome: {},

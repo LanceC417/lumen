@@ -2,6 +2,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
 import { LumenGhostButton, LumenPrimaryButton } from '../components/LumenControls';
 import { LumenHomeActionId, LumenHomeJobActionId, LumenHomeShell,
   LumenHomeWorkflowKind } from '../components/LumenHomeComponents';
+import { LumenProjectLibraryPage } from '../components/LumenProjectLibraryPage';
 import { LumenDeepSpaceInfoDialog, LumenDeleteProjectDialog,
   LumenLeaveProjectDialog } from '../components/LumenProjectDialogs';
 import { LumenContextualFailureDialog, LumenServiceStatusDialog } from '../components/LumenStatusDialogs';
@@ -35,6 +36,9 @@ import {
 import { LumenEditorLayersPanel } from '../components/LumenEditorLayersPanel';
 import { LumenWorkflowTakeoverPanel } from '../components/LumenWorkflowTakeoverPanel';
 import { LumenEditorTopBar } from '../components/LumenEditorTopBar';
+import { SettingsPageSection } from './SettingsPageSection';
+import { LumenLaunchTransition } from '../components/LumenLaunchTransition';
+import { LumenEditorInspectorHeader } from '../components/LumenEditorInspectorHeader';
 import { LumenEditorHistoryPanel } from '../components/LumenEditorHistoryPanel';
 import {
   LumenCommandActionId,
@@ -122,7 +126,6 @@ import {
 } from '../models/LandscapeWorkflow';
 import { TemporalCandidateManifestAction } from '../models/TemporalCandidateContracts';
 import { RawOutputFormat } from '../models/RawOutputContracts';
-import { rawReleaseReady } from '../services/raw/RawFormatPolicy';
 import { CanvasExportFormat } from '../services/render/CanvasExportService';
 import { OutputColorProfile } from '../services/render/ColorProfileMath';
 import { WorkflowJobService } from '../services/workflow/WorkflowJobService';
@@ -762,14 +765,15 @@ struct Index {
   /** 首页只接收项目投影与语义动作，文件选择和项目仓储仍由各自控制器负责。 */
   private homePageBridge(): HomePageBridge {
     return {
-      projects: () => this.projectPageController.visible(this.projectPageBridge()),
+      projects: () => this.projectState.projectSummaries,
       formatProjectDate: (updatedAt: string): string => this.projectPageController.formatDate(updatedAt),
       duplicateProject: (projectId: string): void =>
         this.projectPageController.duplicate(this.projectPageBridge(), projectId),
       renameProject: (projectId: string, name: string): void => this.projectPageController.rename(
         this.projectPageBridge(), projectId, name),
-      requestDeleteProject: (projectId: string): void => { this.projectState.pendingDeleteProjectId = projectId; this.currentView = 'home-delete'; },
+      requestDeleteProject: (projectId: string): void => { this.projectState.pendingDeleteProjectId = projectId; },
       openRecent: (): void => this.editorProjectLifecycleController.openRecent(this.editorProjectLifecycleBridge()),
+      openProjects: (): void => this.editorProjectLifecycleController.openProjects(this.editorProjectLifecycleBridge()),
       importFile: (): void => { void this.importPageController.file(this.importPageBridge()); },
       importGallery: (): void => { void this.importPageController.photo(this.importPageBridge()); },
       importRaw: (): void => { void this.importPageController.raw(this.importPageBridge()); },
@@ -1234,7 +1238,11 @@ struct Index {
   }
 
   private updateEditorSession(nextSession: EditorSession, recordHistory: boolean = true): void {
+    const selectedSourceChanged = this.editorSession.selectedLayerId !== nextSession.selectedLayerId ||
+      this.editorSession.document.projectId !== nextSession.document.projectId;
     this.editorDocumentPageController.update(this.editorDocumentPageBridge(), nextSession, recordHistory);
+    // 点选、新增、复制和删除统一在会话发布后刷新控件来源；同层滑动不递增版本。
+    if (selectedSourceChanged) this.chromeState.editorAdjustmentUiNonce += 1;
   }
   private requestCanvasCompositePreview(session: EditorSession, delay: number = 160, force: boolean = false): void {
     this.editorDocumentPageController.requestCanvasPreview(
@@ -1290,6 +1298,16 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.shellState.showOnboardingGuide) { this.completeOnboardingGuide(); return true; }
+    if (this.shellState.showSettings && this.shellState.showFormatCompatibility && !this.feedbackState.showFeedbackDialog) {
+      this.shellState.showFormatCompatibility = false;
+      return true;
+    }
+    if (this.shellState.showSettings && !this.feedbackState.showFeedbackDialog && !this.shellState.showOnboardingGuide) {
+      this.shellState.showSettings = false;
+      this.shellState.showFormatCompatibility = false;
+      return true;
+    }
     const action = resolveEditorBackAction({
       rawDevelopment: this.rawState.showRawDevelopmentDialog,
       contextualFailure: this.shellState.showContextualFailureDialog,
@@ -1301,8 +1319,8 @@ struct Index {
       newCanvas: this.shellState.showNewCanvasDialog,
       deleteProject: this.projectState.pendingDeleteProjectId !== '',
       editorToolDialog: this.shellState.showCommandPalette || this.maskState.showLayerMaskDialog || this.selectionState.showSelectionBrushDialog || this.repairState.showLocalRepairDialog || this.sourceFrameState.showSourceFrameBrushDialog || this.chromeState.showAdjustmentPresetDialog || this.chromeState.showLutDialog || this.chromeState.showParameterSyncDialog,
-      businessDialog: this.workflowState.selectedWorkflowKind !== '' || this.workflowState.workflowWorkbenchJobId !== '' || this.workflowState.showTemporalCandidateDialog || this.workflowState.showTimelapseReviewDialog || this.layerCreationState.generalLayerDialogMode !== '',
-      historyPanel: this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
+      businessDialog: this.batchState.showBatchExportDialog || this.workflowState.selectedWorkflowKind !== '' || this.workflowState.workflowWorkbenchJobId !== '' || this.workflowState.showTemporalCandidateDialog || this.workflowState.showTimelapseReviewDialog || this.layerCreationState.generalLayerDialogMode !== '',
+      historyPanel: this.currentView === 'editor' && this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
     });
     if (action === 'cancel-raw') this.rawDevelopmentPageController.cancel(this.rawDevelopmentPageBridge());
     else if (action === 'close-contextual-failure') this.shellState.showContextualFailureDialog = false;
@@ -1313,11 +1331,12 @@ struct Index {
       this.exportState.showExportDialog = false;
       this.exportState.showExportDeliveryDialog = false;
     } else if (action === 'close-new-canvas') this.shellState.showNewCanvasDialog = false;
-    else if (action === 'close-delete-project') { this.projectState.pendingDeleteProjectId = ''; this.currentView = 'home'; }
+    else if (action === 'close-delete-project') this.projectState.pendingDeleteProjectId = '';
     else if (action === 'close-editor-tool') AppDialogPageViewModel.dismissEditorTools(this.shellState, this.chromeState, this.maskState, this.repairState, this.sourceFrameState, this.selectionState);
     else if (action === 'close-history') this.chromeState.editorHistoryVisible = false;
     else if (action === 'close-business-dialog') {
-      if (this.workflowState.showTimelapseReviewDialog) this.workflowReviewResultController.resetTimelapse(this.workflowState);
+      if (this.batchState.showBatchExportDialog) this.batchState.showBatchExportDialog = false;
+      else if (this.workflowState.showTimelapseReviewDialog) this.workflowReviewResultController.resetTimelapse(this.workflowState);
       else if (this.workflowState.showTemporalCandidateDialog) this.workflowReviewResultController.resetTemporal(this.workflowState);
       else if (this.workflowState.selectedWorkflowKind !== '') this.workflowStartPageController.cancelDialog(this.workflowStartPageBridge());
       else if (this.workflowState.workflowWorkbenchJobId !== '') WorkflowWorkbenchPageController.close(this.workflowState);
@@ -1326,6 +1345,7 @@ struct Index {
       this.cancelCropDraft(false);
       this.editorProjectLifecycleController.openHome(this.editorProjectLifecycleBridge());
     }
+    if (action === 'system' && this.currentView === 'projects') { this.currentView = 'home'; return true; }
     return action !== 'system';
   }
 
@@ -1337,18 +1357,27 @@ struct Index {
       Stack() {
         if (this.currentView === 'editor') {
           this.editorShell()
+        } else if (this.currentView === 'projects') {
+          LumenProjectLibraryPage({ isDarkMode: this.isDarkMode,
+            searchQuery: this.projectState.projectSearchQuery, totalProjectCount: this.projectState.projectSummaries.length,
+            statusMessage: this.projectState.importMessage, canUndoDelete: this.projectState.undoDeleteProjectId !== '' && !this.projectState.projectDeleteBusy,
+            projects: this.homePageController.projects(this.homePageBridge(), 0, this.projectState.projectSearchQuery),
+            onSearchChange: (value: string): void => { this.projectState.projectSearchQuery = value; },
+            onBack: (): void => { this.currentView = 'home'; },
+            onOpenProject: (projectId: string): void => { this.editorProjectLifecycleController.openProject(this.editorProjectLifecycleBridge(), projectId); },
+            onBatchExport: (): void => this.batchExportPageController.open(this.batchExportPageBridge()),
+            onUndoDelete: (): void => this.projectPageController.undoDelete(this.projectPageBridge()),
+            onOpenSettings: (): void => { this.shellState.showSettings = true; } })
         } else {
           // 首页已经是完整组件；页面只负责把仓储状态投影为数据和语义动作。
           LumenHomeShell({
             isDarkMode: this.isDarkMode, importMessage: this.projectState.importMessage,
-            searchQuery: this.projectState.projectSearchQuery, importEnabled: this.projectState.activeImportAction === '',
-            rawReleaseReady: rawReleaseReady(),
+            totalProjectCount: this.projectState.projectSummaries.length, importEnabled: this.projectState.activeImportAction === '',
             workflowStatusMessage: this.workflowState.workflowStatusMessage,
-            showServiceStatus: BackendService.isConfigured(),
-            canUndoDelete: this.projectState.undoDeleteProjectId !== '',
+            canUndoDelete: this.projectState.undoDeleteProjectId !== '' && !this.projectState.projectDeleteBusy,
             recoveryProjectName: this.projectState.recoveryProjectName, recoveryOccurredAt: this.projectState.recoveryOccurredAt,
             projects: this.homePageController.projects(this.homePageBridge()), workflows: this.homePageController.workflows(),
-            jobs: this.workflowHomePageController.presentations(this.workflowHomePageBridge()), onSearchChange: (value: string): void => { this.projectState.projectSearchQuery = value; },
+            jobs: this.workflowHomePageController.presentations(this.workflowHomePageBridge()),
             onAction: (id: LumenHomeActionId): void => this.homePageController.handle(this.homePageBridge(), id),
             onOpenProject: (projectId: string): void => { this.editorProjectLifecycleController.openProject(
               this.editorProjectLifecycleBridge(), projectId); },
@@ -1356,7 +1385,8 @@ struct Index {
               this.workflowStartPageController.select(this.workflowStartPageBridge(), kind),
             onJobAction: (id: LumenHomeJobActionId, job: WorkflowJob): void =>
               this.workflowHomePageController.handleAction(this.workflowHomePageBridge(), id, job),
-            onUndoDelete: (): void => this.projectPageController.undoDelete(this.projectPageBridge()), onToggleTheme: (): void => { this.isDarkMode = !this.isDarkMode; },
+            onUndoDelete: (): void => this.projectPageController.undoDelete(this.projectPageBridge()),
+            onOpenSettings: (): void => { this.shellState.showSettings = true; },
             onRecover: (): void => { if (this.editorProjectLifecycleController.openProject(this.editorProjectLifecycleBridge(),
               this.projectState.recoveryProjectId)) this.projectPageController.dismissCrashRecovery(this.projectPageBridge()); },
             onIgnoreRecovery: (): void => this.projectPageController.dismissCrashRecovery(this.projectPageBridge())
@@ -1367,7 +1397,15 @@ struct Index {
       .width('100%')
       .height('100%')
 
-      if (this.currentView === 'home-delete') this.deleteProjectDialog()
+      if (this.shellState.showSettings) {
+        SettingsPageSection({ showCompatibility: this.shellState.showFormatCompatibility,
+          onOpenCompatibility: (): void => { this.shellState.showFormatCompatibility = true; },
+          onCloseCompatibility: (): void => { this.shellState.showFormatCompatibility = false; },
+          onClose: (): void => { this.shellState.showSettings = false; this.shellState.showFormatCompatibility = false; },
+          onFeedback: (): void => { this.feedbackState.showFeedbackDialog = true; },
+          onGuide: (): void => { this.shellState.showOnboardingGuide = true; } })
+      }
+      if (this.projectState.pendingDeleteProjectId !== '') this.deleteProjectDialog()
       else if (this.activeGlobalDialog() === 'new-canvas') this.newCanvasDialog()
       else if (this.activeGlobalDialog() === 'raw-development') this.rawDevelopmentDialog()
       else if (this.activeGlobalDialog() === 'leave-project') this.leaveProjectDialog()
@@ -1396,13 +1434,13 @@ struct Index {
       else if (this.activeGlobalDialog() === 'onboarding') this.onboardingGuide()
       else if (this.activeGlobalDialog() === 'contextual-failure') this.contextualFailureDialog()
       else if (this.activeGlobalDialog() === 'feedback') this.feedbackDialog()
+      LumenLaunchTransition({ homeVisible: this.currentView === 'home' && !this.shellState.showSettings && !this.shellState.showOnboardingGuide })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.themeTokens().background)
     .focusable(true)
     .defaultFocus(true)
-    .onKeyEvent((event: KeyEvent): boolean => this.handleEditorKeyEvent(event))
     .onAppear(() => {
       this.onFirstAppear();
     })
@@ -1652,6 +1690,7 @@ struct Index {
       onFit: (): void => this.editorCanvasInteractionController.reset(this.editorCanvasInteractionBridge()),
       onSave: (): void => this.saveEditorDocument(),
       onExport: (): void => this.openEditorExport(),
+      onOpenSettings: (): void => { this.shellState.showSettings = true; },
       onPreviewUnadjusted: (visible: boolean): void => {
         this.previewState.previewUnadjustedColor = visible;
       }
@@ -1705,8 +1744,8 @@ struct Index {
       isDarkMode: this.isDarkMode,
       section: this.chromeState.editorAdjustSection,
       curveChannel: this.chromeState.editorCurveChannel,
-      toneModelVersion: EditorSessionService.getLayerAdjustments(this.editorSession,
-        this.editorSession.selectedLayerId).toneModelVersion ?? 1,
+      toneModelVersion: EditorSessionService.getLayerAdjustments(this.editorSession, this.editorSession.selectedLayerId).toneModelVersion ?? 1,
+      hasLegacyAdjustments: this.editorAdjustmentPageController.hasLegacyAdjustments(this.editorAdjustmentPageBridge()),
       hslChannel: this.chromeState.editorHslChannel,
       gradingZone: this.chromeState.editorColorGradingZone,
       locked: EditorPageQuery.layerLocked(this.editorSession, this.editorSession.selectedLayerId),
@@ -1750,17 +1789,18 @@ struct Index {
       geometryScaleValue: this.editorAdjustmentPageController.values(this.editorAdjustmentPageBridge()).geometryScale, layerXValue: EditorPageQuery.selectedNumber(this.editorSession, 'x'), layerYValue: EditorPageQuery.selectedNumber(this.editorSession, 'y'),
       layerScaleValue: EditorPageQuery.selectedNumber(this.editorSession, 'scalePercent'), layerRotationValue: EditorPageQuery.selectedNumber(this.editorSession, 'rotation'),
       values: this.editorAdjustmentPanelValues(),
-      onSelectSection: (section: string) => { this.chromeState.editorAdjustSection = section; },
-      onSelectCurveChannel: (channel: string) => { this.chromeState.editorCurveChannel = channel; this.chromeState.editorAdjustmentUiNonce += 1; }, onSelectHslChannel: (channel: string) => { this.chromeState.editorHslChannel = channel; },
+      onSelectSection: (section: string) => { if (this.chromeState.editorAdjustSection !== section) { this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()); this.chromeState.editorAdjustSection = section; this.chromeState.editorAdjustmentUiNonce += 1; } },
+      onSelectCurveChannel: (channel: string) => { if (this.chromeState.editorCurveChannel !== channel) { this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()); this.chromeState.editorCurveChannel = channel; this.chromeState.editorAdjustmentUiNonce += 1; } },
+      onSelectHslChannel: (channel: string) => { if (this.chromeState.editorHslChannel !== channel) { this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()); this.chromeState.editorHslChannel = channel; this.chromeState.editorAdjustmentUiNonce += 1; } },
       onConstrainValue: (id: LumenAdjustmentControlId, value: number) => this.editorAdjustmentPageController.constrainValue(this.editorAdjustmentPageBridge(), id, value),
       onUpgradeToneModel: () => this.editorAdjustmentPageController.upgradeToneModel(this.editorAdjustmentPageBridge()),
-      onSelectGradingZone: (zone: string) => { this.chromeState.editorColorGradingZone = zone; },
+      onSelectGradingZone: (zone: string) => { if (this.chromeState.editorColorGradingZone !== zone) { this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()); this.chromeState.editorColorGradingZone = zone; this.chromeState.editorAdjustmentUiNonce += 1; } },
       onValueChange: (id: LumenAdjustmentControlId, value: number) => {
         if (this.chromeState.editorDockGroup === 'crop') this.ensureCropDraft();
         this.editorAdjustmentPageController.apply(this.editorAdjustmentPageBridge(), id, value);
       },
       onLiveValueChange: (id: LumenAdjustmentControlId, value: number, baseValue: number, begin: boolean) => {
-        if (this.editorAdjustmentPageController.requiresRasterDraft(id)) {
+        if (this.editorAdjustmentPageController.requiresSessionDraft(id)) {
           this.editorAdjustmentPageController.previewInteractive(this.editorAdjustmentPageBridge(), id, value, baseValue, begin);
         } else {
           this.editorDocumentPageController.previewInteractiveAdjustment(this.editorDocumentPageBridge(), id, baseValue, value, begin);
@@ -1776,7 +1816,7 @@ struct Index {
         this.editorDocumentPageController.settleInteractiveAdjustment(this.editorDocumentPageBridge());
       },
       onInteractivePreview: () => this.editorAdjustmentPageController.requestInteractive(this.editorAdjustmentPageBridge()),
-      onFinishLivePreview: () => this.editorDocumentPageController.settleInteractiveAdjustment(this.editorDocumentPageBridge()),
+      onFinishLivePreview: () => this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()),
       onPreviewUnadjusted: (visible: boolean) => { this.previewState.previewUnadjustedColor = visible; },
       onToggleShadowClippingWarning: () => { this.chromeState.showShadowClippingWarning =
         !this.chromeState.showShadowClippingWarning; },
@@ -1809,16 +1849,8 @@ struct Index {
   @Builder
   private editorPropertiesPanel() {
     Column() {
-      Row() {
-        Text(this.chromeState.editorDockGroup === 'crop' ? '裁切' : (this.chromeState.editorDockGroup === 'local' ? '局部' :
-          (this.chromeState.editorDockGroup === 'layers' ? '图层' : '调整')))
-          .fontSize(LUMEN_METRICS.fontLg).fontWeight(FontWeight.Medium).fontColor(this.themeTokens().textPrimary)
-        Blank()
-        Button('收起').height(48).padding({ left: 12, right: 12 }).fontSize(LUMEN_METRICS.fontSm).fontColor(this.themeTokens().textSecondary)
-          .backgroundColor(this.themeTokens().control).borderRadius(10)
-          .onClick(() => { this.chromeState.editorInspectorVisible = false; })
-      }
-      .width('100%').height(58).padding({ left: 16, right: 10 }).border({ width: { bottom: 1 }, color: this.themeTokens().divider })
+      LumenEditorInspectorHeader({ isDarkMode: this.isDarkMode, group: this.chromeState.editorDockGroup,
+        onCollapse: (): void => { this.chromeState.editorInspectorVisible = false; } })
       Scroll() {
         Column() {
           if (this.workflowTakeoverPageController.plan(this.workflowTakeoverPageBridge()) !== undefined) {
@@ -2124,10 +2156,10 @@ struct Index {
       busy: this.projectState.projectDeleteBusy,
       onCancel: () => {
         if (!this.projectState.projectDeleteBusy) {
-          this.projectState.pendingDeleteProjectId = ''; this.currentView = 'home';
+          this.projectState.pendingDeleteProjectId = '';
         }
       },
-      onConfirm: () => { this.currentView = 'home'; this.confirmDeleteProject(); }
+      onConfirm: () => this.confirmDeleteProject()
     })
   }
 
@@ -2474,25 +2506,4 @@ struct Index {
     })
   }
 
-  @Builder
-  private importInfoRow(label: string, value: string) {
-    Row({ space: LUMEN_METRICS.spaceSm }) {
-      Text(label)
-        .width(72)
-        .fontSize(LUMEN_METRICS.fontSm)
-        .fontColor(this.themeTokens().textTertiary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-      Text(value)
-        .fontSize(LUMEN_METRICS.fontSm)
-        .fontColor(this.themeTokens().textSecondary)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 30 })
-    .alignItems(VerticalAlign.Center)
-  }
 }

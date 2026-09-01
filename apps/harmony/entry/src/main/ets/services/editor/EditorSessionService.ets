@@ -1434,7 +1434,7 @@ export class EditorSessionService {
   static resetLayerTone(session: EditorSession, layerId: string): EditorSession {
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
-      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments(AdjustmentPipelineService.fromLayer(layer).toneModelVersion));
+      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.neutralAdjustmentsForLayer(layer));
       nextLayer.brightness = 0;
       return nextLayer;
     });
@@ -1458,7 +1458,7 @@ export class EditorSessionService {
   static resetAllLayerAdjustments(session: EditorSession, layerId: string): EditorSession {
     const nextLayers = EditorSessionService.changeLayer(session.document.layers, layerId, (layer: EditorLayer) => {
       const nextLayer = EditorSessionService.copyLayer(layer);
-      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.defaultAdjustments(AdjustmentPipelineService.fromLayer(layer).toneModelVersion));
+      EditorSessionService.applyLayerAdjustments(nextLayer, AdjustmentPipelineService.neutralAdjustmentsForLayer(layer));
       nextLayer.brightness = 0;
       nextLayer.glow = 0;
       nextLayer.highlightBloom = 0;
@@ -1999,7 +1999,7 @@ export class EditorSessionService {
     layer.rawHighlightProtection = source.highlightProtection;
     layer.rawWorkingPrecision = source.workingPrecision;
     layer.rawOutputBitsPerChannel = source.outputBitsPerChannel;
-    EditorSessionService.applyLayerAdjustments(layer, AdjustmentPipelineService.defaultAdjustments(AdjustmentPipelineService.fromLayer(layer).toneModelVersion));
+    EditorSessionService.applyLayerAdjustments(layer, AdjustmentPipelineService.neutralAdjustmentsForLayer(layer));
     layer.brightness = 0;
     layer.glow = 0;
   }

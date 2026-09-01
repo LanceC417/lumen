@@ -3,10 +3,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "napi/native_api.h"
 #include "photographic_tone_math.h"
+#include "photographic_spatial_math.h"
 
 namespace {
 
@@ -109,6 +111,154 @@ bool ReadOptions(napi_env env, napi_value value, BasicAdjustmentOptions &options
         ReadNamedDouble(env, value, "tint", options.tint) &&
         ReadNamedDouble(env, value, "vibrance", options.vibrance) &&
         ReadNamedDouble(env, value, "saturation", options.saturation);
+}
+
+// 句柄只能在创建它的 ArkTS 环境使用；不能通过可伪造的数字指针操作其他对象。
+constexpr napi_type_tag kSpatialHandleTag = {0xa1c43d8f291047b2ULL, 0x83b7e563c992d104ULL};
+
+struct SpatialHandle {
+    napi_env env;
+    napi_ref bufferReference = nullptr;
+    void *buffer = nullptr;
+    std::size_t byteLength = 0;
+    std::unique_ptr<lumen::spatial::Processor> processor;
+
+    explicit SpatialHandle(napi_env environment) : env(environment) {}
+
+    void Dispose()
+    {
+        processor.reset();
+        if (bufferReference != nullptr) {
+            napi_delete_reference(env, bufferReference);
+            bufferReference = nullptr;
+        }
+    }
+
+    ~SpatialHandle() { Dispose(); }
+};
+
+void FinalizeSpatial(napi_env, void *data, void *)
+{
+    // 显式 finally 释放后，析构仍然安全；异常中断/GC 是第二道保险。
+    delete static_cast<SpatialHandle *>(data);
+}
+
+bool ReadInteger(napi_env env, napi_value value, int minimum, int maximum, int &result)
+{
+    double number = 0;
+    if (napi_get_value_double(env, value, &number) != napi_ok || !std::isfinite(number) ||
+        number < minimum || number > maximum || std::floor(number) != number) return false;
+    result = static_cast<int>(number);
+    return true;
+}
+
+bool ReadSpatialControl(napi_env env, napi_value object, const char *name, double &result)
+{
+    napi_value value;
+    // 与纯 TS 核一致：控制量 NaN/Infinity 归零；尺寸、版本和尺度仍严格拒绝。
+    return napi_get_named_property(env, object, name, &value) == napi_ok &&
+        napi_get_value_double(env, value, &result) == napi_ok;
+}
+
+SpatialHandle *UnwrapSpatial(napi_env env, napi_value value)
+{
+    napi_valuetype type = napi_undefined;
+    bool tagged = false;
+    void *data = nullptr;
+    if (napi_typeof(env, value, &type) != napi_ok || type != napi_object ||
+        napi_check_object_type_tag(env, value, &kSpatialHandleTag, &tagged) != napi_ok || !tagged ||
+        napi_unwrap(env, value, &data) != napi_ok || data == nullptr) return nullptr;
+    return static_cast<SpatialHandle *>(data);
+}
+
+napi_value CreateSpatialRgba(napi_env env, napi_callback_info info)
+{
+    std::size_t argc = 4;
+    napi_value args[4];
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 4) {
+        return Throw(env, "createSpatialRgba 需要像素、宽度、高度和参数");
+    }
+    void *data = nullptr;
+    std::size_t bytes = 0;
+    int width = 0;
+    int height = 0;
+    double version = 0;
+    double pixelScale = 0;
+    lumen::spatial::Input input;
+    if (napi_get_arraybuffer_info(env, args[0], &data, &bytes) != napi_ok || data == nullptr ||
+        !ReadInteger(env, args[1], 1, 32768, width) || !ReadInteger(env, args[2], 1, 32768, height) ||
+        !ReadNamedDouble(env, args[3], "spatialModelVersion", version) || version != 2 ||
+        !ReadNamedDouble(env, args[3], "pixelScale", pixelScale) ||
+        !ReadSpatialControl(env, args[3], "texture", input.texture) ||
+        !ReadSpatialControl(env, args[3], "clarity", input.clarity) ||
+        !ReadSpatialControl(env, args[3], "sharpening", input.sharpening) ||
+        !ReadSpatialControl(env, args[3], "noiseReduction", input.noiseReduction)) {
+        return Throw(env, "createSpatialRgba 参数无效，仅接受显式空间算法版本 2");
+    }
+    try {
+        auto handle = std::make_unique<SpatialHandle>(env);
+        if (napi_create_reference(env, args[0], 1, &handle->bufferReference) != napi_ok) {
+            return Throw(env, "空间滤镜无法持有像素缓冲区");
+        }
+        handle->buffer = data;
+        handle->byteLength = bytes;
+        handle->processor = std::make_unique<lumen::spatial::Processor>(
+            static_cast<uint8_t *>(data), bytes, width, height, input, pixelScale);
+        // HarmonyOS 的 external-memory 调整接口不是公开可链接符号；不能因 Node 支持就调用。
+        // Processor 自身约束工作集，ArkTS finally 立即释放；强引用和 finalizer 负责生命周期兜底。
+        napi_value result;
+        if (napi_create_object(env, &result) != napi_ok ||
+            napi_type_tag_object(env, result, &kSpatialHandleTag) != napi_ok ||
+            napi_wrap(env, result, handle.get(), FinalizeSpatial, nullptr, nullptr) != napi_ok) {
+            return Throw(env, "空间滤镜无法创建原生句柄");
+        }
+        handle.release();
+        return result;
+    } catch (const std::exception &error) {
+        return Throw(env, std::string("空间滤镜创建失败：") + error.what());
+    }
+}
+
+napi_value RenderSpatialRows(napi_env env, napi_callback_info info)
+{
+    std::size_t argc = 2;
+    napi_value args[2];
+    int rows = 0;
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !ReadInteger(env, args[1], 1, 32768, rows)) return Throw(env, "空间滤镜行批参数无效");
+    auto *handle = UnwrapSpatial(env, args[0]);
+    if (handle == nullptr || !handle->processor) return Throw(env, "空间滤镜句柄无效或已释放");
+    napi_value buffer;
+    void *data = nullptr;
+    std::size_t bytes = 0;
+    // 强引用不能阻止外部主动 transfer/detach；每批重新校验，不能使用悬空像素指针。
+    if (napi_get_reference_value(env, handle->bufferReference, &buffer) != napi_ok ||
+        napi_get_arraybuffer_info(env, buffer, &data, &bytes) != napi_ok ||
+        data != handle->buffer || bytes != handle->byteLength) {
+        return Throw(env, "空间滤镜像素缓冲区已分离或替换");
+    }
+    try {
+        napi_value result;
+        napi_get_boolean(env, handle->processor->RenderNextRows(rows), &result);
+        return result;
+    } catch (const std::exception &error) {
+        return Throw(env, std::string("空间滤镜执行失败：") + error.what());
+    }
+}
+
+napi_value DisposeSpatialRgba(napi_env env, napi_callback_info info)
+{
+    std::size_t argc = 1;
+    napi_value args[1];
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1) {
+        return Throw(env, "空间滤镜释放参数无效");
+    }
+    auto *handle = UnwrapSpatial(env, args[0]);
+    if (handle == nullptr) return Throw(env, "空间滤镜句柄无效");
+    handle->Dispose();
+    napi_value result;
+    napi_get_undefined(env, &result);
+    return result;
 }
 
 napi_value ApplyBasicRgba(napi_env env, napi_callback_info info)
@@ -288,6 +438,9 @@ napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor descriptors[] = {
         {"applyBasicRgba", nullptr, ApplyBasicRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"createSpatialRgba", nullptr, CreateSpatialRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"renderSpatialRows", nullptr, RenderSpatialRows, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"disposeSpatialRgba", nullptr, DisposeSpatialRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(descriptors) / sizeof(descriptors[0]), descriptors);
     return exports;

@@ -1,8 +1,10 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 
 /** 顶栏隐藏后的窄触控热区：点击或向下拉均可重新显示顶栏。 */
 @Component
 export struct LumenEditorChromeRevealGrip {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean;
   onReveal: () => void = () => {};
 
@@ -43,6 +45,7 @@ export struct LumenEditorChromeRevealGrip {
 /** 画布左下角的短状态提示；使用中性深色玻璃胶囊，避免状态色干扰照片判断。 */
 @Component
 export struct LumenEditorFloatingStatus {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean;
   @Prop message: string;
   @Prop viewportHeight: number;
@@ -52,10 +55,12 @@ export struct LumenEditorFloatingStatus {
   }
 
   build() {
-    Text(this.message)
+    Text(lumenText(this.message, this.language))
       .fontSize(11)
       .fontColor('#FFFFFF')
-      .maxLines(1)
+      .maxLines(2)
+      .lineHeight(16)
+      .constraintSize({ maxWidth: 560 })
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 12, right: 12, top: 7, bottom: 7 })
       .borderRadius(15)
@@ -69,6 +74,7 @@ export struct LumenEditorFloatingStatus {
 /** 检查器收起后保留在右缘的明确入口，避免用户只能靠重复点击底部工具猜测恢复方式。 */
 @Component
 export struct LumenEditorInspectorRevealButton {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean;
   @Prop label: string = '调整';
   @Prop viewportWidth: number;
@@ -79,7 +85,7 @@ export struct LumenEditorInspectorRevealButton {
   }
 
   build() {
-    Button(`‹  展开${this.label}`, { type: ButtonType.Normal, stateEffect: true })
+    Button(lumenText(`‹  展开${this.label}`, this.language), { type: ButtonType.Normal, stateEffect: true })
       .width(112).height(42).fontSize(12).fontWeight(FontWeight.Medium)
       .fontColor(this.themeTokens().textPrimary)
       .backgroundColor(this.themeTokens().panelElevated)

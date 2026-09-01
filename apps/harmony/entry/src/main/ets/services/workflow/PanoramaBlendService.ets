@@ -16,8 +16,10 @@ import {
   PanoramaTransformBounds
 } from './PanoramaAlignmentMath';
 import { mapProjectivePoint } from './ProjectiveAlignmentMath';
-import { blendRgbaMultiBand, estimateMultiBandBlendPeakBytes, planMultiBandStripes } from './MultiBandBlendMath';
+import { estimateMultiBandBlendPeakBytes, MultiBandBlendOptions, planMultiBandStripes } from './MultiBandBlendMath';
 import { PanoramaWarpStore } from './PanoramaWorkflowContracts';
+import { panoramaApplyLinearGain } from './PanoramaPhotometricMath';
+import { WorkflowTaskPoolService } from './WorkflowTaskPoolService';
 
 // 大图融合按固定行数主动让出事件循环，避免长时间独占 ArkTS 执行线程。
 const ROWS_PER_YIELD: number = 16;
@@ -193,9 +195,9 @@ export class PanoramaBlendService {
               )) continue;
               const pixel = localY * bounds.width + outputX;
               const offset = pixel * 4;
-              const red = Math.max(0, Math.min(255, sample[0] * store.gains.red));
-              const green = Math.max(0, Math.min(255, sample[1] * store.gains.green));
-              const blue = Math.max(0, Math.min(255, sample[2] * store.gains.blue));
+              const red = panoramaApplyLinearGain(sample[0], store.gains.red);
+              const green = panoramaApplyLinearGain(sample[1], store.gains.green);
+              const blue = panoramaApplyLinearGain(sample[2], store.gains.blue);
               incoming[offset] = WorkflowRasterService.byte(red);
               incoming[offset + 1] = WorkflowRasterService.byte(green);
               incoming[offset + 2] = WorkflowRasterService.byte(blue);
@@ -227,35 +229,13 @@ export class PanoramaBlendService {
             }
           }
           if (incomingPixelCount > 0) {
-            const previous = composite;
-            const blended = blendRgbaMultiBand(
-              previous, incoming, blendMask, bounds.width, rowCount,
+            // 金字塔是 CPU 密集计算，单纯包在 async 中不会离开 UI 线程。
+            // 三个缓冲区由工作线程消费；这里只接收完整融合且已恢复透明域的新条带。
+            composite = await PanoramaBlendService.blendStripeOffMainThread(
+              context, envelope.job.jobId, state.outputDirectory,
+              composite, incoming, blendMask, bounds.width, rowCount,
               { levels: plan.levels, maximumPixels: WORKFLOW_MAX_STRIPE_PIXELS, maximumBytes: blendBudgetBytes }
             );
-            for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-              const offset = pixel * 4;
-              const hadPrevious = previous[offset + 3] > 0;
-              const hasIncoming = incoming[offset + 3] > 0;
-              if (!hadPrevious && hasIncoming) {
-                blended[offset] = incoming[offset];
-                blended[offset + 1] = incoming[offset + 1];
-                blended[offset + 2] = incoming[offset + 2];
-                blended[offset + 3] = 255;
-              } else if (hadPrevious && !hasIncoming) {
-                blended[offset] = previous[offset];
-                blended[offset + 1] = previous[offset + 1];
-                blended[offset + 2] = previous[offset + 2];
-                blended[offset + 3] = 255;
-              } else if (hadPrevious && hasIncoming) {
-                blended[offset + 3] = 255;
-              } else {
-                blended[offset] = 0;
-                blended[offset + 1] = 0;
-                blended[offset + 2] = 0;
-                blended[offset + 3] = 0;
-              }
-            }
-            composite = blended;
           }
         }
         const seamOutput = new Uint8Array(pixelCount * 4);
@@ -295,6 +275,42 @@ export class PanoramaBlendService {
       if (seamTarget !== undefined) {
         try { fileIo.closeSync(seamTarget); } catch (_error) {}
       }
+    }
+  }
+
+  private static async blendStripeOffMainThread(
+    context: common.Context, jobId: string, outputDirectory: string,
+    previous: Uint8Array, incoming: Uint8Array, mask: Uint8Array,
+    width: number, height: number, options: MultiBandBlendOptions
+  ): Promise<Uint8Array> {
+    await WorkflowExecutionRuntimeService.cooperate(context, jobId, outputDirectory);
+    const token = WorkflowTaskPoolService.createCancelToken();
+    // 轮询只通知工作线程中止，不并发执行 cooperate 的状态确认或临时文件清理。
+    const stopPollTimer = setInterval((): void => {
+      try {
+        WorkflowExecutionRuntimeService.assertJobRunning(context, jobId);
+      } catch (_error) {
+        WorkflowTaskPoolService.cancel(token);
+      }
+    }, 200);
+    try {
+      let result: Uint8Array;
+      try {
+        result = await WorkflowTaskPoolService.blendPanoramaStripeOwned(
+          previous, incoming, mask, width, height, options, token
+        );
+      } catch (error) {
+        // 只转换计算期取消，避免二次确认已经由 cooperate 完成的暂停/取消状态。
+        if (token.cancelled) {
+          await WorkflowExecutionRuntimeService.cooperate(context, jobId, outputDirectory);
+        }
+        throw error as Error;
+      }
+      // 完成计算不代表仍被接受：取消/暂停必须先确认，旧条带不能继续写入产物。
+      await WorkflowExecutionRuntimeService.cooperate(context, jobId, outputDirectory);
+      return result;
+    } finally {
+      clearInterval(stopPollTimer);
     }
   }
 }

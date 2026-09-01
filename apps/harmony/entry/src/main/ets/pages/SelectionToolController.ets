@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { LumenSelectionBrushNumberId } from '../components/LumenSelectionBrushDialog';
 import { EditorSession } from '../models/EditorSession';
+import { editorBrushPressure } from '../services/editor/EditorInputPolicy';
 import {
   PixelBrushColor,
   PixelBrushError,
@@ -199,7 +200,7 @@ export class SelectionToolController {
     if (event.type === TouchType.Down) {
       this.strokePoints = [];
     }
-    const pressure = touch.pressure === undefined || touch.pressure <= 0 ? 1 : Math.min(1, touch.pressure);
+    const pressure = editorBrushPressure(touch.pressure);
     const brushPoint: PixelBrushPoint = { x: point.x, y: point.y, pressure };
     const previous = this.strokePoints.length === 0
       ? undefined : this.strokePoints[this.strokePoints.length - 1];

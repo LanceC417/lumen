@@ -1,4 +1,5 @@
 import { BusinessError } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import {
@@ -1371,7 +1372,7 @@ export class RawDevelopmentService {
     const withoutExtension = requestedBaseName.replace(/\.[^.]+$/, '');
     const safeBaseName = withoutExtension.replace(/[\\/:*?"<>|]/g, '-').trim().substring(0, 64) || 'Lumen-RAW';
     const extension = format === 'TIFF' ? 'tif' : 'png';
-    const timestamp = Date.now();
+    const timestamp = `${Date.now()}-${util.generateRandomUUID()}`;
     let path = `${directory}/${safeBaseName}-${timestamp}.${extension}`;
     let suffix = 1;
     while (fileIo.accessSync(path)) {
@@ -1393,7 +1394,7 @@ export class RawDevelopmentService {
     if (safeKey === '') {
       throw new RawDevelopmentError('WRITE_FAILED', 'RAW 预览缓存键无效');
     }
-    const timestamp = Date.now();
+    const timestamp = `${Date.now()}-${util.generateRandomUUID()}`;
     let path = `${directory}/raw-preview-${safeKey}-${timestamp}.png`;
     let suffix = 1;
     while (fileIo.accessSync(path) || fileIo.accessSync(`${path}.tmp.png`)) {

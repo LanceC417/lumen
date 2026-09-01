@@ -3,6 +3,7 @@ import { util } from '@kit.ArkTS';
 import { fileIo, statfs } from '@kit.CoreFileKit';
 import { ImportedAsset } from '../../models/ImportedAsset';
 import { ImportService } from './ImportService';
+import { BoundedFileCopyService } from './BoundedFileCopyService';
 import {
   evaluateExternalImportByteBudget,
   evaluateExternalImportStorageBudget,
@@ -10,6 +11,7 @@ import {
   ExternalImportRejectionSummary,
   externalImportReceiptMessage,
   externalShareFileName,
+  isDirectExternalImportFile,
   isSafeExternalReceiptId,
   isSupportedExternalShareUri,
   LUMEN_EXTERNAL_IMPORT_MAX_INBOX_BYTES,
@@ -24,6 +26,7 @@ const INBOX_DIRECTORY_NAME: string = 'lumen-share-inbox';
 const RECEIPT_SUFFIX: string = '.receipt.json';
 const RECEIPT_KIND: string = 'lumen-external-import-receipt';
 const RECEIPT_SCHEMA_VERSION: number = 1;
+const MAX_RECEIPT_BYTES: number = 2 * 1024 * 1024;
 
 interface ExternalImportCopyOutcome {
   accepted: boolean;
@@ -60,6 +63,7 @@ export interface ExternalImportReceiveResult {
 export class ExternalImportService {
   private static pendingReceipts: ExternalImportReceipt[] = [];
   private static queuedReceiptIds: string[] = [];
+  private static receiveQueue: Promise<void> = Promise.resolve();
 
   static recoverPendingReceipts(context: common.Context): number {
     ExternalImportService.ensureInbox(context);
@@ -85,6 +89,15 @@ export class ExternalImportService {
   }
 
   static async receiveWant(context: common.Context, want: Want): Promise<ExternalImportReceiveResult> {
+    // 多个 onNewWant 可以重叠进入；串行接收使容量快照与后续落盘属于同一事务，
+    // 不会让两批各自通过 8 GiB 预算后合计超限。失败不能毒化后续接收队列。
+    const receive = ExternalImportService.receiveQueue.then((): Promise<ExternalImportReceiveResult> =>
+      ExternalImportService.receiveWantSerial(context, want));
+    ExternalImportService.receiveQueue = receive.then((): void => {}, (): void => {});
+    return receive;
+  }
+
+  private static async receiveWantSerial(context: common.Context, want: Want): Promise<ExternalImportReceiveResult> {
     const streamUris = ExternalImportService.readStreamUris(want);
     const primaryUri = typeof want.uri === 'string' ? want.uri : '';
     const action = typeof want.action === 'string' ? want.action : '';
@@ -284,6 +297,7 @@ export class ExternalImportService {
     storagePath: string
   ): Promise<ExternalImportCopyOutcome> {
     let opened: fileIo.File | undefined = undefined;
+    let target: fileIo.File | undefined = undefined;
     try {
       opened = fileIo.openSync(sourceUri, fileIo.OpenMode.READ_ONLY);
       const sourceStat = fileIo.statSync(opened.fd);
@@ -295,7 +309,11 @@ export class ExternalImportService {
       if (storageDecision !== 'accepted') {
         return { accepted: false, bytes: 0, reason: storageDecision };
       }
-      await fileIo.copyFile(opened.fd, destination, 0);
+      target = fileIo.openSync(destination, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE);
+      await BoundedFileCopyService.copyExactBytes(opened.fd, target.fd, sourceStat.size);
+      fileIo.fsyncSync(target.fd);
+      fileIo.closeSync(target);
+      target = undefined;
       const stat = await fileIo.stat(destination);
       const verifiedDecision = evaluateExternalImportByteBudget(stat.size, currentInboxBytes);
       if (verifiedDecision !== 'accepted') {
@@ -312,9 +330,16 @@ export class ExternalImportService {
       }
       return { accepted: true, bytes: stat.size, reason: 'accepted' };
     } catch (error) {
+      if (target !== undefined) {
+        try { fileIo.closeSync(target); } catch (_closeError) {}
+        target = undefined;
+      }
       ExternalImportService.removeFile(destination);
       throw error as Error;
     } finally {
+      if (target !== undefined) {
+        try { fileIo.closeSync(target); } catch (_error) {}
+      }
       if (opened !== undefined) {
         try {
           fileIo.closeSync(opened);
@@ -390,6 +415,9 @@ export class ExternalImportService {
 
   private static readReceipt(context: common.Context, path: string): ExternalImportReceipt | undefined {
     try {
+      const receiptStat = fileIo.statSync(path);
+      if (!Number.isSafeInteger(receiptStat.size) || receiptStat.size <= 0 ||
+        receiptStat.size > MAX_RECEIPT_BYTES || receiptStat.isDirectory()) return undefined;
       const receipt = JSON.parse(fileIo.readTextSync(path)) as ExternalImportReceipt;
       if (receipt === undefined || receipt === null || receipt.kind !== RECEIPT_KIND ||
         receipt.schemaVersion !== RECEIPT_SCHEMA_VERSION || !isSafeExternalReceiptId(receipt.receiptId) ||
@@ -397,24 +425,36 @@ export class ExternalImportService {
         !Array.isArray(receipt.inboxUris) || !Array.isArray(receipt.displayNames) ||
         receipt.inboxUris.length > LUMEN_EXTERNAL_IMPORT_MAX_FILES ||
         receipt.displayNames.length > LUMEN_EXTERNAL_IMPORT_MAX_FILES ||
-        typeof receipt.message !== 'string' || typeof receipt.rejectedCount !== 'number') {
+        typeof receipt.message !== 'string' || !Number.isSafeInteger(receipt.rejectedCount) ||
+        receipt.rejectedCount < 0 ||
+        path !== `${ExternalImportService.inboxRoot(context)}/${receipt.receiptId}${RECEIPT_SUFFIX}`) {
         return undefined;
       }
-      const expectedPrefix = `${ExternalImportService.payloadDirectory(context, receipt.receiptId)}/`;
+      if ((receipt.mode === 'multiple' && (receipt.inboxUris.length < 2 ||
+        receipt.displayNames.length !== receipt.inboxUris.length)) ||
+        (receipt.mode !== 'multiple' && receipt.inboxUris.length !== 0)) return undefined;
+      for (let index = 0; index < receipt.displayNames.length; index += 1) {
+        if (typeof receipt.displayNames[index] !== 'string') return undefined;
+      }
+      const expectedDirectory = ExternalImportService.payloadDirectory(context, receipt.receiptId);
       let receiptBytes = 0;
       for (let index = 0; index < receipt.inboxUris.length; index += 1) {
-        if (!receipt.inboxUris[index].startsWith(expectedPrefix) || !fileIo.accessSync(receipt.inboxUris[index])) {
+        if (!isDirectExternalImportFile(expectedDirectory, receipt.inboxUris[index]) ||
+          receipt.inboxUris.indexOf(receipt.inboxUris[index]) !== index ||
+          !fileIo.accessSync(receipt.inboxUris[index])) {
           return undefined;
         }
         const stat = fileIo.statSync(receipt.inboxUris[index]);
+        if (stat.isDirectory()) return undefined;
         const decision = evaluateExternalImportByteBudget(stat.size, receiptBytes);
         if (decision !== 'accepted') {
           return undefined;
         }
         receiptBytes += stat.size;
       }
-      if (receipt.mode === 'single' && (receipt.asset === undefined || receipt.asset.uri.trim() === '' ||
-        !receipt.asset.uri.startsWith(`${context.filesDir}/lumen-assets/`) || !fileIo.accessSync(receipt.asset.uri))) {
+      if (receipt.mode === 'single' && (receipt.asset === undefined ||
+        !isDirectExternalImportFile(`${context.filesDir}/lumen-assets`, receipt.asset.uri) ||
+        !fileIo.accessSync(receipt.asset.uri) || fileIo.statSync(receipt.asset.uri).isDirectory())) {
         return undefined;
       }
       return receipt;

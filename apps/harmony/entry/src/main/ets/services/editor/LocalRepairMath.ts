@@ -93,6 +93,35 @@ function clampChannel(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
+/**
+ * 只转换调用方独占的解码缓冲；不得把借用 PixelMap 的存储直接传入。
+ * ImageKit 允许返回预乘 Alpha，修复内核和 PNG 写出则统一使用非预乘 RGBA。
+ * 8 位反预乘只能恢复量化后的可见颜色；Alpha 为零时不存在可恢复的隐藏颜色。
+ */
+export function unpremultiplyLocalRepairRgba8888(
+  pixels: Uint8Array,
+  checkpoint?: LocalRepairCheckpoint
+): void {
+  if (pixels.length % 4 !== 0) {
+    throw new RangeError('RGBA byte length must be a multiple of four');
+  }
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    if (checkpoint !== undefined && offset % (RENDER_PIXELS_PER_CHECKPOINT * 4) === 0) {
+      checkpoint(offset / 4, pixels.length / 4);
+    }
+    const alpha = pixels[offset + 3];
+    if (alpha === 255) {
+      continue;
+    }
+    for (let channel = 0; channel < 3; channel += 1) {
+      pixels[offset + channel] = alpha === 0 ? 0 : clampChannel(pixels[offset + channel] * 255 / alpha);
+    }
+  }
+  if (checkpoint !== undefined) {
+    checkpoint(pixels.length / 4, pixels.length / 4);
+  }
+}
+
 function assertImage(pixels: Uint8Array, width: number, height: number): void {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
     throw new RangeError('Image dimensions must be positive integers');
@@ -284,6 +313,24 @@ function sampleBilinearInto(
   const topRight = (top * width + right) * 4;
   const bottomLeft = (bottom * width + left) * 4;
   const bottomRight = (bottom * width + right) * 4;
+  if (pixels[topLeft + 3] !== 255 || pixels[topRight + 3] !== 255 ||
+    pixels[bottomLeft + 3] !== 255 || pixels[bottomRight + 3] !== 255) {
+    // 在预乘空间插值，再还原为直通颜色；透明像素的隐藏 RGB 不得污染可见边缘。
+    const topLeftWeight = (1 - mixX) * (1 - mixY) * pixels[topLeft + 3];
+    const topRightWeight = mixX * (1 - mixY) * pixels[topRight + 3];
+    const bottomLeftWeight = (1 - mixX) * mixY * pixels[bottomLeft + 3];
+    const bottomRightWeight = mixX * mixY * pixels[bottomRight + 3];
+    const alpha = topLeftWeight + topRightWeight + bottomLeftWeight + bottomRightWeight;
+    for (let channel = 0; channel < 3; channel += 1) {
+      result[channel] = alpha === 0 ? 0 : (
+        pixels[topLeft + channel] * topLeftWeight + pixels[topRight + channel] * topRightWeight +
+        pixels[bottomLeft + channel] * bottomLeftWeight + pixels[bottomRight + channel] * bottomRightWeight
+      ) / alpha;
+    }
+    result[3] = alpha;
+    return;
+  }
+  // 完全不透明的照片保持原有运算顺序，避免无关的舍入变化。
   for (let channel = 0; channel < 4; channel += 1) {
     const topValue = pixels[topLeft + channel] +
       (pixels[topRight + channel] - pixels[topLeft + channel]) * mixX;
@@ -316,13 +363,16 @@ function sampleRingInto(
       y + RING_UNIT_Y[index] * radius,
       sample
     );
-    for (let channel = 0; channel < 4; channel += 1) {
-      result[channel] += sample[channel];
+    for (let channel = 0; channel < 3; channel += 1) {
+      result[channel] += sample[channel] * (sample[3] / 255);
     }
+    result[3] += sample[3] / 255;
   }
-  for (let channel = 0; channel < 4; channel += 1) {
-    result[channel] /= RING_UNIT_X.length;
+  const coverage = result[3];
+  for (let channel = 0; channel < 3; channel += 1) {
+    result[channel] = coverage === 0 ? 0 : result[channel] / coverage;
   }
+  result[3] = coverage * 255 / RING_UNIT_X.length;
 }
 
 function renderRepair(
@@ -370,30 +420,47 @@ function renderRepair(
         continue;
       }
       sampleBilinearInto(pixels, width, height, sourceX, sourceY, sourceSample);
+      const outputOffset = (y * width + x) * 4;
+      const targetAlpha = pixels[outputOffset + 3];
       if (stroke.mode === 'heal') {
+        // 修复只迁移可见纹理，不能从全透明区域提取颜色或替透明目标生成新覆盖。
+        if (sourceSample[3] === 0 || targetAlpha === 0) {
+          continue;
+        }
         sampleRingInto(pixels, width, height, sourceX, sourceY, smallRadius, sourceSmall, ringSample);
         sampleRingInto(pixels, width, height, sourceX, sourceY, largeRadius, sourceLarge, ringSample);
         sampleRingInto(pixels, width, height, x, y, smallRadius, targetSmall, ringSample);
         sampleRingInto(pixels, width, height, x, y, largeRadius, targetLarge, ringSample);
       }
-      const outputOffset = (y * width + x) * 4;
       const amount = maskValue / 255;
+      const candidateAlpha = stroke.mode === 'clone' ? sourceSample[3] : targetAlpha;
+      // 克隆仍保持原有“带覆盖率替换源 RGBA”语义，不悄悄改成源覆盖合成。
+      const mixedAlpha = targetAlpha * (1 - amount) + candidateAlpha * amount;
+      const outputAlpha = clampChannel(mixedAlpha);
       for (let channel = 0; channel < 3; channel += 1) {
         let candidate = sourceSample[channel];
         if (stroke.mode === 'heal') {
-          const sourceBase = sourceSmall[channel] * 0.68 + sourceLarge[channel] * 0.32;
-          const targetBase = targetSmall[channel] * 0.68 + targetLarge[channel] * 0.32;
+          // 薄边缘的邻域可能全部透明；无有效邻域时退回中心，避免引入虚假的黑色基底。
+          const sourceBase = (sourceSmall[3] > 0 ? sourceSmall[channel] : sourceSample[channel]) * 0.68 +
+            (sourceLarge[3] > 0 ? sourceLarge[channel] : sourceSample[channel]) * 0.32;
+          const targetBase = (targetSmall[3] > 0 ? targetSmall[channel] : pixels[outputOffset + channel]) * 0.68 +
+            (targetLarge[3] > 0 ? targetLarge[channel] : pixels[outputOffset + channel]) * 0.32;
           const textureResidual = (sourceSample[channel] - sourceBase) * 0.92;
           candidate = targetBase + textureResidual;
         }
-        output[outputOffset + channel] = clampChannel(
-          pixels[outputOffset + channel] + (candidate - pixels[outputOffset + channel]) * amount
-        );
+        if (outputAlpha === 0) {
+          output[outputOffset + channel] = 0;
+        } else if (candidateAlpha === targetAlpha) {
+          output[outputOffset + channel] = clampChannel(
+            pixels[outputOffset + channel] + (candidate - pixels[outputOffset + channel]) * amount
+          );
+        } else {
+          output[outputOffset + channel] = clampChannel((
+            pixels[outputOffset + channel] * targetAlpha * (1 - amount) + candidate * candidateAlpha * amount
+          ) / mixedAlpha);
+        }
       }
-      const candidateAlpha = stroke.mode === 'clone' ? sourceSample[3] : pixels[outputOffset + 3];
-      output[outputOffset + 3] = clampChannel(
-        pixels[outputOffset + 3] + (candidateAlpha - pixels[outputOffset + 3]) * amount
-      );
+      output[outputOffset + 3] = outputAlpha;
       affectedPixelCount += 1;
       affectedLeft = Math.min(affectedLeft, x);
       affectedTop = Math.min(affectedTop, y);
@@ -424,7 +491,7 @@ function renderRepair(
 }
 
 /**
- * 对真实 RGBA8888 缓冲区执行一次不可变局部修复。输入缓冲区永不原地改写。
+ * 对真实非预乘 RGBA8888 缓冲区执行一次不可变局部修复。输入缓冲区永不原地改写。
  * clone 直接采样偏移源点；heal 将源点的多尺度高频纹理残差叠加到目标邻域低频色调上。
  */
 export function repairRgba8888(

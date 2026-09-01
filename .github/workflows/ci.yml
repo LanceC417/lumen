@@ -11,6 +11,24 @@ jobs:
   repository-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # 仅供测试的临时数据库；每个集成用例使用随机 schema，绝不连接生产环境。
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: lumen_ci
+          POSTGRES_USER: lumen_ci
+          POSTGRES_PASSWORD: lumen-ci-ephemeral-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lumen_ci -d lumen_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      LUMEN_TEST_POSTGRES_URL: postgresql://lumen_ci@127.0.0.1:5432/lumen_ci
+      PGPASSWORD: lumen-ci-ephemeral-only
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,11 +53,17 @@ jobs:
       - name: Check architecture budgets and shared contracts
         run: pnpm architecture:check
 
+      - name: Check documentation and packaged licenses
+        run: pnpm docs:check && pnpm licenses:check
+
       - name: Typecheck workspace
         run: pnpm typecheck
 
-      - name: Run Harmony math/policy and backend tests
+      - name: Run client, server, admin and repository tool tests
         run: pnpm test
+
+      - name: Build server and administrator production bundles
+        run: pnpm --filter @lumen/backend build && pnpm --filter @lumen/admin build
 
       # HarmonyOS HAP compilation remains a release/device lane because the public runner
       # does not include the licensed DevEco SDK. Local acceptance still runs assembleHap.

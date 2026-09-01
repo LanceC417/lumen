@@ -1,0 +1,480 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-09-01",
+  "timezone": "Asia/Shanghai",
+  "status": "tests-expanded-production-defects-unfixed",
+  "baseline": {
+    "commit": "c957c80",
+    "worktree": "dirty; not committed",
+    "previousEvidence": "2026-08-31-validation-summary.json",
+    "previousStandardTests": 678,
+    "addedTests": 187,
+    "addedBySuite": {
+      "harmony": 156,
+      "backend": 12,
+      "admin": 14,
+      "tools": 5
+    }
+  },
+  "scope": "本轮仅测试、测试调度和文档；未修改生产逻辑，未重建/安装HAP，未触碰用户素材",
+  "environment": {
+    "node": "v26.3.0",
+    "pnpm": "11.2.2",
+    "postgres": "16.14 (Homebrew)"
+  },
+  "standardRun": {
+    "command": "pnpm test",
+    "exitCode": 1,
+    "allFourSuitesExecuted": true,
+    "tests": 865,
+    "passed": 844,
+    "failed": 20,
+    "skipped": 1,
+    "cancelled": 0,
+    "suites": [
+      {
+        "id": "harmony",
+        "tests": 772,
+        "passed": 753,
+        "failed": 19,
+        "skipped": 0,
+        "cancelled": 0
+      },
+      {
+        "id": "backend",
+        "tests": 50,
+        "passed": 48,
+        "failed": 1,
+        "skipped": 1,
+        "cancelled": 0
+      },
+      {
+        "id": "admin",
+        "tests": 20,
+        "passed": 20,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0
+      },
+      {
+        "id": "tools",
+        "tests": 23,
+        "passed": 23,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0
+      }
+    ],
+    "log": {
+      "path": "/private/tmp/lumen-test-completion-final-20260901.log",
+      "sha256": "be738a6109239e2dcfa781b8425bba9ef3ccc87de742888c694c3f2bcd8e6366"
+    },
+    "note": "此日志为临时诊断副本；仓库保留测试源码、输入、失败名称/摘要及源码哈希供复现。跳过项已在独立PG批次执行，不累计第二遍。"
+  },
+  "postgresRun": {
+    "command": "LUMEN_TEST_POSTGRES_URL=<isolated Unix-socket cluster> pnpm --filter @lumen/backend test",
+    "exitCode": 1,
+    "tests": 50,
+    "passed": 49,
+    "failed": 1,
+    "skipped": 0,
+    "integrationCasePassed": true,
+    "remainingFailure": "T08",
+    "isolatedCluster": "/private/tmp/lumen-tests-pg.6qFrku",
+    "access": "仅Unix socket；禁止TCP host认证；独立临时集群和随机lumen_test_* schema",
+    "remainingTestSchemas": 0,
+    "serverStopped": true,
+    "log": {
+      "path": "/private/tmp/lumen-tests-postgres-20260901.log",
+      "sha256": "f01c920c86b41dceec17181944032eb2d69dd37816e1d672f89b4d51ae602ee4"
+    },
+    "note": "首次沙箱内initdb被共享内存权限阻止；经工具权限审核后完成真实执行。没有连接业务库。"
+  },
+  "gates": {
+    "typecheck": "passed (shared/backend/admin)",
+    "architecture": "passed (395 source files)",
+    "security": "passed",
+    "licenses": "passed",
+    "backendBuild": "passed",
+    "adminBuild": "passed",
+    "harmonyBuild": "not rerun; tests-only change",
+    "deviceUi": "not run in this task",
+    "remoteCi": "not run",
+    "documentation": {
+      "status": "passed",
+      "files": 37,
+      "localLinks": 165
+    },
+    "diffWhitespace": "passed"
+  },
+  "defects": [
+    {
+      "id": "T01",
+      "priority": "P0",
+      "failingCases": 3,
+      "summary": "引用读取/解析不完整被忽略，删除A时误删B当前或历史仍引用的素材",
+      "expected": "保留可能仍有引用的托管素材",
+      "observed": "shared asset removed"
+    },
+    {
+      "id": "T02",
+      "priority": "P1",
+      "failingCases": 4,
+      "summary": "重置、精确输入、Undo、切层后提交之前同值被去重吞掉",
+      "expected": "target 37 stored for current context",
+      "observed": "0 or 18 retained"
+    },
+    {
+      "id": "T03",
+      "priority": "P1",
+      "failingCases": 3,
+      "summary": "切层/HSL色段/分级区域后显示上一上下文缓存",
+      "expected": "current Query value 0",
+      "observed": "thumb 37 or 26"
+    },
+    {
+      "id": "T04",
+      "priority": "P1",
+      "failingCases": 2,
+      "summary": "克隆插值与笔刷混合污染透明像素颜色",
+      "expected": [
+        255,
+        0,
+        0,
+        128
+      ],
+      "observed": [
+        [
+          128,
+          0,
+          128,
+          128
+        ],
+        [
+          128,
+          127,
+          0,
+          128
+        ]
+      ]
+    },
+    {
+      "id": "T05",
+      "priority": "P2",
+      "failingCases": 2,
+      "summary": "LocalRepairService最后检查点/创建PixelMap期间取消后仍成功",
+      "expected": "CANCELLED; unowned result released",
+      "observed": "successful result",
+      "scope": "服务层；当前UI另走LocalRepairDocumentService，未证明UI取消失败"
+    },
+    {
+      "id": "T06",
+      "priority": "P1",
+      "failingCases": 2,
+      "summary": "分享on/show同步抛错绕过监听清理",
+      "expected": 0,
+      "observed": [
+        1,
+        2
+      ],
+      "scope": "API异常契约；不声称真机长期内存泄漏已测"
+    },
+    {
+      "id": "T07",
+      "priority": "P1",
+      "failingCases": 2,
+      "summary": "2帧/25帧星轨断点修补缺邻接行，条带输出不等价整图",
+      "pixel": {
+        "x": 3,
+        "y": 7,
+        "width": 7,
+        "height": 16,
+        "stripeRows": 8
+      },
+      "expected": [
+        160,
+        200,
+        240,
+        255
+      ],
+      "observed": [
+        0,
+        0,
+        0,
+        255
+      ]
+    },
+    {
+      "id": "T08",
+      "priority": "P1-before-commerce",
+      "failingCases": 1,
+      "summary": "HTTP商品配置允许月付和年付相同ID",
+      "expectedHttpStatus": 400,
+      "observedHttpStatus": 200,
+      "scope": "商业资产未上线；完整与部分更新在同一用例，当前首个断言失败，后续断言未执行"
+    },
+    {
+      "id": "T09",
+      "priority": "P1",
+      "failingCases": 1,
+      "summary": "当前修复Document未统一合法PREMUL解码格式，按UNPREMUL写出",
+      "expected": [
+        255,
+        128,
+        0,
+        128
+      ],
+      "observed": [
+        128,
+        64,
+        0,
+        128
+      ],
+      "scope": "合法格式故障注入，UNPREMUL对照通过；未声称所有ImageKit解码返回PREMUL"
+    }
+  ],
+  "failures": [
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:217:3",
+      "name": "单项重置后重新选择重置前的同一数值仍必须提交"
+    },
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:227:3",
+      "name": "精确数值输入改变参数后，再点按先前滑块目标也必须生效"
+    },
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:238:3",
+      "name": "Undo 改变外部修订后，再次拖至上一操作同值仍必须生效并生成新历史"
+    },
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:253:3",
+      "name": "通过实际 Index 选择链切层后，滑块立即显示新图层的实际 Query 值"
+    },
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:270:3",
+      "name": "切换图层后，同一控件同一目标值不能被上个图层的提交缓存吞掉"
+    },
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:283:3",
+      "name": "通过实际 Index 切换 HSL 通道后立即显示该通道值，而非前一个通道缓存"
+    },
+    {
+      "location": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs:295:3",
+      "name": "通过实际 Index 切换分级明暗区域后立即显示该区域值并允许相同目标"
+    },
+    {
+      "location": "apps/harmony/tests/export-delivery-fault-runtime.test.mjs:175:5",
+      "name": "registration-throws同步异常也必须解除已注册监听，不能泄露当前分享会话"
+    },
+    {
+      "location": "apps/harmony/tests/export-delivery-fault-runtime.test.mjs:175:5",
+      "name": "show-throws同步异常也必须解除已注册监听，不能泄露当前分享会话"
+    },
+    {
+      "location": "apps/harmony/tests/local-repair-document-alpha-runtime.test.mjs:105:5",
+      "name": "PREMUL 合法输入经解码、真实工作线程计算及写出后保持相同可见颜色"
+    },
+    {
+      "location": "apps/harmony/tests/local-repair-lifecycle-runtime.test.mjs:64:3",
+      "name": "在最后一个同步 checkpoint 取消时，RGBA 入口也不能返回完成结果"
+    },
+    {
+      "location": "apps/harmony/tests/local-repair-lifecycle-runtime.test.mjs:70:3",
+      "name": "结果 PixelMap 创建期间取消，必须丢弃并释放该结果而不是发布过期修复"
+    },
+    {
+      "location": "apps/harmony/tests/local-repair-properties.test.mjs:88:3",
+      "name": "半像素克隆透明边缘时，不可见蓝色不能混入可见红色"
+    },
+    {
+      "location": "apps/harmony/tests/local-repair-properties.test.mjs:97:3",
+      "name": "半透明笔刷把不透明红色克隆到透明目标时，目标隐藏绿色不得渗入"
+    },
+    {
+      "location": "apps/harmony/tests/project-persistence-fault-runtime.test.mjs:123:5",
+      "name": "history-read导致引用全集不确定时延迟回收，不误删可能仍被恢复的素材"
+    },
+    {
+      "location": "apps/harmony/tests/project-persistence-fault-runtime.test.mjs:123:5",
+      "name": "history-corrupt导致引用全集不确定时延迟回收，不误删可能仍被恢复的素材"
+    },
+    {
+      "location": "apps/harmony/tests/project-persistence-fault-runtime.test.mjs:139:3",
+      "name": "正文可读性预检通过后，第二次读取失败仍不能把该项目当作无引用"
+    },
+    {
+      "location": "apps/harmony/tests/stack-stripe-boundary-runtime.test.mjs:83:5",
+      "name": "2 帧星轨断点跨条带时仍修补，内存分块不改变图像结果"
+    },
+    {
+      "location": "apps/harmony/tests/stack-stripe-boundary-runtime.test.mjs:83:5",
+      "name": "25 帧星轨断点跨条带时仍修补，内存分块不改变图像结果"
+    },
+    {
+      "location": "apps/backend/src/tests/commerceHttpBoundary.test.ts:1:3458",
+      "name": "commerce catalog cannot publish identical monthly and yearly products, including a partial update"
+    }
+  ],
+  "addedTestFiles": [
+    {
+      "path": "apps/harmony/tests/adjustment-control-roundtrip-runtime.test.mjs",
+      "sha256": "740bbd6d55720550f3354d74a9fd99e0758786ddb81c2ed70b7e43cc45ef6575"
+    },
+    {
+      "path": "apps/harmony/tests/autosave-history-fault-runtime.test.mjs",
+      "sha256": "0f54f1f1286ee752333cf621c6fb4e095d87cd36552403c6d630961ef80bfad4"
+    },
+    {
+      "path": "apps/harmony/tests/project-persistence-fault-runtime.test.mjs",
+      "sha256": "2aefb8c6b5082d9d8a4a388071ea2bffe3d7398b9d8c1918eb243317219ca56c"
+    },
+    {
+      "path": "apps/harmony/tests/import-preview-fault-runtime.test.mjs",
+      "sha256": "a0252b48824dd62987e7a180f790a377e62dae0f2af5693a0fe57ee984556f00"
+    },
+    {
+      "path": "apps/harmony/tests/export-delivery-fault-runtime.test.mjs",
+      "sha256": "dd5c142e1d2ca894ba04cd3fe1ece91ee532ed10abea439a44f38eeae02265e1"
+    },
+    {
+      "path": "apps/harmony/tests/local-repair-properties.test.mjs",
+      "sha256": "d3aba33096ea64a655a9d59689ef9a43369df01fdcc8f75b2a5cd3fe9b4be71b"
+    },
+    {
+      "path": "apps/harmony/tests/local-repair-lifecycle-runtime.test.mjs",
+      "sha256": "d7578314f45d453bb46ccf65f7141985009d690542c861a85e619e77bc0d0861"
+    },
+    {
+      "path": "apps/harmony/tests/local-repair-document-alpha-runtime.test.mjs",
+      "sha256": "400a4e245f9faf56049f5c4d85e065bff9b021aa2d0457bd74585da22a2163c7"
+    },
+    {
+      "path": "apps/harmony/tests/geometry-lifecycle-runtime.test.mjs",
+      "sha256": "47d1fc72b76598e76a030cd78a1f8c91689b723bec159306a40e5e4b716fc3c1"
+    },
+    {
+      "path": "apps/harmony/tests/stack-stripe-boundary-runtime.test.mjs",
+      "sha256": "1332b1ce74360ee31bfd571edcc9142e9ca75ac567987d4a5d173996020cccd4"
+    },
+    {
+      "path": "apps/backend/src/tests/commerceHttpBoundary.test.ts",
+      "sha256": "e1fb04dad75b0065b692654a7539a785a4e794eca7be54921d76d0b73f1e25c2"
+    },
+    {
+      "path": "apps/backend/src/tests/httpRejectionAndPersistence.test.ts",
+      "sha256": "a91ef031344b7766f24b4fdb57d8debf798b48a22e07f0bab2570f3193f9e186"
+    },
+    {
+      "path": "apps/admin/tests/admin-mutation-boundaries.test.mjs",
+      "sha256": "eaa3d0983c1471239bd79376e649c85a6868ed555ceeb8c26e0863224d636ce5"
+    },
+    {
+      "path": "apps/admin/tests/admin-transport-boundaries.test.mjs",
+      "sha256": "38e2d726fb1ac995cb75d9a9d4e0f91fa3acd87d9466394fd9dc2a4531abfca8"
+    },
+    {
+      "path": "tools/tests/test-suite-runner-runtime.test.mjs",
+      "sha256": "79abd3a8c2069db9afeaff291da18d858b152db86764f713aaf41327d1f9bd0d"
+    }
+  ],
+  "supportingSources": [
+    {
+      "path": "apps/harmony/tests/helpers/render-production-fixture.mjs",
+      "sha256": "28e0fb25d9d75f872913d09930ab8e97e0353c7d322434ecedaa1b0a72f04f8f"
+    },
+    {
+      "path": "apps/harmony/tests/helpers/data-safety-production.mjs",
+      "sha256": "f20ed41f9d8eef48558691c10864e04097e77160de305623b6fa91ce0c46262c"
+    },
+    {
+      "path": "apps/harmony/tests/helpers/adjustment-control-production.mjs",
+      "sha256": "43ea6c29752d62b2c5200c084d1ab260d66bb4fc8553320a2018cb276c9fc967"
+    },
+    {
+      "path": "apps/backend/src/tests/helpers/httpFixture.ts",
+      "sha256": "e0fc21168f91ea2c96fa885a5ddf921ea967cf456251bcfcd50ed89580965e91"
+    },
+    {
+      "path": "apps/admin/tests/helpers/appControllerHarness.mjs",
+      "sha256": "99de5d53c5e1f3a42e28fdcfaaa9d9d13f44ef0d6c3e4e9791bd2b7e445aece5"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/components/LumenEditorAdjustmentPanel.ets",
+      "sha256": "04e2b77661e554998a382053e1a60fe7c500fa299861418a49a685db43af0e50"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/pages/Index.ets",
+      "sha256": "96a574652aefe132159aef1b32fb398a5943b4a422bdd135752ab83a43f7704f"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/editor/LocalRepairMath.ts",
+      "sha256": "a52c9acd9a1b8a7a3c44ed29cebfa5957355ba377ae2ab198e585dae07edfe92"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/editor/LocalRepairService.ets",
+      "sha256": "91266720a70857f9bf8483056f6a13ab087fbc31ceb9caeea63e68b339f7f590"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/editor/LocalRepairDocumentService.ets",
+      "sha256": "73de3b15f2c0a1213c2611bc5b64e61ecac9b1a5b1fb01867615503e9f37dce4"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/project/ProjectRepositoryService.ets",
+      "sha256": "ad9af97d35b8a43b22a30b40a46a7ea921629ab485f64d433ebe0639b15cf512"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/project/ProjectHistoryRepositoryService.ets",
+      "sha256": "d302518503b92aabe85417c3a733c54c920300d2e6f641d634ca3483359e88ea"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/render/ExportDeliveryService.ets",
+      "sha256": "2750921935bf3e3af08434a328d1b0af837483cccff275c1697363ebe1761b37"
+    },
+    {
+      "path": "apps/harmony/entry/src/main/ets/services/workflow/StackWorkflowExecutor.ets",
+      "sha256": "68f2ed93947e946fe5b7a8c7c95df80f5a89ed83ee176b9688513db0190dda15"
+    },
+    {
+      "path": "apps/backend/src/routes/config.ts",
+      "sha256": "b17031b6766180c6a7dcade61362c0077c031c6637c3f45ebf1dc6b0f4d38f97"
+    },
+    {
+      "path": "apps/backend/src/routes/commerce.ts",
+      "sha256": "fe69701a2fb29e58ca9069ad16fdc0d4aa99cc45bb6135037245bf29960cc66b"
+    },
+    {
+      "path": "tools/run-test-suites.mjs",
+      "sha256": "ce0f5f9cb3d3d5ab6fc3407f6a61f9ee3298eb709ed281a07676c423a80235ad"
+    },
+    {
+      "path": "tools/lib/test-suite-runner.mjs",
+      "sha256": "2b00f343f173cd68467250d47b226168f716f74fceb588aa57894fecfc257605"
+    },
+    {
+      "path": "package.json",
+      "sha256": "89338e59d0e2a76b6f38b86317c6f0990a4355780ea6a37b68fa9282af0759dd"
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "sha256": "ca8f2ef62e14abc87468068f05a84f778bdf15060f15be208f75b2920c08f444"
+    }
+  ],
+  "limitations": [
+    "主机真实生产方法 + 明确平台替身，不是ArkUI设备黑盒测试。",
+    "当前没有可以发布的全仓行/分支覆盖率；187新增用例不等于所有测试已补齐。",
+    "实际触控、完整工作流级联、真实权限/掉电、实拍色彩、RAW机型、大图性能/能效、硬件H.264仍需独立验收。",
+    "9个风险分组含多个失败断言，不将20失败用例当作20个独立根因。",
+    "部分用例首个断言失败后后续断言未执行；修复后必须重新全量执行。"
+  ],
+  "fullCheck": {
+    "command": "pnpm check",
+    "exitCode": 1,
+    "reason": "20 strict regression failures; all four test suites ran",
+    "sameCountsAsStandardRun": true,
+    "log": {
+      "path": "/private/tmp/lumen-test-check-final-20260901.log",
+      "sha256": "c8cc0ee0873b4a9bb224f88b7075a0b5b1fd41e550098f368234a8208c6d2f67"
+    }
+  },
+  "evidenceIntegrity": "passed"
+}

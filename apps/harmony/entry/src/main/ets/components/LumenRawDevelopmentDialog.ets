@@ -1,5 +1,7 @@
+import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { RawOutputFormat } from '../models/RawOutputContracts';
+import { rawTemperatureFromPercent, rawTemperatureToPercent } from '../models/RawTemperaturePresentation';
 
 /**
  * RAW 显影参数与预览视图。
@@ -9,6 +11,7 @@ import { RawOutputFormat } from '../models/RawOutputContracts';
  */
 @Component
 export struct LumenRawDevelopmentDialog {
+  @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop modalWidth: number = 940;
   @Prop sourceFileName: string = '';
@@ -51,9 +54,9 @@ export struct LumenRawDevelopmentDialog {
     step: number, suffix: string, decimals: number, action: (value: number) => void) {
     Column({ space: 6 }) {
       Row() {
-        Text(label).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+        Text(lumenText(label, this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
         Blank()
-        Text(`${value.toFixed(decimals)}${suffix}`)
+        Text(lumenText(`${value.toFixed(decimals)}${suffix}`, this.language))
           .fontSize(LUMEN_METRICS.fontXs)
           .fontColor(this.tokens().textPrimary)
       }
@@ -71,7 +74,7 @@ export struct LumenRawDevelopmentDialog {
 
   @Builder
   private formatButton(format: RawOutputFormat) {
-    Button(format)
+    Button(lumenText(format, this.language))
       .height(34)
       .padding({ left: 12, right: 12 })
       .fontSize(LUMEN_METRICS.fontSm)
@@ -95,7 +98,7 @@ export struct LumenRawDevelopmentDialog {
         })
       Column() {
         Column({ space: 5 }) {
-          Text('RAW 显影')
+          Text(lumenText('RAW 显影', this.language))
             .fontSize(LUMEN_METRICS.fontXl)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tokens().textPrimary)
@@ -118,7 +121,7 @@ export struct LumenRawDevelopmentDialog {
               } else {
                 Column({ space: 8 }) {
                   LoadingProgress().width(26).height(26).color(this.tokens().accent)
-                  Text('正在读取 RAW 预览').fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
+                  Text(lumenText('正在读取 RAW 预览', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
                 }
                 .width('100%')
                 .height('100%')
@@ -127,7 +130,7 @@ export struct LumenRawDevelopmentDialog {
               if (this.busy) {
                 Column({ space: 8 }) {
                   LoadingProgress().width(28).height(28).color('#FFFFFF')
-                  Text('正在生成全分辨率显影').fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
+                  Text(lumenText('正在生成全分辨率显影', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
                 }
                 .width('100%')
                 .height('100%')
@@ -136,7 +139,7 @@ export struct LumenRawDevelopmentDialog {
               } else if (this.previewBusy && this.visiblePreviewUri() !== '') {
                 Row({ space: 8 }) {
                   LoadingProgress().width(18).height(18).color('#FFFFFF')
-                  Text('更新预览').fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
+                  Text(lumenText('更新预览', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor('#FFFFFF')
                 }
                 .padding({ left: 10, right: 10, top: 7, bottom: 7 })
                 .borderRadius(14)
@@ -154,20 +157,20 @@ export struct LumenRawDevelopmentDialog {
                 event.type !== TouchType.Up && event.type !== TouchType.Cancel;
             })
             Row() {
-              Text(this.showOriginal ? '未调整预览' : '当前显影预览')
+              Text(lumenText(this.showOriginal ? '未调整预览' : '当前显影预览', this.language))
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.showOriginal ? this.tokens().accent : this.tokens().textSecondary)
               Blank()
-              Text('按住查看未调整').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+              Text(lumenText('按住查看未调整', this.language)).fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             }
             .width('100%')
-            Text('已显影图层显示当前结果；最终保存会重新执行全分辨率设备解码与调整。')
+            Text(lumenText('已显影图层显示当前结果；最终保存会重新执行全分辨率设备解码与调整。', this.language))
               .width('100%')
               .fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textTertiary)
               .maxLines(2)
             if (this.neutralPreviewUri !== '') {
-              Text(this.clippingText)
+              Text(lumenText(this.clippingText, this.language))
                 .width('100%')
                 .fontSize(LUMEN_METRICS.fontXs)
                 .fontColor(this.highlightClip > 0.02 ? this.tokens().warning : this.tokens().textTertiary)
@@ -179,8 +182,10 @@ export struct LumenRawDevelopmentDialog {
 
           Column({ space: 13 }) {
             this.parameterSlider('曝光', this.exposure, -5, 5, 0.1, ' EV', 1, this.onExposureChange)
-            this.parameterSlider('色温', this.temperature, 2000, 15000, 50, ' K', 0,
-              this.onTemperatureChange)
+            this.parameterSlider('相对冷暖', rawTemperatureToPercent(this.temperature), -100, 100, 1, '%', 0,
+              (value: number): void => this.onTemperatureChange(rawTemperatureFromPercent(value)))
+            Text(lumenText('相对相机白平衡调整；0% 保持中性，不表示校准 Kelvin 色温。', this.language))
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).width('100%')
             this.parameterSlider('色调', this.tint, -150, 150, 1, '', 0, this.onTintChange)
             this.parameterSlider('高光保护', this.highlightProtection, 0, 100, 1, '%', 0,
               this.onHighlightProtectionChange)
@@ -198,7 +203,7 @@ export struct LumenRawDevelopmentDialog {
               Progress({ value: Math.round(this.previewProgress * 100), total: 100, type: ProgressType.Linear })
                 .width('100%').height(4).color(this.tokens().accent)
             }
-            Text(this.message)
+            Text(lumenText(this.message, this.language))
               .width('100%')
               .fontSize(LUMEN_METRICS.fontXs)
               .fontColor(this.tokens().textTertiary)
@@ -213,14 +218,14 @@ export struct LumenRawDevelopmentDialog {
 
         Row({ space: LUMEN_METRICS.spaceSm }) {
           Blank()
-          Button(this.busy ? '停止' : '取消')
+          Button(lumenText(this.busy ? '停止' : '取消', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().textPrimary)
             .backgroundColor(this.tokens().control)
             .borderRadius(LUMEN_METRICS.radiusMd)
             .onClick(() => this.onCancel())
-          Button(this.busy ? '正在显影' : '开始显影')
+          Button(lumenText(this.busy ? '正在显影' : '开始显影', this.language))
             .height(40)
             .fontSize(LUMEN_METRICS.fontMd)
             .fontColor(this.tokens().accentText)

@@ -38,7 +38,7 @@ describe('工作流展示规则', () => {
       panoramaCropToContent: false, panoramaHorizonDegrees: -1.25, panoramaControlPointCount: 4,
       starRadius: 2, starStrength: 60, timelapseFps: 25, timelapseOutputFormat: 'mp4'
     });
-    assert.equal(summary, '柱面 · 保留完整画布 · 地平线 -1.3° · 4 个控制点');
+    assert.equal(summary, '柱面（近似） · 保留完整画布 · 地平线 -1.3° · 4 个控制点');
   });
 
   test('重算说明明确原任务和历史不会被覆盖', () => {

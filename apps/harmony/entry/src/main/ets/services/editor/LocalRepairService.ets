@@ -11,7 +11,8 @@ import {
   LocalRepairCheckpoint,
   LocalRepairRgbaResult,
   LocalRepairStrokeInput,
-  repairRgba8888
+  repairRgba8888,
+  unpremultiplyLocalRepairRgba8888
 } from './LocalRepairMath';
 
 export {
@@ -102,7 +103,7 @@ export class LocalRepairService {
   ): LocalRepairRgbaResult {
     LocalRepairService.assertNotCancelled(cancelToken);
     try {
-      return repairRgba8888(
+      const result = repairRgba8888(
         pixels,
         width,
         height,
@@ -112,8 +113,12 @@ export class LocalRepairService {
           if (checkpoint !== undefined) {
             checkpoint(completed, total);
           }
+          // 进度回调也能发起取消，尤其小笔画可能不再经过下一个检查点。
+          LocalRepairService.assertNotCancelled(cancelToken);
         }
       );
+      LocalRepairService.assertNotCancelled(cancelToken);
+      return result;
     } catch (error) {
       if ((error as LocalRepairError).code !== undefined) {
         throw error as LocalRepairError;
@@ -154,8 +159,14 @@ export class LocalRepairService {
       throw new LocalRepairError('PIXEL_READ_FAILED', `无法读取修复图层像素：${LocalRepairService.message(error as Error)}`);
     }
     LocalRepairService.assertNotCancelled(cancelToken);
+    const pixels = new Uint8Array(buffer);
+    if (info.alphaType === image.AlphaType.PREMUL) {
+      unpremultiplyLocalRepairRgba8888(pixels, (): void => {
+        LocalRepairService.assertNotCancelled(cancelToken);
+      });
+    }
     const result = LocalRepairService.repairRgba(
-      new Uint8Array(buffer),
+      pixels,
       info.size.width,
       info.size.height,
       stroke,
@@ -163,7 +174,17 @@ export class LocalRepairService {
       checkpoint
     );
     LocalRepairService.assertNotCancelled(cancelToken);
-    return LocalRepairService.createPixelMapResult(result);
+    const created = await LocalRepairService.createPixelMapResult(result);
+    if (cancelToken !== undefined && cancelToken.cancelled) {
+      // 结果尚未交给调用方，晚到的 PixelMap 必须由本服务回收，绝不能释放借用输入。
+      try {
+        await created.pixelMap.release();
+      } catch (_error) {
+        throw new LocalRepairError('CANCELLED', '局部修复已取消；系统未能释放临时图像', true);
+      }
+      throw new LocalRepairError('CANCELLED', '局部修复已取消', true);
+    }
+    return created;
   }
 
   private static async createPixelMapResult(result: LocalRepairRgbaResult): Promise<LocalRepairPixelMapResult> {

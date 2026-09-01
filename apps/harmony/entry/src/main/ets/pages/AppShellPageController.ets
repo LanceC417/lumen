@@ -84,7 +84,6 @@ export class AppShellPageController {
 
   deviceType(): 'pc' | 'pad' | 'unknown' {
     if (deviceInfo.deviceType === 'tablet') return 'pad';
-    if (deviceInfo.deviceType === '2in1') return 'pc';
     return 'unknown';
   }
 

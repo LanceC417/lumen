@@ -83,6 +83,8 @@ export class CubeLutRenderService {
   private static loadMathData(settings: LayerLutSettings): CubeLutMathData {
     const key = `${settings.lutUri}|${settings.lutId}|${settings.fingerprint}|${settings.size}`;
     const cached = CubeLutRenderService.renderCache.get(key);
+    // 文件检查异常必须拒绝本次渲染并由预览/导出上层处理，不能把磁盘不可用当作缓存成功。
+    // 此处没有打开描述符或持有平台资源；异常发生在本阶段改写像素之前。
     if (cached !== undefined && fileIo.accessSync(settings.lutUri)) {
       // Map 的插入顺序同时作为轻量 LRU；命中后移到末尾。
       CubeLutRenderService.renderCache.delete(key);

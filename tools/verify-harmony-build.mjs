@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArkTsWarnings, evaluateArkTsWarnings, stripAnsi, hasSuccessfulHarmonyBuild } from './lib/harmony-warnings.mjs';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const harmonyRoot = resolve(repositoryRoot, 'apps/harmony');
@@ -23,37 +24,31 @@ const commonArguments = [
   '--no-daemon'
 ];
 
-for (const path of [sdkHome, nodeBinary, hvigorScript]) {
-  if (!existsSync(path)) {
-    console.error(`HarmonyOS 构建门禁缺少本机工具：${path}`);
-    process.exit(2);
+const args = process.argv.slice(2);
+if (args.length > 0 && (args.length !== 2 || args[0] !== '--log')) {
+  console.error('用法：node tools/verify-harmony-build.mjs [--log 已有完整构建日志]');
+  process.exit(2);
+}
+let buildOutput;
+if (args.length === 2) {
+  // 仅复核已有证据，不触发第二个 Hvigor 进程，也不把日志复核声称为重新构建。
+  buildOutput = readFileSync(resolve(args[1]), 'utf8');
+  if (!hasSuccessfulHarmonyBuild(buildOutput)) {
+    console.error('HarmonyOS 构建门禁失败：日志缺少构建成功结果');
+    process.exit(1);
   }
-}
-
-runHvigor('clean');
-const buildOutput = runHvigor('assembleHap');
-const warnings = parseArkTsWarnings(buildOutput);
-const failures = [];
-const counts = new Map();
-
-for (const warning of warnings) {
-  if (!warning.segment.includes(baseline.message)) {
-    failures.push(`${warning.file}:${warning.line} 出现未登记 ArkTS 告警`);
+} else {
+  for (const path of [sdkHome, nodeBinary, hvigorScript]) {
+    if (!existsSync(path)) {
+      console.error(`HarmonyOS 构建门禁缺少本机工具：${path}`);
+      process.exit(2);
+    }
   }
-  counts.set(warning.file, (counts.get(warning.file) ?? 0) + 1);
+  runHvigor('clean');
+  buildOutput = runHvigor('assembleHap');
 }
-
-if (warnings.length > baseline.maximumTotal) {
-  failures.push(`ArkTS 告警总数 ${warnings.length} 超过基线 ${baseline.maximumTotal}`);
-}
-for (const [file, count] of counts) {
-  const maximum = baseline.maximumByFile[file];
-  if (!Number.isSafeInteger(maximum)) {
-    failures.push(`${file} 新增 ${count} 条未登记告警`);
-  } else if (count > maximum) {
-    failures.push(`${file} 告警 ${count} 条，超过文件基线 ${maximum}`);
-  }
-}
+const warnings = parseArkTsWarnings(buildOutput, repositoryRoot);
+const { failures } = evaluateArkTsWarnings(warnings, baseline);
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`HarmonyOS 构建门禁失败：${failure}`);
@@ -62,7 +57,7 @@ if (failures.length > 0) {
 
 const reduction = baseline.maximumTotal - warnings.length;
 console.log(
-  `HarmonyOS 干净构建通过；ArkTS 已知文件 I/O 提示 ${warnings.length}/${baseline.maximumTotal}`
+  `HarmonyOS ${args.length === 0 ? '干净构建' : '已有构建日志校验'}通过；ArkTS 已知文件 I/O 提示 ${warnings.length}/${baseline.maximumTotal}`
   + (reduction > 0 ? `，较基线减少 ${reduction}` : '，无新增或类型漂移')
   + '。'
 );
@@ -80,21 +75,4 @@ function runHvigor(task) {
   if (result.error !== undefined) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
   return stripAnsi(output);
-}
-
-function parseArkTsWarnings(output) {
-  const matches = [...output.matchAll(/ArkTS:WARN File: (.+?):(\d+):(\d+)/g)];
-  return matches.map((match, index) => {
-    const absoluteFile = match[1].trim();
-    const nextIndex = matches[index + 1]?.index ?? output.length;
-    return {
-      file: relative(repositoryRoot, absoluteFile).replaceAll('\\', '/'),
-      line: Number(match[2]),
-      segment: output.slice(match.index, nextIndex)
-    };
-  });
-}
-
-function stripAnsi(value) {
-  return value.replace(/\u001b\[[0-9;]*m/g, '');
 }

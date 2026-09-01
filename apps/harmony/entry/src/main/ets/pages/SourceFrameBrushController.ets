@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { LumenSourceFrameBrushNumberId } from '../components/LumenSourceFrameBrushDialog';
 import { EditorSession } from '../models/EditorSession';
+import { editorBrushPressure } from '../services/editor/EditorInputPolicy';
 import { PixelBrushPoint } from '../models/PixelBrushContracts';
 import { SelectionDescriptor } from '../models/SelectionContracts';
 import {
@@ -159,7 +160,7 @@ export class SourceFrameBrushController {
     if (event.type === TouchType.Down) {
       this.points = [];
     }
-    point.pressure = touch.pressure === undefined || touch.pressure <= 0 ? 1 : Math.min(1, touch.pressure);
+    point.pressure = editorBrushPressure(touch.pressure);
     const previous = this.points.length === 0 ? undefined : this.points[this.points.length - 1];
     if (previous === undefined || Math.abs(previous.x - point.x) + Math.abs(previous.y - point.y) >= 1) {
       this.points.push(point);

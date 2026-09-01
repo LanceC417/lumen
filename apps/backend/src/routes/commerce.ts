@@ -9,6 +9,7 @@ import type {
 } from '@lumen/shared';
 import {
   CommerceProviderUnavailableError,
+  CommerceEvidenceError,
   type CommerceVerificationProvider
 } from '../security/commerceVerification';
 import {
@@ -93,8 +94,13 @@ export async function registerCommerceRoutes(server: FastifyInstance,
         return reply.code(502).send({ error: 'AppGallery 返回的订阅状态无效' });
       }
       const config = await repository.getRemoteConfig();
-      const monthlyProductId = config.commerce?.monthlyProductId ?? '';
-      const yearlyProductId = config.commerce?.yearlyProductId ?? '';
+      const monthlyProductId = config.commerce?.monthlyProductId?.trim() ?? '';
+      const yearlyProductId = config.commerce?.yearlyProductId?.trim() ?? '';
+      // 旧版本可能已存入冲突目录；即使配置入口已修复，也不能用分支顺序猜测订阅周期。
+      if ((monthlyProductId !== '' && monthlyProductId === yearlyProductId) ||
+        [monthlyProductId, yearlyProductId].some((id) => id !== '' && !/^[A-Za-z0-9._-]{3,160}$/.test(id))) {
+        return reply.code(503).send({ error: '订阅商品配置存在冲突，暂时无法验证订阅' });
+      }
       const plan = purchase.productId === monthlyProductId ? 'pro_monthly'
         : purchase.productId === yearlyProductId ? 'pro_yearly' : undefined;
       if (monthlyProductId === '' && yearlyProductId === '') {
@@ -196,7 +202,10 @@ function commerceFailure(reply: import('fastify').FastifyReply, error: Error, fa
   if (error instanceof CommerceProviderUnavailableError) {
     return reply.code(503).send({ error: error.message });
   }
-  return reply.code(401).send({ error: error.message.trim() === '' ? fallback : error.message });
+  if (error instanceof CommerceEvidenceError) {
+    return reply.code(401).send({ error: error.message.trim() === '' ? fallback : error.message });
+  }
+  throw error;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

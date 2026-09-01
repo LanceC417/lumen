@@ -14,5 +14,6 @@ export interface PanoramaWarpStore {
   inversePose: ProjectiveTransform;
   bounds: PanoramaTransformBounds;
   gains: PanoramaChannelStatistics;
+  photometricSampleCount?: number;
   seam?: PanoramaSeamPath;
 }

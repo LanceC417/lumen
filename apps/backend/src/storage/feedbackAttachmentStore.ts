@@ -206,7 +206,7 @@ function stripJpegMetadata(bytes: Buffer): Buffer {
   }
   const chunks: Buffer[] = [bytes.subarray(0, 2)];
   let offset = 2;
-  while (offset < bytes.length - 2) {
+  while (offset < bytes.length) {
     const markerStart = offset;
     if (bytes[offset] !== 0xff) {
       throw new FeedbackAttachmentValidationError("JPEG 附件结构无效");
@@ -227,8 +227,24 @@ function stripJpegMetadata(bytes: Buffer): Buffer {
       if (scanLength < 2 || offset + scanLength > bytes.length) {
         throw new FeedbackAttachmentValidationError("JPEG 扫描段无效");
       }
-      chunks.push(bytes.subarray(markerStart));
-      return Buffer.concat(chunks);
+      const scanStart = markerStart;
+      offset += scanLength;
+      // 渐进 JPEG 可包含多个扫描段；只跨越转义 FF00 和重启标记，随后回到段解析。
+      // 不能保留首个 SOS 后的全部字节，否则后续 EXIF/注释会绕过隐私清理。
+      while (offset < bytes.length) {
+        if (bytes[offset] !== 0xff) { offset += 1; continue; }
+        const candidate = offset;
+        while (offset < bytes.length && bytes[offset] === 0xff) offset += 1;
+        const nextMarker = bytes[offset];
+        if (nextMarker === 0x00 || (nextMarker !== undefined && nextMarker >= 0xd0 && nextMarker <= 0xd7)) {
+          offset += 1;
+          continue;
+        }
+        offset = candidate;
+        break;
+      }
+      chunks.push(bytes.subarray(scanStart, offset));
+      continue;
     }
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       chunks.push(bytes.subarray(markerStart, offset));
@@ -242,7 +258,11 @@ function stripJpegMetadata(bytes: Buffer): Buffer {
     if (segmentLength < 2 || segmentEnd > bytes.length) {
       throw new FeedbackAttachmentValidationError("JPEG 数据段无效");
     }
-    const carriesPrivateMetadata = marker === 0xe1 || marker === 0xed || marker === 0xfe;
+    const applicationMarker = marker >= 0xe0 && marker <= 0xef;
+    const renderingApplicationMarker = marker === 0xe0 ||
+      (marker === 0xe2 && bytes.toString('ascii', offset + 2, offset + 14) === 'ICC_PROFILE\u0000') ||
+      (marker === 0xee && bytes.toString('ascii', offset + 2, offset + 7) === 'Adobe');
+    const carriesPrivateMetadata = marker === 0xfe || (applicationMarker && !renderingApplicationMarker);
     if (!carriesPrivateMetadata) chunks.push(bytes.subarray(markerStart, segmentEnd));
     offset = segmentEnd;
   }
@@ -253,7 +273,9 @@ function stripPngMetadata(bytes: Buffer): Buffer {
   if (!hasPngSignature(bytes)) {
     throw new FeedbackAttachmentValidationError("PNG 附件内容与声明格式不一致");
   }
-  const removableTypes = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+  // 未知私有辅助块同样可能包含位置或设备信息；仅保留图像和色彩解释所需数据。
+  const renderingTypes = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "cHRM", "gAMA",
+    "iCCP", "sBIT", "sRGB", "bKGD", "cICP", "mDCV", "cLLI"]);
   const chunks: Buffer[] = [bytes.subarray(0, 8)];
   let offset = 8;
   let foundEnd = false;
@@ -264,7 +286,7 @@ function stripPngMetadata(bytes: Buffer): Buffer {
       throw new FeedbackAttachmentValidationError("PNG 数据块长度无效");
     }
     const type = bytes.toString("ascii", offset + 4, offset + 8);
-    if (!removableTypes.has(type)) chunks.push(bytes.subarray(offset, chunkEnd));
+    if (renderingTypes.has(type)) chunks.push(bytes.subarray(offset, chunkEnd));
     offset = chunkEnd;
     if (type === "IEND") {
       foundEnd = true;

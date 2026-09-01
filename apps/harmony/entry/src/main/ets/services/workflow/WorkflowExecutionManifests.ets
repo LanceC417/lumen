@@ -34,6 +34,8 @@ export interface PanoramaManifestSource {
   transform: PanoramaSimilarityTransform;
   projectiveTransform: ProjectiveTransform;
   exposureWhiteBalanceGain: PanoramaChannelStatistics;
+  photometricSampleCount?: number;
+  photometricWorkingSpace?: string;
 }
 
 export interface PanoramaManifestPair {
@@ -76,6 +78,9 @@ export interface PanoramaAlignmentManifest {
   referenceAssetId: string;
   model: string;
   projection: string;
+  /** 兼容旧配方时保留原请求，projection 始终记录实际输出，不能冒充旧投影。 */
+  requestedProjection?: string;
+  projectionFallbackReason?: string;
   outputWidth: number;
   outputHeight: number;
   uncroppedBounds: PanoramaTransformBounds;

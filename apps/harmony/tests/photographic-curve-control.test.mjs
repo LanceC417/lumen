@@ -8,6 +8,7 @@ import {
   normalizePhotographicMasterCurve,
   samplePhotographicCurve
 } from '../entry/src/main/ets/services/render/PhotographicCurveMath.ts';
+import { requiresEditorRasterDraft } from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
 
 const source = (path) => readFileSync(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
 const controllerSource = source('services/editor/EditorAdjustmentController.ets');
@@ -25,7 +26,7 @@ function fixture(adjustments = recipe()) {
     { id: 'result', locked: false, adjustments: structuredClone(adjustments) }
   ] } };
   const original = structuredClone(current);
-  const calls = { histories: 0, updates: [], previews: 0, timers: [] };
+  const calls = { histories: 0, updates: [], previews: 0, timers: [], drafts: [] };
   const service = {
     getLayerAdjustments: (session) => structuredClone(session.document.layers[0].adjustments),
     setLayerAdjustments: (session, id, next) => {
@@ -45,7 +46,7 @@ function fixture(adjustments = recipe()) {
   });
   const Page = runtimeClass(pageSource, 'EditorAdjustmentPageController', {
     EditorSessionService: service, EditorAdjustmentController: Controller, normalizePhotographicMasterCurve,
-    samplePhotographicCurve,
+    samplePhotographicCurve, requiresEditorRasterDraft,
     EditorPageQuery: { layerLocked: (session) => session.document.layers[0].locked },
     setTimeout: (callback) => { calls.timers.push(callback); }
   });
@@ -55,7 +56,8 @@ function fixture(adjustments = recipe()) {
     updateSession: (next, history) => { calls.updates.push(history); current = next; },
     pushHistory: () => { calls.histories += 1; },
     gateAdvancedAdjustment: () => true,
-    requestFinalPreview: () => { calls.previews += 1; }
+    requestFinalPreview: () => { calls.previews += 1; },
+    requestInteractiveDraftPreview: draft => calls.drafts.push(draft)
   };
   return { Controller, page: new Page(), bridge, calls, original, service,
     get current() { return current; } };
@@ -83,6 +85,7 @@ function panelFixture(f) {
     exactControlId: '', exactControlText: '', exactValueHint: '',
     onConstrainValue: (id, value) => f.page.constrainValue(f.bridge, id, value),
     onValueChange: (id, value) => f.page.apply(f.bridge, id, value),
+    onLiveValueChange: (id, value, base, begin) => f.page.previewInteractive(f.bridge, id, value, base, begin),
     onCommit: () => { f.calls.histories += 1; }, onInteractivePreview() {}, onFinishLivePreview() {}
   });
   return { panel, modes };
@@ -194,8 +197,8 @@ describe('photographic master control and explicit migration', () => {
   });
 
   test('UI discloses version upgrade, color semantics and input/output rather than ambiguous dark slider', () => {
-    assert.match(panelSource, /旧版配方保持原貌；升级会重新解释光线参数，可撤销。/);
-    assert.match(panelSource, /升级保色引擎/);
+    assert.match(panelSource, /使用新版光线、色彩与细节处理可能改变外观；仅作用于当前图层，可撤销。/);
+    assert.match(panelSource, /使用新版调整/);
     assert.match(panelSource, /暗部输入 25% → 输出/);
     assert.match(panelSource, /保色亮度曲线/);
     assert.match(panelSource, /独立颜色通道 · 用于主动调色，允许反转/);
