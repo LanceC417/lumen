@@ -492,11 +492,9 @@ export class WorkflowResultDeliveryService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new Error(`交付回执写入失败：${WorkflowResultDeliveryService.errorMessage(error as Error)}`);
     }

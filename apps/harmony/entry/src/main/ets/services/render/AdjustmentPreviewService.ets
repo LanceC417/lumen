@@ -1019,9 +1019,7 @@ export class AdjustmentPreviewService {
   }
 
   private static removeFileIfPresent(path: string): boolean {
-    if (path === '' || !fileIo.accessSync(path)) {
-      return false;
-    }
+    if (path === '') return false;
     try {
       fileIo.unlinkSync(path);
       return true;

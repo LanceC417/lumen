@@ -179,11 +179,9 @@ export class ProjectHistoryRepositoryService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       const message = (error as Error).message;
       throw new Error(message === '' ? '撤销历史写入失败' : message);

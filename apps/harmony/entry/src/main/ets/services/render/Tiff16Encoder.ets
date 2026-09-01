@@ -1,5 +1,11 @@
 import { fileIo } from '@kit.CoreFileKit';
 import { buildTiff16Layout, Tiff16Metadata } from './Tiff16Layout';
+import {
+  createRgba16SrgbDescriptor,
+  createRgba8SrgbDescriptor,
+  PixelBufferDescriptor
+} from './PixelBufferDescriptor';
+import { encodeTiff16PixelChunk } from './Tiff16PixelMath';
 
 export interface Tiff16EncodeProgress {
   completedPixels: number;
@@ -12,14 +18,15 @@ export interface Tiff16EncodeResult {
   bytesWritten: number;
   metadataItemCount: number;
   channelCount: 3 | 4;
+  sourceEffectiveBitsPerChannel: number;
 }
 
 const PIXELS_PER_CHUNK = 32_768;
 
 /**
- * 将 RGBA8888 合成结果编码为真正的 16-bit/通道 Classic TIFF。
- * 当前编辑管线的源画布为 8-bit，因此使用 value * 257 无损映射到完整 16-bit 数值域；
- * 编码器不会宣称恢复源文件中已经丢失的精度。
+ * 将 RGBA8888 合成结果写入 16-bit/通道 Classic TIFF 容器。
+ * 当前入口的有效精度仍为 8-bit；value × 257 只是无损数值扩展，不恢复已经丢失的色阶。
+ * 真正的 UINT16 工作缓冲必须走 encodeUint16ToFile，并显式携带有效位深。
  */
 export class Tiff16Encoder {
   static async encodeToFile(
@@ -32,28 +39,49 @@ export class Tiff16Encoder {
     iccProfile?: Uint8Array,
     onProgress?: Tiff16EncodeProgressHandler
   ): Promise<Tiff16EncodeResult> {
+    const alpha = preserveAlpha ? 'STRAIGHT' : 'OPAQUE';
+    return Tiff16Encoder.encodeBufferToFile(destinationFd, rgbaPixels,
+      createRgba8SrgbDescriptor(width, height, alpha), preserveAlpha, metadata, iccProfile, onProgress);
+  }
+
+  /** 供真正的 UINT16 sRGB 渲染结果使用；不会把 RGBA8888 冒充成高有效精度。 */
+  static async encodeUint16ToFile(
+    destinationFd: number,
+    rgbaPixels: Uint16Array,
+    width: number,
+    height: number,
+    preserveAlpha: boolean,
+    effectiveBitsPerChannel: number,
+    metadata?: Tiff16Metadata,
+    iccProfile?: Uint8Array,
+    onProgress?: Tiff16EncodeProgressHandler
+  ): Promise<Tiff16EncodeResult> {
+    const alpha = preserveAlpha ? 'STRAIGHT' : 'OPAQUE';
+    return Tiff16Encoder.encodeBufferToFile(destinationFd, rgbaPixels,
+      createRgba16SrgbDescriptor(width, height, alpha, effectiveBitsPerChannel),
+      preserveAlpha, metadata, iccProfile, onProgress);
+  }
+
+  private static async encodeBufferToFile(
+    destinationFd: number,
+    rgbaPixels: Uint8Array | Uint16Array,
+    descriptor: PixelBufferDescriptor,
+    preserveAlpha: boolean,
+    metadata?: Tiff16Metadata,
+    iccProfile?: Uint8Array,
+    onProgress?: Tiff16EncodeProgressHandler
+  ): Promise<Tiff16EncodeResult> {
+    const width = descriptor.width;
+    const height = descriptor.height;
     const totalPixels = width * height;
-    if (!Number.isSafeInteger(totalPixels) || rgbaPixels.length < totalPixels * 4) {
-      throw new Error('RGBA 画布尺寸与像素缓冲区不一致');
-    }
     const layout = buildTiff16Layout(width, height, preserveAlpha, metadata, iccProfile);
     await Tiff16Encoder.writeAll(destinationFd, layout.header);
 
     let completedPixels = 0;
     while (completedPixels < totalPixels) {
       const chunkPixels = Math.min(PIXELS_PER_CHUNK, totalPixels - completedPixels);
-      const chunkBuffer = new ArrayBuffer(chunkPixels * layout.channelCount * 2);
-      const chunkView = new DataView(chunkBuffer);
-      for (let pixelIndex = 0; pixelIndex < chunkPixels; pixelIndex += 1) {
-        const sourceOffset = (completedPixels + pixelIndex) * 4;
-        const targetOffset = pixelIndex * layout.channelCount * 2;
-        chunkView.setUint16(targetOffset, rgbaPixels[sourceOffset] * 257, true);
-        chunkView.setUint16(targetOffset + 2, rgbaPixels[sourceOffset + 1] * 257, true);
-        chunkView.setUint16(targetOffset + 4, rgbaPixels[sourceOffset + 2] * 257, true);
-        if (layout.channelCount === 4) {
-          chunkView.setUint16(targetOffset + 6, rgbaPixels[sourceOffset + 3] * 257, true);
-        }
-      }
+      const chunkBuffer = encodeTiff16PixelChunk(
+        rgbaPixels, descriptor, completedPixels, chunkPixels, preserveAlpha);
       await Tiff16Encoder.writeAll(destinationFd, chunkBuffer);
       completedPixels += chunkPixels;
       if (onProgress !== undefined) {
@@ -68,7 +96,8 @@ export class Tiff16Encoder {
     return {
       bytesWritten: layout.pixelOffset + layout.pixelByteCount,
       metadataItemCount: layout.metadataItemCount,
-      channelCount: layout.channelCount
+      channelCount: layout.channelCount,
+      sourceEffectiveBitsPerChannel: descriptor.effectiveBitsPerChannel
     };
   }
 

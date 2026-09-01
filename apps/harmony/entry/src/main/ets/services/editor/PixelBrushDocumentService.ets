@@ -802,11 +802,10 @@ export class PixelBrushDocumentService {
   }
 
   private static removeIfPresent(path: string): void {
-    if (path !== '' && fileIo.accessSync(path)) {
-      try {
-        fileIo.unlinkSync(path);
-      } catch (_error) {
-      }
+    if (path === '') return;
+    try {
+      fileIo.unlinkSync(path);
+    } catch (_error) {
     }
   }
 }

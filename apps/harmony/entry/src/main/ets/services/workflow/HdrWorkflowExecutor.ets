@@ -497,11 +497,9 @@ export class HdrWorkflowExecutor {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new WorkflowExecutionError(
         'HDR_RADIANCE_WRITE_FAILED', `无法写入 32F HDR 合成缓存：${(error as Error).message}`, true

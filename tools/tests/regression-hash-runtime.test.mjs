@@ -15,10 +15,10 @@ describe('large workflow evidence hashing', () => {
     try {
       const moduleUrl = new URL('../lib/workflow-regression.mjs', import.meta.url).href;
       const output = execFileSync(process.execPath, ['--input-type=module', '-e', `
-        import { buildWorkflowRegressionReport } from ${JSON.stringify(moduleUrl)};
+        import { inspectRegressionArtifact } from ${JSON.stringify(moduleUrl)};
         const before = process.resourceUsage().maxRSS;
-        const report = await buildWorkflowRegressionReport({ cases: [{ artifactPath: ${JSON.stringify(path)} }] }, '/');
-        console.log(JSON.stringify({ ...report.cases[0], peakDeltaKiB: process.resourceUsage().maxRSS - before }));
+        const result = await inspectRegressionArtifact(${JSON.stringify(path)});
+        console.log(JSON.stringify({ ...result, peakDeltaKiB: process.resourceUsage().maxRSS - before }));
       `], { encoding: 'utf8', timeout: 20_000 });
       const result = JSON.parse(output);
       const expected = createHash('sha256');

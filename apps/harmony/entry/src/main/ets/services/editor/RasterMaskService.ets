@@ -609,11 +609,9 @@ export class RasterMaskService {
     progressHandler?: SemanticMaskProgressHandler
   ): LayerMaskDescriptor {
     if (token.cancelled) {
-      if (fileIo.accessSync(descriptor.maskUri)) {
-        try {
-          fileIo.unlinkSync(descriptor.maskUri);
-        } catch (_error) {
-        }
+      try {
+        fileIo.unlinkSync(descriptor.maskUri);
+      } catch (_error) {
       }
       throw new RasterMaskError('CANCELLED', '语义蒙版生成已取消', true);
     }
@@ -949,11 +947,9 @@ export class RasterMaskService {
         nonZeroPixelCount: validated.descriptor.nonZeroPixelCount
       };
     } catch (error) {
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       if ((error as RasterMaskError).code !== undefined) {
         throw error as RasterMaskError;

@@ -143,11 +143,9 @@ export class ProjectRecencyRepositoryService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new Error(`无法更新项目最近打开索引：${(error as Error).message}`);
     }

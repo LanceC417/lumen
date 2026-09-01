@@ -1173,11 +1173,9 @@ export class BatchExportService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new BatchExportError('PERSISTENCE_FAILED', `批量导出队列写入失败：${(error as Error).message}`);
     }

@@ -1,0 +1,64 @@
+name: Lumen HarmonyOS Device Evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      smoke_case:
+        description: Debug 原生自检用例；默认只验证调整像素路径
+        required: true
+        default: adjustment-preview
+  push:
+    tags:
+      - 'release-*'
+
+permissions:
+  contents: read
+
+jobs:
+  device-evidence:
+    # 该标签表示 runner 同时具有 DevEco SDK、签名配置和隔离的 HarmonyOS 测试设备。
+    runs-on: [self-hosted, macOS, lumen-deveco, lumen-harmony-device]
+    timeout-minutes: 35
+    env:
+      DEVECO_STUDIO_HOME: /Applications/DevEco-Studio.app/Contents
+      HDC_PATH: /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
+      LUMEN_SMOKE_CASE: ${{ inputs.smoke_case || 'adjustment-preview' }}
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Clean build and exact ArkTS warning gate
+        run: pnpm harmony:build:verify
+
+      - name: Install HAP and collect native device evidence
+        run: >-
+          pnpm harmony:device:smoke --
+          --hap apps/harmony/entry/build/default/outputs/default/entry-default-signed.hap
+          --case "$LUMEN_SMOKE_CASE"
+          --output /tmp/lumen-harmony-device-evidence.json
+
+      - name: Upload immutable evidence inputs and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-device-evidence-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            /tmp/lumen-harmony-device-evidence.json
+            /tmp/lumen-harmony-device-evidence.json.hilog

@@ -1153,11 +1153,9 @@ export class WorkflowJobService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new Error(`任务状态写入失败：${WorkflowJobService.formatError(error as Error)}`);
     }

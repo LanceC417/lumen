@@ -48,17 +48,16 @@ if (args.length === 2) {
   buildOutput = runHvigor('assembleHap');
 }
 const warnings = parseArkTsWarnings(buildOutput, repositoryRoot);
-const { failures } = evaluateArkTsWarnings(warnings, baseline);
+const { failures } = evaluateArkTsWarnings(warnings, baseline, repositoryRoot);
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`HarmonyOS 构建门禁失败：${failure}`);
   process.exit(1);
 }
 
-const reduction = baseline.maximumTotal - warnings.length;
 console.log(
   `HarmonyOS ${args.length === 0 ? '干净构建' : '已有构建日志校验'}通过；ArkTS 已知文件 I/O 提示 ${warnings.length}/${baseline.maximumTotal}`
-  + (reduction > 0 ? `，较基线减少 ${reduction}` : '，无新增或类型漂移')
+  + '，数量、逐文件分布与源码指纹均无漂移'
   + '。'
 );
 

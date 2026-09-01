@@ -334,11 +334,9 @@ export class CubeLutRepositoryService {
         } catch (_error) {
         }
       }
-      if (fileIo.accessSync(temporary)) {
-        try {
-          fileIo.unlinkSync(temporary);
-        } catch (_error) {
-        }
+      try {
+        fileIo.unlinkSync(temporary);
+      } catch (_error) {
       }
     }
   }

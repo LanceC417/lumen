@@ -361,11 +361,9 @@ export class WorkflowExecutionRuntimeService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new WorkflowExecutionError(
         'MANIFEST_WRITE_FAILED', `无法写入序列清单：${(error as Error).message}`, true

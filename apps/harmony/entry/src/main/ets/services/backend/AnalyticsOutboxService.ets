@@ -278,11 +278,9 @@ export class AnalyticsOutboxService {
         } catch (_error) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_error) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_error) {
       }
     }
   }

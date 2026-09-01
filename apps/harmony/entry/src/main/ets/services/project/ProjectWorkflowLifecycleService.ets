@@ -456,11 +456,9 @@ export class ProjectWorkflowLifecycleService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new Error(`项目删除日志写入失败：${ProjectWorkflowLifecycleService.errorMessage(error as Error)}`);
     }

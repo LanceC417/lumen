@@ -553,9 +553,6 @@ export class ExternalImportService {
   }
 
   private static removeFile(path: string): void {
-    if (!fileIo.accessSync(path)) {
-      return;
-    }
     try {
       fileIo.unlinkSync(path);
     } catch (_error) {

@@ -584,11 +584,9 @@ export class AssetSetRepositoryService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(localPath)) {
-        try {
-          fileIo.unlinkSync(localPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(localPath);
+      } catch (_cleanupError) {
       }
       if (developedPath !== '' && developedPath !== localPath) {
         AssetSetRepositoryService.removeFileIfPresent(developedPath);
@@ -1083,11 +1081,9 @@ export class AssetSetRepositoryService {
         } catch (_closeError) {
         }
       }
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_cleanupError) {
       }
       throw new Error(`素材集写入失败：${AssetSetRepositoryService.formatError(error as Error)}`);
     }
@@ -1124,9 +1120,7 @@ export class AssetSetRepositoryService {
   }
 
   private static removeFileIfPresent(path: string): boolean {
-    if (path === '' || !fileIo.accessSync(path)) {
-      return false;
-    }
+    if (path === '') return false;
     try {
       fileIo.unlinkSync(path);
       return true;

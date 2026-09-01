@@ -1,4 +1,6 @@
-import { relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 
 export function stripAnsi(value) {
   return value.replace(/\u001b\[[0-9;]*m/g, '');
@@ -28,8 +30,23 @@ export function parseArkTsWarnings(output, repositoryRoot) {
   });
 }
 
+/**
+ * 对当前警告的“文件 + 警告类别 + 源码语句”做稳定的多集合摘要。
+ *
+ * 不把行号写进摘要：在文件前面增加注释不应迫使基线漂移；同一语句出现多次时仍会
+ * 保留重复项，所以删除一个旧警告、再在同文件加入另一个警告，不能靠总数相抵。
+ */
+export function fingerprintArkTsWarnings(warnings, repositoryRoot) {
+  const entries = warnings.map((warning) => {
+    const sourceLine = warning.sourceLine ?? readWarningSourceLine(repositoryRoot, warning);
+    const normalizedSource = sourceLine.trim().replace(/\s+/g, ' ');
+    return `${warning.file}\u0000${warning.message}\u0000${normalizedSource}`;
+  }).sort();
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+
 /** 只接受登记的准确类别和逐文件上限，减少项不能给另一文件抵扣新增警告。 */
-export function evaluateArkTsWarnings(warnings, baseline) {
+export function evaluateArkTsWarnings(warnings, baseline, repositoryRoot) {
   const failures = [];
   const counts = new Map();
   const ceilings = Object.values(baseline.maximumByFile);
@@ -44,7 +61,12 @@ export function evaluateArkTsWarnings(warnings, baseline) {
     }
     counts.set(warning.file, (counts.get(warning.file) ?? 0) + 1);
   }
-  if (warnings.length > baseline.maximumTotal) {
+  if (baseline.schemaVersion >= 2 && warnings.length !== baseline.maximumTotal) {
+    failures.push(
+      `ArkTS 告警总数 ${warnings.length} 与已审核基线 ${baseline.maximumTotal} 不一致；`
+      + '减少项也必须立即收紧基线，禁止保留可被新警告占用的余额'
+    );
+  } else if (warnings.length > baseline.maximumTotal) {
     failures.push(`ArkTS 告警总数 ${warnings.length} 超过基线 ${baseline.maximumTotal}`);
   }
   for (const [file, count] of counts) {
@@ -55,5 +77,36 @@ export function evaluateArkTsWarnings(warnings, baseline) {
       failures.push(`${file} 告警 ${count} 条，超过文件基线 ${maximum}`);
     }
   }
+  if (baseline.schemaVersion >= 2) {
+    for (const [file, expected] of Object.entries(baseline.maximumByFile)) {
+      const actual = counts.get(file) ?? 0;
+      if (actual !== expected) {
+        failures.push(`${file} 告警 ${actual} 条，与已审核文件基线 ${expected} 不一致`);
+      }
+    }
+    if (!/^[a-f0-9]{64}$/.test(baseline.warningFingerprintSha256 ?? '')) {
+      failures.push('ArkTS 告警基线缺少有效的源码指纹摘要');
+    } else if (typeof repositoryRoot !== 'string' || repositoryRoot.length === 0) {
+      failures.push('ArkTS 告警源码指纹核验缺少仓库根目录');
+    } else {
+      const actualFingerprint = fingerprintArkTsWarnings(warnings, repositoryRoot);
+      if (actualFingerprint !== baseline.warningFingerprintSha256) {
+        failures.push(
+          `ArkTS 告警源码指纹 ${actualFingerprint} 与已审核摘要不一致；`
+          + '同文件、同数量的警告替换也必须重新复核'
+        );
+      }
+    }
+  }
   return { failures, counts };
+}
+
+function readWarningSourceLine(repositoryRoot, warning) {
+  try {
+    return readFileSync(resolve(repositoryRoot, warning.file), 'utf8')
+      .split(/\r?\n/)[warning.line - 1] ?? '';
+  } catch {
+    // 源文件不可读时保留明确占位；真实门禁会因摘要变化失败，而不是默认为已审核。
+    return '<SOURCE_UNAVAILABLE>';
+  }
 }

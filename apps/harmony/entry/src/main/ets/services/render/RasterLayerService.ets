@@ -254,11 +254,9 @@ export class RasterLayerService {
       }
       return path;
     } catch (error) {
-      if (fileIo.accessSync(path)) {
-        try {
-          fileIo.unlinkSync(path);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(path);
+      } catch (_cleanupError) {
       }
       throw RasterLayerService.asRasterError(error as Error, '无法写入图层像素文件');
     } finally {

@@ -387,11 +387,9 @@ export class ImportService {
       }
       return path;
     } catch (error) {
-      if (fileIo.accessSync(path)) {
-        try {
-          fileIo.unlinkSync(path);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(path);
+      } catch (_cleanupError) {
       }
       throw new Error(`无法生成方向正确的 Pad 预览：${(error as Error).message}`);
     } finally {
@@ -492,11 +490,9 @@ export class ImportService {
         try { fileIo.closeSync(targetFile); } catch (_closeError) {}
         targetFile = undefined;
       }
-      if (fileIo.accessSync(destination)) {
-        try {
-          fileIo.unlinkSync(destination);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(destination);
+      } catch (_cleanupError) {
       }
       const message = (error as Error).message;
       if (message === 'IMPORT_CANCELLED') throw error as Error;

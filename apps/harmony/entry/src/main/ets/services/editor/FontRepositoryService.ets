@@ -100,11 +100,9 @@ export class FontRepositoryService {
         source: 'imported'
       };
     } catch (error) {
-      if (fileIo.accessSync(destination)) {
-        try {
-          fileIo.unlinkSync(destination);
-        } catch (_cleanupError) {
-        }
+      try {
+        fileIo.unlinkSync(destination);
+      } catch (_cleanupError) {
       }
       const message = (error as Error).message;
       throw new Error(message === '' ? '无法导入字体' : `无法导入字体：${message}`);

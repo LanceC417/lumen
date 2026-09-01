@@ -32,6 +32,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 变更覆盖率需要 PR 基线提交；浅克隆会把“没有基线”误当成无需检查。
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -61,6 +64,11 @@ jobs:
 
       - name: Run client, server, admin and repository tool tests
         run: pnpm test
+
+      - name: Check honest layered coverage
+        env:
+          LUMEN_COVERAGE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: pnpm coverage:check
 
       - name: Build server and administrator production bundles
         run: pnpm --filter @lumen/backend build && pnpm --filter @lumen/admin build

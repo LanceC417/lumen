@@ -247,11 +247,9 @@ export class AdjustmentPresetRepositoryService {
       AdjustmentPresetRepositoryService.writeFile(temporaryPath, content);
       fileIo.moveFileSync(temporaryPath, path, 0);
     } catch (error) {
-      if (fileIo.accessSync(temporaryPath)) {
-        try {
-          fileIo.unlinkSync(temporaryPath);
-        } catch (_error) {
-        }
+      try {
+        fileIo.unlinkSync(temporaryPath);
+      } catch (_error) {
       }
       const message = (error as Error).message;
       throw new Error(message === '' ? '预设仓储写入失败' : message);

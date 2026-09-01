@@ -405,11 +405,9 @@ export class TimelapseWorkflowService {
     try {
       await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
     } catch (error) {
-      if (fileIo.accessSync(videoResult.outputPath)) {
-        try {
-          fileIo.unlinkSync(videoResult.outputPath);
-        } catch (_unlinkError) {
-        }
+      try {
+        fileIo.unlinkSync(videoResult.outputPath);
+      } catch (_unlinkError) {
       }
       throw error as Error;
     }
