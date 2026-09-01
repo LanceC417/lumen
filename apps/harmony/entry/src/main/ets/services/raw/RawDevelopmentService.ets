@@ -192,19 +192,11 @@ export class RawDevelopmentService {
     let nativeBasePath = '';
     let decoded: DecodedPixelMap | undefined = undefined;
     let nativeSourceHandle: RawSourceHandle | undefined = undefined;
-    const handle = RawDevelopmentService.openSource(request.uri);
 
     try {
       RawDevelopmentService.emitProgress(onProgress, {
-        stage: '探测', completed: 0, total: 1, message: '正在确认 RAW 尺寸、方向与设备解码能力'
+        stage: '探测', completed: 0, total: 1, message: '正在由 LibRaw 读取传感器数据与相机信息'
       });
-      const inspection = await RawDevelopmentService.inspectSource(
-        handle.source,
-        request.uri,
-        request.fileName,
-        false
-      );
-      warnings.push(...inspection.result.warnings);
       const formatSelection = RawDevelopmentService.selectOutputFormat(
         request.outputFormat,
         request.allowPngFallback !== false
@@ -219,13 +211,23 @@ export class RawDevelopmentService {
       });
       nativeBasePath = NativeRawEngineService.createTemporaryOutputPath(
         request.context.cacheDir,
-        inspection.result.fileName
+        RawDevelopmentService.resolveFileName(request.uri, request.fileName)
       );
       const nativeResult: NativeRawDecodeResult = await NativeRawEngineService.decodeToLinearTiff(
         request.uri, nativeBasePath, false, request.cancelToken
       );
       const openedNativeSource = RawDevelopmentService.openSource(nativeBasePath);
       nativeSourceHandle = openedNativeSource;
+      // 原始 CR3/NEF/ARW 等往往不能被 ImageKit 直接打开。必须先由 LibRaw 生成
+      // 线性 TIFF，再让 ImageKit 承担像素管线与编码；否则“已集成 LibRaw”仍会被
+      // 系统解码器的格式白名单提前拦截。
+      const inspection = await RawDevelopmentService.inspectSource(
+        openedNativeSource.source,
+        request.uri,
+        request.fileName,
+        false
+      );
+      warnings.push(...inspection.result.warnings);
       const nativeDimensions: RawDimensions = { width: nativeResult.width, height: nativeResult.height };
       decoded = await RawDevelopmentService.decodeFullResolution(
         openedNativeSource.source,
@@ -383,7 +385,6 @@ export class RawDevelopmentService {
         await RawDevelopmentService.closeSource(nativeSourceHandle);
       }
       NativeRawEngineService.deleteTemporaryOutput(nativeBasePath);
-      await RawDevelopmentService.closeSource(handle);
     }
   }
 
@@ -409,16 +410,10 @@ export class RawDevelopmentService {
     let finalPath = '';
     let nativeBasePath = '';
     let nativeSourceHandle: RawSourceHandle | undefined = undefined;
-    const handle = RawDevelopmentService.openSource(request.uri);
     try {
       RawDevelopmentService.emitProgress(onProgress, {
-        stage: '探测', completed: 0, total: 1, message: '正在确认 RAW 预览尺寸、方向与解码能力'
+        stage: '探测', completed: 0, total: 1, message: '正在由 LibRaw 生成中性显影预览'
       });
-      const inspection = await RawDevelopmentService.inspectSource(
-        handle.source, request.uri, request.fileName, false
-      );
-      warnings.push(...inspection.result.warnings);
-      warnings.push('预览从 Native 半尺寸线性 TIFF 转为 RGBA_8888；最终细节以全分辨率显影为准。');
       nativeBasePath = NativeRawEngineService.createTemporaryOutputPath(
         request.context.cacheDir, `${request.outputKey}-preview`
       );
@@ -427,6 +422,11 @@ export class RawDevelopmentService {
       );
       const openedNativeSource = RawDevelopmentService.openSource(nativeBasePath);
       nativeSourceHandle = openedNativeSource;
+      const inspection = await RawDevelopmentService.inspectSource(
+        openedNativeSource.source, request.uri, request.fileName, false
+      );
+      warnings.push(...inspection.result.warnings);
+      warnings.push('预览从 Native 半尺寸线性 TIFF 转为 RGBA_8888；最终细节以全分辨率显影为准。');
       const target = fitRawPreviewSize(
         nativeResult.width,
         nativeResult.height,
@@ -520,7 +520,6 @@ export class RawDevelopmentService {
         await RawDevelopmentService.closeSource(nativeSourceHandle);
       }
       NativeRawEngineService.deleteTemporaryOutput(nativeBasePath);
-      await RawDevelopmentService.closeSource(handle);
     }
   }
 

@@ -24,6 +24,7 @@ export struct LumenWorkflowAssetReviewRow {
   @Prop busy: boolean = false;
   onPreview: (assetId: string) => void = () => {};
   onToggleIncluded: (assetId: string) => void = () => {};
+  onSetRating: (assetId: string, rating: number) => void = () => {};
   onCycleMilkyWayRole: (assetId: string) => void = () => {};
   onChooseReference: (assetId: string) => void = () => {};
   onMove: (assetId: string, direction: number) => void = () => {};
@@ -72,6 +73,20 @@ export struct LumenWorkflowAssetReviewRow {
       Text(lumenText(this.qualityLabel, this.language)).width('100%').fontSize(10).fontColor(this.tokens().textTertiary)
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .onClick(() => this.onPreview(this.asset.assetId))
+      Column({ space: 1 }) {
+        Text(lumenText('我的评分', this.language)).width('100%').fontSize(10)
+          .fontColor(this.tokens().textTertiary)
+        Row({ space: 2 }) {
+          ForEach([1, 2, 3, 4, 5], (rating: number) => {
+            Button((this.asset.userRating ?? 0) >= rating ? '★' : '☆', { type: ButtonType.Normal, stateEffect: true })
+              .width(44).height(44).padding(0).fontSize(19)
+              .fontColor((this.asset.userRating ?? 0) >= rating ? this.tokens().warning : this.tokens().textTertiary)
+              .backgroundColor(Color.Transparent).borderRadius(8).enabled(!this.busy)
+              .accessibilityText(`${rating} ${lumenText('星', this.language)}`)
+              .onClick(() => this.onSetRating(this.asset.assetId, rating))
+          }, (rating: number): string => `${this.asset.assetId}-rating-${rating}-${this.asset.userRating ?? 0}`)
+        }.width('100%')
+      }.width('100%').alignItems(HorizontalAlign.Start)
       if (this.asset.included) {
         Row({ space: 5 }) {
           Button(lumenText(this.referenceAssetId === this.asset.assetId ? '参考帧' : '设为参考', this.language))

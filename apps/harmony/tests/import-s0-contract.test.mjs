@@ -24,7 +24,7 @@ describe('S0 single-photo import contract', () => {
     assert.match(service, /PhotoViewPicker\(\)\.select/);
   });
 
-  test('文件选择、内容校验与项目创建顺序只公开 JPEG/PNG', () => {
+  test('文件选择、签名校验与项目创建顺序覆盖公开普通图片格式', () => {
     assert.match(service, /fileSuffixFilters = \[RELEASE_PHOTO_FILE_SUFFIX_FILTER\]/);
     assert.match(service, /matchesReleasePhotoSignature/);
     assert.match(service, /statInfo\.sizeBytes <= 0/);

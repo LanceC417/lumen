@@ -19,6 +19,7 @@ export interface CubeLutDocument {
   data: number[];
   inputColorSpace: CubeLutColorSpace;
   fingerprint: string;
+  builtIn?: boolean;
 }
 
 export interface CubeLutDescriptor {
@@ -32,6 +33,7 @@ export interface CubeLutDescriptor {
   lutUri: string;
   createdAt: string;
   updatedAt: string;
+  builtIn?: boolean;
 }
 
 /** 图层只保存不可变 LUT 文档引用与强度，不改写图层像素。 */

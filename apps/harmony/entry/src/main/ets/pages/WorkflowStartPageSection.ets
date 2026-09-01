@@ -77,6 +77,8 @@ export struct WorkflowStartPageSection {
       onConfirm: (): void => this.controller.confirmDialog(this.bridgeProvider()),
       onApplyRecommendedGroup: (): void => this.viewModel().applyWorkflowRecommendedGroup(),
       onToggleAsset: (assetId: string): void => this.viewModel().toggleWorkflowReviewAsset(assetId),
+      onSetRating: (assetId: string, rating: number): void =>
+        this.viewModel().setWorkflowReviewRating(assetId, rating),
       onCycleMilkyWayRole: (assetId: string): void => this.viewModel().cycleWorkflowMilkyWayRole(assetId),
       onChooseReference: (assetId: string): void => this.viewModel().chooseWorkflowReference(assetId),
       onMoveAsset: (assetId: string, direction: number): void => this.viewModel().moveWorkflowReviewAsset(assetId, direction),

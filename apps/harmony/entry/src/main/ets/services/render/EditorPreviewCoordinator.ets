@@ -355,7 +355,7 @@ export class EditorPreviewCoordinator {
   ): Promise<void> {
     if (EditorPreviewCoordinator.hasVisibleRaw(snapshot)) {
       if (this.canvasToken === token) {
-        bridge.onCanvasStateChanged('failed', '当前项目包含尚未兼容的 RAW 图层，请使用 JPEG 或 PNG 照片');
+        bridge.onCanvasStateChanged('failed', '当前 RAW 图层的中性预览尚未就绪，请等待显影预览完成');
         this.canvasSignature = '';
         this.canvasToken = undefined;
       }
@@ -372,7 +372,9 @@ export class EditorPreviewCoordinator {
     }
     try {
       bridge.onCanvasStateChanged('renderingPreview', '正在生成合成预览');
-      const targetWidth = bridge.getDeviceType() === 'pad' ? 540 : 900;
+      // 新建画布和多图层工程在 2.8K Pad 上的主视区通常超过 1000px。
+      // 1200px 预览可避免文字和边缘明显发虚，完尺寸导出仍走独立管线。
+      const targetWidth = bridge.getDeviceType() === 'pad' ? 1200 : 1600;
       const result = await CanvasCompositePreviewService.render(hostContext, snapshot, targetWidth, token);
       if (token.cancelled || this.canvasToken !== token || result.version !== this.canvasVersion) {
         CanvasCompositePreviewService.discardUnpublishedPreview(result);
@@ -543,7 +545,12 @@ export class EditorPreviewCoordinator {
     if (!hierarchy.valid) return false;
     const visibleIndexes = collectEffectivelyVisibleLayerIndexes(session.document.layers, hierarchy);
     for (let index = 0; index < visibleIndexes.length; index += 1) {
-      if (session.document.layers[visibleIndexes[index]].type === 'RAW') return true;
+      const layer = session.document.layers[visibleIndexes[index]];
+      // RAW 原片不能直接进入合成管线，但 LibRaw 生成的中性显示代理可以。
+      // 只拦截真正还没有显示像素的 RAW，不再把已就绪的 RAW 图层永久判为不兼容。
+      if (layer.type === 'RAW' && (layer.displayAssetUri === undefined || layer.displayAssetUri.trim() === '')) {
+        return true;
+      }
     }
     return false;
   }

@@ -2,6 +2,7 @@
 export const LUMEN_HOME_TRANSLATIONS: Record<string, string> = {
   '尚未导入文件': 'No file imported',
   '风光摄影工作台': 'Landscape photography workspace',
+  '鸿蒙专业修图工作台': 'Professional HarmonyOS photo editor',
   '搜索项目、素材或文件名': 'Search projects or files',
   '设置': 'Settings',
   '帮助与反馈': 'Help & feedback',

@@ -20,11 +20,16 @@ test('workflow asset preflight math 模块行为保持稳定', () => {
   }
   assert.equal(isWorkflowRawExtension('tif'), false);
   assert.equal(isWorkflowRawExtension('cr3.exe'), false);
-  assert.deepEqual(workflowInputExtensions(), ['jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff']);
-  assert.equal(workflowInputFileSuffixFilter(), '图片|jpg,jpeg,png,heif,heic,tif,tiff');
+  assert.deepEqual(workflowInputExtensions(), [
+    'jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff', 'webp', 'bmp', 'gif',
+    'dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'
+  ]);
+  assert.equal(workflowInputFileSuffixFilter(),
+    '图片与 RAW|jpg,jpeg,png,heif,heic,tif,tiff,webp,bmp,gif,dng,raw,cr2,cr3,nef,arw,raf,orf,rw2');
   const copiedExtensions = workflowInputExtensions();
   copiedExtensions.push('dng');
-  assert.equal(workflowInputExtensions().includes('dng'), false,
+  copiedExtensions.push('malicious');
+  assert.equal(workflowInputExtensions().includes('malicious'), false,
     'callers cannot mutate the central accepted format list');
 
   assert.equal(workflowAllowsMixedDimensions('panorama'), true);

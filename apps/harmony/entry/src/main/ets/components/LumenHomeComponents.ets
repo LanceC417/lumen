@@ -284,7 +284,7 @@ export struct LumenHomeProjectTile {
           .backgroundColor('#66000000')
           .position({ x: 10, y: 10 })
         Button({ type: ButtonType.Normal, stateEffect: true }) {
-          Text('•••').fontSize(12).fontColor('#FFFFFF')
+          Text('⋯').fontSize(22).fontColor('#FFFFFF').textAlign(TextAlign.Center)
             .width(26).height(26).textAlign(TextAlign.Center)
             .borderRadius(13).backgroundColor('#66000000')
         }
@@ -358,14 +358,21 @@ export struct LumenWorkflowCard {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Column({ space: 7 }) {
-        Row() {
+      Column({ space: 5 }) {
+        Row({ space: 10 }) {
           Stack({ alignContent: Alignment.Center }) {
             LumenIcon({ name: this.iconName, iconSize: 22,
               color: this.isEnabled ? this.tokens().iconActive : this.tokens().icon })
-          }.width(40).height(40).borderRadius(12).backgroundColor(this.tokens().panelMuted)
+          }.width(36).height(36).borderRadius(10).backgroundColor(this.tokens().panelMuted)
+          Text(lumenText(this.title, this.language))
+            .layoutWeight(1)
+            .fontSize(LUMEN_METRICS.fontMd)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Blank()
-          if (this.statusLabel !== '') {
+          if (this.statusLabel !== '' && this.statusLabel !== '可用') {
             Text(lumenText(this.statusLabel, this.language)).fontSize(10)
               .fontColor(this.isEnabled ? this.tokens().accent : this.tokens().textTertiary)
               .padding({ left: 7, right: 7, top: 3, bottom: 3 })
@@ -375,13 +382,6 @@ export struct LumenWorkflowCard {
           }
         }
         .width('100%')
-        Text(lumenText(this.title, this.language))
-          .width('100%')
-          .fontSize(LUMEN_METRICS.fontMd)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.tokens().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(lumenText(this.inputLabel, this.language))
           .width('100%')
           .fontSize(LUMEN_METRICS.fontXs)
@@ -399,8 +399,8 @@ export struct LumenWorkflowCard {
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
-    .height(132)
-    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .height(108)
+    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
     .borderRadius(LUMEN_METRICS.radiusMd)
     .backgroundColor(this.tokens().panel)
     .border({ width: 1, color: this.tokens().divider })
@@ -554,7 +554,7 @@ export struct LumenHomeShell {
   build() {
     Column() {
       LumenHomeHeader({
-        isDarkMode: this.isDarkMode, subtitle: '风光摄影工作台',
+        isDarkMode: this.isDarkMode, subtitle: '鸿蒙专业修图工作台',
         onOpenProjects: (): void => this.onAction('projects'), onOpenSettings: this.onOpenSettings
       })
       Row() {

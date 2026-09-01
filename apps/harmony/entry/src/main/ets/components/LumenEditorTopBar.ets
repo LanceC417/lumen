@@ -94,6 +94,10 @@ export struct LumenEditorTopBar {
       .borderRadius(LUMEN_METRICS.radiusSm)
       .backgroundColor(Color.Transparent)
 
+      // 中央编辑工具与右侧文件动作之间必须保留弹性空间。此前少了这一段，
+      // 保存、导出和设置会紧贴中央工具，看起来像“设置居中”。
+      Blank()
+
       Row({ space: LUMEN_METRICS.spaceXs }) {
         Button(lumenText('对比', this.language), { type: ButtonType.Normal, stateEffect: true })
           .height(48).padding({ left: 14, right: 14 }).fontSize(LUMEN_METRICS.fontSm)

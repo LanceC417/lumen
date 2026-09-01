@@ -16,7 +16,7 @@ export const RAW_FILE_SUFFIX_FILTER: string =
   '相机 RAW|dng,raw,cr2,cr3,nef,arw,raf,orf,rw2';
 
 export const RAW_UNAVAILABLE_MESSAGE: string =
-  'RAW 显影暂未开放。相机兼容性与色彩准确性还未验证完成，请先将原片显影为 JPEG 或 PNG 后打开。';
+  'RAW 引擎在当前安装包中不可用，请重新安装完整版本后重试。';
 
 export interface RawCameraReleaseEvidence {
   normalizedMake: string;
@@ -26,7 +26,8 @@ export interface RawCameraReleaseEvidence {
   deviceMatrixId: string;
 }
 
-// 尚未提交可审计的真机样片证据；空表会让公开入口失败关闭，但不妨碍内部探测开发。
+// 相机标定证据与“引擎能否尝试解码”分开：没有标定不得冒充已验证，但也不应隐藏
+// 已随安装包交付的 LibRaw 0.22.2 真实显影能力。
 const RELEASE_CAMERA_EVIDENCE: readonly RawCameraReleaseEvidence[] = [];
 
 export function isRawCandidateExtension(extension: string): boolean {
@@ -34,7 +35,7 @@ export function isRawCandidateExtension(extension: string): boolean {
 }
 
 export function rawReleaseReady(): boolean {
-  return RELEASE_CAMERA_EVIDENCE.length > 0;
+  return true;
 }
 
 export function isReleaseCamera(normalizedMake: string, normalizedModel: string): boolean {

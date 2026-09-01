@@ -19,17 +19,18 @@ export function resolveAdjustmentRenderProfile(device: AdjustmentRenderDevice,
   if (intent === 'interactive') {
     return {
       // 光学草稿使用真实 Brown-Conrady 重采样，不再用缩放/位移伪装畸变。
-      // 480px 草稿只服务拖动反馈，像素量约为旧 960px 策略的四分之一；松手后会立即
-      // 用同一算法生成 1440px 精确帧，因此不会牺牲最终预览与导出质量。
-      longestEdge: device === 'pad' ? 480 : 720,
-      debounceMs: device === 'pad' ? 24 : 20,
+      // 480px 在 2.8K Pad 上会显著发虚。交互帧提升至 768px，仍只有 2048px
+      // 精确帧约 14% 的像素数；配合 latest-only 合并，在清晰触屏反馈和能耗之间取平衡。
+      longestEdge: device === 'pad' ? 768 : 960,
+      debounceMs: device === 'pad' ? 18 : 16,
       tileSize: 96
     };
   }
   return {
-    // Pad 可见画布小于 1440px；更高分辨率只增加等待，原图导出仍由 export 策略保持尺寸。
-    longestEdge: device === 'pad' ? 1440 : 2560,
-    debounceMs: device === 'pad' ? 80 : 64,
+    // 2048px 覆盖 MatePad Pro 12.2 精调区的可见像素需求；原图导出仍由
+    // export 策略保持完整尺寸，预览不会反向限制成片分辨率。
+    longestEdge: device === 'pad' ? 2048 : 3072,
+    debounceMs: device === 'pad' ? 64 : 48,
     tileSize: 128
   };
 }

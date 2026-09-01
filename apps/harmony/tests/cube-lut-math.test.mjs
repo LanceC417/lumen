@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import {
   applyCubeLutToRgba,
   cubeLutFingerprint,
@@ -80,5 +82,22 @@ test('cube lut math 模块行为保持稳定', () => {
   assert.throws(() => parseCubeLut(identityText.replace('1 1 1\n', 'NaN 1 1\n')), /非法数值/);
   assert.throws(() => parseCubeLut(identityText.replace('# LUMEN_COLOR_SPACE: sRGB',
     '# LUMEN_COLOR_SPACE: sRGB\n# COLOR_SPACE DisplayP3')), /冲突的色彩空间/);
+});
+
+test('Lumen 内置风格是真实 17³ 数据并与外部 3D cube 共用数学合同', () => {
+  const code = readFileSync(new URL(
+    '../entry/src/main/ets/services/editor/CubeLutRepositoryService.ets', import.meta.url
+  ), 'utf8');
+  const body = code.slice(code.indexOf('export class CubeLutRepositoryService')).replace('export class', 'class');
+  const Repository = new Function(`${stripTypeScriptTypes(body)}; return CubeLutRepositoryService;`)();
+  for (const style of ['natural', 'golden-hour', 'blue-hour']) {
+    const data = Repository.createBuiltInData(style, 17);
+    assert.equal(data.length, 17 ** 3 * 3);
+    assert.ok(data.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+    assert.deepEqual(data, Repository.createBuiltInData(style, 17), '内置配方必须可重复生成');
+  }
+  assert.match(code, /builtIn: true/);
+  assert.match(code, /assertValidCubeLutData\(mathData\)/);
+  assert.match(code, /Lumen 内置 LUT 不能删除/);
 });
 });

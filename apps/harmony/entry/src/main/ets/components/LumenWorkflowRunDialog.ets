@@ -343,7 +343,7 @@ export struct LumenWorkflowRunDialog {
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             if (this.menuItems.length > 0 && !this.running && !this.transitioning &&
               !(this.canCancel && !this.canResume) && !this.deliveryBusy) {
-              Button(lumenText('•••', this.language)).width(36).height(36).padding(0).fontColor(this.tokens().textSecondary)
+              Button('⋯').width(36).height(36).padding(0).fontColor(this.tokens().textSecondary)
                 .backgroundColor(this.tokens().control).borderRadius(8)
                 .accessibilityText(lumenText('更多任务操作', this.language)).enabled(!this.deliveryBusy)
                 .bindMenu(this.localizedMenuItems(), { placement: Placement.BottomRight })

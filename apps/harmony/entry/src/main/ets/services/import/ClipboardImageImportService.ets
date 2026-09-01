@@ -10,7 +10,7 @@ import {
 import { ImportedAsset } from '../../models/ImportedAsset';
 import { ImportService } from './ImportService';
 import { CLIPBOARD_RENDERED_IMAGE_EXTENSIONS } from './ClipboardImageFormatPolicy';
-import { isRawCandidateExtension, RAW_DNG_MIME_TYPES, rawReleaseReady } from '../raw/RawFormatPolicy';
+import { isRawCandidateExtension, RAW_DNG_MIME_TYPES } from '../raw/RawFormatPolicy';
 
 const READ_PASTEBOARD_PERMISSION: Permissions = 'ohos.permission.READ_PASTEBOARD';
 const ASSET_DIRECTORY_NAME: string = 'lumen-assets';
@@ -447,15 +447,13 @@ export class ClipboardImageImportService {
   private static resolveExtension(extension: string, mimeType: string): string {
     const normalized = extension.toLowerCase();
     const mapped = ClipboardImageImportService.extensionForMime(mimeType.trim().toLowerCase());
-    // MIME 可能比文件名更可靠：无后缀或误命名为 jpg 的 DNG 也必须在复制前失败关闭。
+    // 剪贴板只承诺接收系统已经解码的图片。RAW 需要保留原始文件、元数据和显影链路，
+    // 必须从“文件”入口导入，不能把可读取的嵌入预览误当成 RAW 原片。
     if (isRawCandidateExtension(normalized) || isRawCandidateExtension(mapped)) {
-      if (!rawReleaseReady()) {
-        throw new ClipboardImageImportError(
-          'INVALID_IMAGE',
-          '此版本不支持 RAW 原片，请先显影为 JPEG 或 PNG 后打开。'
-        );
-      }
-      return isRawCandidateExtension(normalized) ? normalized : mapped;
+      throw new ClipboardImageImportError(
+        'INVALID_IMAGE',
+        'RAW 原片请使用“从文件打开”；剪贴板只接收系统已解码的图片。'
+      );
     }
     if (ClipboardImageImportService.isSafeExtension(normalized) &&
       CLIPBOARD_RENDERED_IMAGE_EXTENSIONS.indexOf(normalized) >= 0) {

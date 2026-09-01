@@ -4,6 +4,7 @@ import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants
 import { EditorCanvasInteractiveState } from '../models/EditorCanvasInteractiveState';
 import { EditorLayer } from '../models/EditorSession';
 import { LumenEditorCropOverlay } from './LumenEditorCropOverlay';
+import { LumenIcon } from './LumenIcon';
 
 /**
  * 画布图层视图只负责像素节点常驻、GPU 交互预览和图层手势。
@@ -311,7 +312,10 @@ export struct LumenEditorLayerGestureOverlay {
   }
 }
 
-/** 空文档提示是纯展示组件，不包含导入或项目创建逻辑。 */
+/**
+ * 空文档入口直接呈现创作者最常用的起步动作。动作仍由页面控制器执行，组件不接触
+ * 文件选择器或会话仓库；这样既保留分层，也避免用户必须先猜到右侧“图层 +”。
+ */
 @Component
 export struct LumenEmptyCanvasHint {
   @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
@@ -319,6 +323,10 @@ export struct LumenEmptyCanvasHint {
   @Prop documentWidth: number = 0;
   @Prop documentHeight: number = 0;
   @Prop colorProfile: string = '';
+  onImportImage: () => void = () => {};
+  onAddText: () => void = () => {};
+  onAddShape: () => void = () => {};
+  onAddPixel: () => void = () => {};
 
   private tokens(): LumenThemeTokens {
     return resolveLumenTheme(this.isDarkMode);
@@ -332,6 +340,28 @@ export struct LumenEmptyCanvasHint {
         .fontSize(LUMEN_METRICS.fontMd).fontColor(this.tokens().textSecondary).maxLines(1)
       Text(lumenText('从“导入”开始，或添加空白图层组织画面。', this.language))
         .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).maxLines(1)
+      Row({ space: 10 }) {
+        Button({ type: ButtonType.Normal, stateEffect: true }) {
+          Row({ space: 7 }) {
+            LumenIcon({ name: 'folder', iconSize: 18, color: this.tokens().accentText })
+            Text(lumenText('导入图片为图层', this.language)).fontSize(LUMEN_METRICS.fontSm)
+              .fontColor(this.tokens().accentText)
+          }
+        }.height(48).padding({ left: 16, right: 16 }).borderRadius(10)
+          .backgroundColor(this.tokens().accent).onClick(() => this.onImportImage())
+        Button(lumenText('添加文字', this.language), { type: ButtonType.Normal, stateEffect: true })
+          .height(48).padding({ left: 14, right: 14 }).fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control).borderRadius(10)
+          .onClick(() => this.onAddText())
+        Button(lumenText('添加形状', this.language), { type: ButtonType.Normal, stateEffect: true })
+          .height(48).padding({ left: 14, right: 14 }).fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control).borderRadius(10)
+          .onClick(() => this.onAddShape())
+        Button(lumenText('透明图层', this.language), { type: ButtonType.Normal, stateEffect: true })
+          .height(48).padding({ left: 14, right: 14 }).fontSize(LUMEN_METRICS.fontSm)
+          .fontColor(this.tokens().textSecondary).backgroundColor(this.tokens().control).borderRadius(10)
+          .onClick(() => this.onAddPixel())
+      }.margin({ top: 8 })
     }
     .justifyContent(FlexAlign.Center).width('100%').height('100%')
   }
@@ -504,6 +534,10 @@ export interface LumenEditorCanvasActions {
   onCancelPreview: () => void;
   onCancelImport: () => void;
   onContinueImport: () => void;
+  onImportImageLayer: () => void;
+  onAddTextLayer: () => void;
+  onAddShapeLayer: () => void;
+  onAddPixelLayer: () => void;
   onCropFrameChange: (left: number, top: number, right: number, bottom: number) => void;
   onCropFrameCommit: () => void;
 }
@@ -552,6 +586,10 @@ export struct LumenEditorCanvasSurface {
     onCancelPreview: (): void => {},
     onCancelImport: (): void => {},
     onContinueImport: (): void => {},
+    onImportImageLayer: (): void => {},
+    onAddTextLayer: (): void => {},
+    onAddShapeLayer: (): void => {},
+    onAddPixelLayer: (): void => {},
     onCropFrameChange: (_left: number, _top: number, _right: number, _bottom: number): void => {},
     onCropFrameCommit: (): void => {}
   };
@@ -741,7 +779,11 @@ export struct LumenEditorCanvasSurface {
             isDarkMode: this.state.isDarkMode,
             documentWidth: this.state.documentWidth,
             documentHeight: this.state.documentHeight,
-            colorProfile: this.state.colorProfile
+            colorProfile: this.state.colorProfile,
+            onImportImage: (): void => this.actions.onImportImageLayer(),
+            onAddText: (): void => this.actions.onAddTextLayer(),
+            onAddShape: (): void => this.actions.onAddShapeLayer(),
+            onAddPixel: (): void => this.actions.onAddPixelLayer()
           })
         }
 

@@ -7,10 +7,10 @@ function source(relativePath) {
 }
 
 describe('RAW release gate and cleanup policy', () => {
-test('all generic entry points fail closed before copying unverified RAW', () => {
+test('generic entry points share the installed RAW engine gate and clipboard preserves original-file semantics', () => {
   const clipboard = source('../entry/src/main/ets/services/import/ClipboardImageImportService.ets');
   const external = source('../entry/src/main/ets/services/import/ExternalImportMath.ts');
-  assert.match(clipboard, /isRawCandidateExtension\(normalized\)[\s\S]*!rawReleaseReady\(\)/);
+  assert.match(clipboard, /isRawCandidateExtension\(normalized\)[\s\S]*RAW 原片请使用“从文件打开”/);
   assert.doesNotMatch(clipboard, /'dng', 'raw', 'cr2', 'cr3'/,
     'clipboard must not carry a second RAW candidate list');
   assert.match(external, /isRawCandidateExtension\(normalized\) && rawReleaseReady\(\)/);

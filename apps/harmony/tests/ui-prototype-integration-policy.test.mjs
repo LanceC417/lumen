@@ -12,6 +12,7 @@ const home = read('../entry/src/main/ets/components/LumenHomeComponents.ets');
 const index = read('../entry/src/main/ets/pages/Index.ets');
 const canvas = read('../entry/src/main/ets/components/LumenEditorCanvasLayer.ets');
 const history = read('../entry/src/main/ets/components/LumenEditorHistoryPanel.ets');
+const topBar = read('../entry/src/main/ets/components/LumenEditorTopBar.ets');
 
 describe('UI 交互稿无痕接入策略', () => {
   test('默认跟随系统，用户可通过唯一设置入口固定深浅主题', () => {
@@ -38,6 +39,24 @@ describe('UI 交互稿无痕接入策略', () => {
     assert.match(home, /Text\(lumenText\('最近项目', this\.language\)\)/);
     assert.match(home, /Text\(lumenText\('风光专项', this\.language\)\)/);
     assert.match(home, /width\(292\).*height\('100%'\)/s);
+    assert.match(home, /subtitle: '鸿蒙专业修图工作台'/);
+    assert.match(home, /Text\('⋯'\)\.fontSize\(22\)/);
+    assert.match(home, /\.height\(108\)/);
+    const workflowCard = home.slice(home.indexOf('export struct LumenWorkflowCard'),
+      home.indexOf('export interface LumenHomeProjectPresentation'));
+    assert.match(workflowCard, /this\.statusLabel !== '' && this\.statusLabel !== '可用'/,
+      '“可用”不应占据每张工作流卡片的视觉空间');
+  });
+
+  test('空白画布提供真实创作入口，编辑器文件动作与设置固定在右侧', () => {
+    for (const action of ['onImportImageLayer', 'onAddTextLayer', 'onAddShapeLayer', 'onAddPixelLayer']) {
+      assert.match(canvas, new RegExp(action));
+      assert.match(index, new RegExp(`${action}:`));
+    }
+    for (const label of ['导入图片为图层', '添加文字', '添加形状', '透明图层']) assert.match(canvas, new RegExp(label));
+    const flexibleGap = topBar.indexOf('Blank()', topBar.indexOf("accessibilityText(lumenText('重做'"));
+    const rightActions = topBar.indexOf("Row({ space: LUMEN_METRICS.spaceXs })", flexibleGap);
+    assert.ok(flexibleGap >= 0 && rightActions > flexibleGap, '设置与保存/导出前必须有弹性间距');
   });
 
   test('未发布工作流不展示占位卡，只在没有可用工具时显示简短空状态', () => {

@@ -39,10 +39,10 @@ export class FormatCompatibilityService {
               '可以打开；文件须完整、可读取，并能由当前设备解码。'),
             FormatCompatibilityService.item('photo-tiff-heif', 'TIFF / HEIF / HEIC',
               FormatCompatibilityService.photoStatus(['tif', 'tiff', 'heif', 'heic']),
-              '此版本暂不支持从普通图库和文件入口打开；工作流与剪贴板的支持范围不同。'),
+              '可从图库或文件打开；具体 HEIF/HEIC 编码及 TIFF 位深仍取决于当前设备解码器。'),
             FormatCompatibilityService.item('photo-webp-gif-bmp', 'WebP / GIF / BMP',
               FormatCompatibilityService.photoStatus(['webp', 'gif', 'bmp']),
-              '此版本暂不支持普通文件导入，也不支持动画、多页或保留原编码往返编辑。')
+              '可导入当前设备能解码的静态图像；GIF/WebP 动画只读取首帧，不保留原编码往返编辑。')
           ]
         },
         {
@@ -51,7 +51,7 @@ export class FormatCompatibilityService {
             FormatCompatibilityService.item('clipboard-pixels', '系统像素图', 'conditional',
               '系统提供可读取的图片时，保存为 PNG 后编辑；粘贴预览图不等于打开 RAW 原片。'),
             FormatCompatibilityService.item('clipboard-uri', FormatCompatibilityService.labels(CLIPBOARD_RENDERED_IMAGE_EXTENSIONS),
-              'conditional', '取决于当前设备能否读取和解码本地图片。WebP 等格式仍需进一步验证，不等于支持从文件入口打开。')
+              'conditional', '取决于当前设备能否读取和解码本地图片；动画只读取首帧。RAW 原片必须从文件入口打开。')
           ]
         },
         {
@@ -64,9 +64,9 @@ export class FormatCompatibilityService {
               workflowStatus, '图片须可解码并满足素材要求；HEIF、HEIC、TIFF 的不同编码方式及高位深保真仍需验证。'),
             FormatCompatibilityService.item('workflow-webp', 'WebP / GIF / BMP',
               workflowExtensions.indexOf('webp') >= 0 ? workflowStatus : 'unavailable',
-              '此版本不支持把这些格式加入风光工作流。'),
+              '可在当前设备完成解码后加入工作流；动画仅使用首帧，不保留动画时序。'),
             FormatCompatibilityService.item('workflow-share', '多张系统分享', workflowStatus,
-              '多张分享按工作流格式接收；单张分享最终仍执行普通照片的 JPEG / PNG 限制。')
+              '多张分享按工作流格式接收；单张分享执行与图库、文件入口相同的普通照片格式校验。')
           ]
         },
         {
@@ -90,11 +90,13 @@ export class FormatCompatibilityService {
           id: 'raw', title: 'RAW 与相机', note: 'Lumen 不需要安装 Adobe Camera Raw。文件扩展名不能代表相机兼容性已经验证。',
           items: [
             FormatCompatibilityService.item('raw-development', 'RAW 显影', rawStatus,
-              (rawReady && cameras.length > 0 ? '仅支持列表中的相机，并取决于当前设备的处理能力。'
-                : '此版本不支持 RAW 原片。相机兼容性与色彩准确性尚未验证完成。') +
+              (rawReady && cameras.length > 0 ? '已验证列表内的相机；其他机型仍会由 LibRaw 0.22.2 尝试解码。'
+                : rawReady
+                  ? '已启用 LibRaw 0.22.2 真实显影引擎；目前还没有机型完成 Lumen 样片与色彩标定，因此仅标记为“待验证”。'
+                  : '当前安装包未提供 RAW 显影引擎。') +
                 '显影把 RAW 传感器数据转换为图像，再调整颜色与亮度并输出 JPEG 或 PNG；原始 RAW 文件保持不变。'),
             FormatCompatibilityService.item('raw-candidates', FormatCompatibilityService.labels(RAW_CANDIDATE_EXTENSIONS), rawStatus,
-              '这些都属于 RAW 文件。转换为 DNG 不会使当前版本支持该原片。'),
+              '这些是 LibRaw 的候选 RAW 容器；扩展名只代表会进入显影，最终是否可用由相机型号、文件结构和实际解码结果决定。'),
             FormatCompatibilityService.item('raw-cameras', '已验证相机', cameras.length > 0 ? 'conditional' : 'unverified',
               cameras.length > 0 ? '列表仅包含在 Lumen 中完成相机、色彩和设备验证的型号。'
                 : '当前没有已验证相机型号；其他软件支持某台相机，不代表 Lumen 已经支持。')

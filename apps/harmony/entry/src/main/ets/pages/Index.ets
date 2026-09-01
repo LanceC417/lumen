@@ -1564,6 +1564,10 @@ struct Index {
         this.editorDocumentPageBridge()),
       onCancelImport: (): void => this.importPageController.cancelFile(this.importPageBridge()),
       onContinueImport: (): void => this.importPageController.continueWaiting(this.importPageBridge()),
+      onImportImageLayer: (): void => { void this.importPageController.file(this.importPageBridge()); },
+      onAddTextLayer: (): void => this.layerCreationPageController.openText(this.layerCreationPageBridge()),
+      onAddShapeLayer: (): void => this.layerCreationPageController.openShape(this.layerCreationPageBridge()),
+      onAddPixelLayer: (): void => { void this.layerCreationPageController.createBlank(this.layerCreationPageBridge()); },
       onCropFrameChange: (left: number, top: number, right: number, bottom: number): void =>
         this.editorAdjustmentPageController.previewCropMargins(this.chromeState, left, top, right, bottom),
       onCropFrameCommit: (): void => { this.ensureCropDraft(); this.editorAdjustmentPageController.commitCropMargins(this.editorAdjustmentPageBridge()); }
@@ -2259,10 +2263,13 @@ struct Index {
       modalWidth: this.responsiveModalWidth(600),
       sourceLayerName: EditorPageQuery.layerName(this.editorSession, this.editorSession.selectedLayerId),
       selection: this.chromeState.parameterSyncSelection,
+      targets: this.editorLibraryPageController.parameterSyncTargets(this.editorLibraryPageBridge()),
       message: this.chromeState.parameterSyncMessage,
       onClose: (): void => { this.chromeState.showParameterSyncDialog = false; },
       onToggleCategory: (id: LumenParameterSyncCategoryId): void =>
         this.editorLibraryPageController.toggleParameterSyncCategory(this.editorLibraryPageBridge(), id),
+      onToggleTarget: (layerId: string): void =>
+        this.editorLibraryPageController.toggleParameterSyncTarget(this.editorLibraryPageBridge(), layerId),
       onApply: (): void => this.editorLibraryPageController.applyParameterSync(this.editorLibraryPageBridge())
     })
   }

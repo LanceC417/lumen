@@ -38,18 +38,19 @@ function compatibility(debug, overrides = {}) {
 const item = (model, id) => model.sections.flatMap((section) => section.items).find((entry) => entry.id === id);
 
 describe('设置兼容性模型来源于当前真实格式合同', () => {
-  test('普通导入与剪贴板、工作流分开陈述，不把可解码候选提升成公开支持', () => {
+  test('普通导入、剪贴板与工作流按各自的真实解码合同陈述', () => {
     const model = compatibility(true);
     assert.equal(item(model, 'photo-jpeg-png').status, 'available');
-    assert.equal(item(model, 'photo-tiff-heif').status, 'unavailable');
-    assert.equal(item(model, 'photo-webp-gif-bmp').status, 'unavailable');
+    assert.equal(item(model, 'photo-tiff-heif').status, 'conditional');
+    assert.equal(item(model, 'photo-webp-gif-bmp').status, 'conditional');
     assert.equal(item(model, 'clipboard-uri').status, 'conditional');
     assert.match(item(model, 'clipboard-uri').label, /WebP/);
     assert.equal(item(model, 'workflow-input').status, 'conditional');
     assert.match(item(model, 'workflow-input').label, /TIFF/);
     assert.match(item(model, 'workflow-input').label, /HEIF/);
-    assert.doesNotMatch(item(model, 'workflow-input').label, /WebP|DNG/);
-    assert.equal(item(model, 'workflow-webp').status, 'unavailable');
+    assert.match(item(model, 'workflow-input').label, /WebP/);
+    assert.match(item(model, 'workflow-input').label, /DNG/);
+    assert.equal(item(model, 'workflow-webp').status, 'conditional');
   });
 
   test('发行工作流状态来自真实编译可用性边界，不由设置声明覆盖', () => {
@@ -61,15 +62,16 @@ describe('设置兼容性模型来源于当前真实格式合同', () => {
     assert.equal(item(model, 'photo-jpeg-png').status, 'available');
   });
 
-  test('DNG也是未开放RAW，没有虚填机型或要求Adobe插件', () => {
+  test('RAW引擎已开放但没有虚填机型或要求Adobe插件', () => {
     const model = compatibility(true);
-    assert.equal(model.rawReleaseReady, false);
+    assert.equal(model.rawReleaseReady, true);
     assert.deepEqual(model.verifiedCameras, []);
     assert.equal(model.requiresAdobeCameraRaw, false);
     assert.equal(item(model, 'raw-development').status, 'unverified');
-    assert.match(item(model, 'raw-development').detail, /此版本不支持 RAW 原片/);
+    assert.match(item(model, 'raw-development').detail, /LibRaw 0\.22\.2/);
+    assert.match(item(model, 'raw-development').detail, /待验证/);
     assert.match(item(model, 'raw-candidates').label, /DNG/);
-    assert.match(item(model, 'raw-candidates').detail, /DNG 不会/);
+    assert.match(item(model, 'raw-candidates').detail, /扩展名只代表会进入显影/);
     assert.equal(item(model, 'raw-cameras').status, 'unverified');
     assert.equal(item(model, 'export-other').status, 'unavailable');
   });
@@ -127,17 +129,18 @@ describe('兼容性详情中英文来自同一真实模型', () => {
       }
       assert.deepEqual(model, before);
       assert.deepEqual(model.verifiedCameras, []);
-      assert.equal(model.rawReleaseReady, false);
+      assert.equal(model.rawReleaseReady, true);
     }
   });
 
-  test('显影释义不承诺本版已支持RAW，未来完整证据分支同样可翻译', () => {
+  test('显影释义区分引擎可用与机型标定，完整证据分支同样可翻译', () => {
     const development = item(compatibility(false), 'raw-development');
-    assert.match(development.detail, /此版本不支持 RAW 原片/);
+    assert.match(development.detail, /LibRaw 0\.22\.2/);
+    assert.match(development.detail, /还没有机型完成.*标定/);
     assert.match(development.detail, /传感器数据.*颜色与亮度.*JPEG 或 PNG.*原始 RAW 文件保持不变/);
     const english = lumenText(development.detail, 'en');
-    assert.match(english, /does not support original RAW/);
-    assert.match(english, /sensor data.*color and brightness.*JPEG or PNG.*RAW file stays unchanged/);
+    assert.match(english, /real LibRaw 0\.22\.2/);
+    assert.match(english, /sensor data.*color and light.*JPEG or PNG.*RAW file remains unchanged/);
     const futureFixture = compatibility(true, {
       rawReleaseReady: () => true,
       rawReleaseCameraEvidence: () => [{ normalizedMake: 'Fixture', normalizedModel: 'Fixture camera' }]
@@ -161,8 +164,8 @@ describe('兼容性详情中英文来自同一真实模型', () => {
     for (const format of ['JPEG / PNG', 'DNG / RAW / CR3', 'TIFF', 'WebP']) {
       assert.equal(lumenText(format, 'en'), format);
     }
-    assert.equal(lumenText('此版本不支持 RAW 原片，请先显影为 JPEG 或 PNG 后打开。', 'en'),
-      'This version does not support original RAW files. Develop the image as JPEG or PNG before opening it.');
+    assert.equal(lumenText('RAW 原片请使用“从文件打开”；剪贴板只接收系统已解码的图片。', 'en'),
+      'Open original RAW files from Files; Clipboard accepts only system-decoded images.');
   });
 });
 
@@ -172,7 +175,7 @@ function clipboardFixture(mimeType) {
   const ErrorType = load('models/ClipboardImageImportContracts.ets', 'ClipboardImageImportError', {});
   const Subject = load('services/import/ClipboardImageImportService.ets', 'ClipboardImageImportService', {
     pasteboard: { MIMETYPE_TEXT_URI: 'text/uri-list' },
-    isRawCandidateExtension, RAW_DNG_MIME_TYPES, rawReleaseReady, CLIPBOARD_RENDERED_IMAGE_EXTENSIONS,
+    isRawCandidateExtension, RAW_DNG_MIME_TYPES, CLIPBOARD_RENDERED_IMAGE_EXTENSIONS,
     ClipboardImageImportError: ErrorType,
     fileIo: { OpenMode: { READ_ONLY: 1, READ_WRITE: 2, CREATE: 4, TRUNC: 8 },
       openSync: (path, mode) => { opened.push({ path, mode }); return { fd: 123 }; },
@@ -186,13 +189,13 @@ function clipboardFixture(mimeType) {
   return { Subject, opened, closed, copies, get sourcesReleased() { return sourcesReleased; } };
 }
 
-describe('剪贴板最终MIME与扩展名共同执行RAW关闭策略', () => {
+describe('剪贴板最终MIME与扩展名共同把RAW引导到文件入口', () => {
   test('DNG三种MIME配合无后缀、未知后缀或伪jpg，都在复制前拒绝并释放探测资源', async () => {
     for (const mimeType of RAW_DNG_MIME_TYPES) {
       for (const file of ['original', 'original.bin', 'original.jpg', 'original.dng']) {
         const f = clipboardFixture(mimeType);
         await assert.rejects(f.Subject.persistUriImage({ filesDir: '/private-assets' }, `/incoming/${file}`),
-          (error) => error.code === 'INVALID_IMAGE' && /此版本不支持 RAW/.test(error.message));
+          (error) => error.code === 'INVALID_IMAGE' && /从文件打开/.test(error.message));
         assert.equal(f.opened.length, 1); assert.equal(f.opened[0].mode, 1);
         assert.equal(f.closed.length, 1); assert.equal(f.sourcesReleased, 1); assert.equal(f.copies.length, 0);
       }
@@ -202,12 +205,12 @@ describe('剪贴板最终MIME与扩展名共同执行RAW关闭策略', () => {
   test('原片后缀不能被已解码预览MIME洗成照片，普通候选解析不改变', () => {
     const f = clipboardFixture('image/png');
     for (const extension of RAW_CANDIDATE_EXTENSIONS) {
-      assert.throws(() => f.Subject.resolveExtension(extension, 'image/png'), /此版本不支持 RAW/);
+      assert.throws(() => f.Subject.resolveExtension(extension, 'image/png'), /从文件打开/);
     }
     for (const extension of CLIPBOARD_RENDERED_IMAGE_EXTENSIONS) {
       assert.equal(f.Subject.resolveExtension(extension, `image/${extension}`), extension === 'jpeg' ? 'jpg' : extension);
     }
-    assert.throws(() => f.Subject.resolveExtension('jpg', ' IMAGE/X-ADOBE-DNG '), /此版本不支持 RAW/);
+    assert.throws(() => f.Subject.resolveExtension('jpg', ' IMAGE/X-ADOBE-DNG '), /从文件打开/);
     assert.equal(f.Subject.resolveExtension('', 'image/webp'), 'webp');
     assert.equal(f.Subject.resolveExtension('', 'image/png'), 'png');
   });

@@ -4,9 +4,11 @@ import {
   RAW_CANDIDATE_EXTENSIONS
 } from '../raw/RawFormatPolicy.ts';
 
-const RENDERED_IMAGE_EXTENSIONS: readonly string[] = ['jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff'];
+const RENDERED_IMAGE_EXTENSIONS: readonly string[] = [
+  'jpg', 'jpeg', 'png', 'heif', 'heic', 'tif', 'tiff', 'webp', 'bmp', 'gif'
+];
 
-/** 与普通导入共用 RAW 证据门禁；调试工作流不能绕过 RAW 的机型验收。 */
+/** 与普通导入共用 RAW 引擎门禁；相机标定状态仍由设置页如实披露。 */
 export function workflowInputExtensions(): string[] {
   const extensions = RENDERED_IMAGE_EXTENSIONS.slice();
   if (rawReleaseReady()) extensions.push(...RAW_CANDIDATE_EXTENSIONS);

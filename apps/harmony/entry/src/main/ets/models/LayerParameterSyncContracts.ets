@@ -29,3 +29,11 @@ export interface LayerParameterSyncSelection {
   crop: boolean;
   localAdjustments: boolean;
 }
+
+/** 参数同步弹窗中的明确目标；源图层不会混入此列表。 */
+export interface LayerParameterSyncTarget {
+  layerId: string;
+  name: string;
+  selected: boolean;
+  locked: boolean;
+}

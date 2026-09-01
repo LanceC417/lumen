@@ -496,6 +496,15 @@ export class WorkflowPageViewModel {
     ));
   }
 
+  setWorkflowReviewRating(assetId: string, rating: number): void {
+    this.applyWorkflowReviewMutation(WorkflowReviewController.setRating(
+      this.state.workflowReviewAssets,
+      assetId,
+      rating,
+      this.state.workflowReviewReferenceAssetId
+    ));
+  }
+
   chooseWorkflowReference(assetId: string): void {
     this.applyWorkflowReviewMutation(WorkflowReviewController.chooseReference(
       this.state.workflowReviewAssets,

@@ -139,6 +139,7 @@ export struct LumenWorkflowStartDialog {
   onReselect: () => void = () => {};
   onApplyRecommendedGroup: () => void = () => {};
   onToggleAsset: (assetId: string) => void = () => {};
+  onSetRating: (assetId: string, rating: number) => void = () => {};
   onCycleMilkyWayRole: (assetId: string) => void = () => {};
   onChooseReference: (assetId: string) => void = () => {};
   onMoveAsset: (assetId: string, direction: number) => void = () => {};
@@ -326,6 +327,7 @@ export struct LumenWorkflowStartDialog {
                 busy: this.inFlight,
                 onPreview: (assetId: string): void => this.selectPreview(assetId),
                 onToggleIncluded: this.onToggleAsset, onCycleMilkyWayRole: this.onCycleMilkyWayRole,
+                onSetRating: this.onSetRating,
                 onChooseReference: this.onChooseReference, onMove: this.onMoveAsset
               })
             }, (item: LumenWorkflowReviewPresentation): string => item.asset.assetId)

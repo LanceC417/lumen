@@ -40,7 +40,7 @@ export interface ExternalImportRejectionSummary {
 }
 
 const SUPPORTED_RENDERED_IMAGE_EXTENSIONS: readonly string[] = [
-  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic'
+  'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heif', 'heic', 'webp', 'bmp', 'gif'
 ];
 
 /**

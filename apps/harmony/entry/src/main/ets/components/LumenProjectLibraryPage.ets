@@ -85,7 +85,7 @@ struct ProjectLibraryRow {
         }.layoutWeight(1).height(76).padding(0).backgroundColor(Color.Transparent)
           .onClick(() => this.onOpen())
         Button({ type: ButtonType.Normal }) {
-          Text('•••').fontSize(14).fontColor(this.tokens().icon)
+          Text('⋯').fontSize(20).fontColor(this.tokens().icon).textAlign(TextAlign.Center)
         }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText(lumenText('项目操作', this.language))
           .bindMenu(this.projectMenu, { placement: Placement.BottomRight })

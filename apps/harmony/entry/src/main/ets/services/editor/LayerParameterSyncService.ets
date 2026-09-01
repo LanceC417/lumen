@@ -81,6 +81,15 @@ export class LayerParameterSyncService {
       : LayerParameterSyncService.copySelection(session.document.lastParameterSyncSelection);
   }
 
+  /** 只返回源图层同级的照片/调整图层；最终是否锁定由调用方显式展示。 */
+  static siblingTargetIds(session: EditorSession, sourceLayerId: string): string[] {
+    const sourceIndex = LayerParameterSyncService.findLayerIndex(session.document.layers, sourceLayerId);
+    return sourceIndex < 0 ? [] : LayerParameterSyncService.collectSiblingTargetIds(
+      session.document.layers,
+      session.document.layers[sourceIndex]
+    );
+  }
+
   static synchronizeSameGroup(
     session: EditorSession,
     sourceLayerId: string,

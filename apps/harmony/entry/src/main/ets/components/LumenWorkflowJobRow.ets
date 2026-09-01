@@ -119,7 +119,7 @@ export struct LumenWorkflowJobRow {
       if (this.menuItems.length > 0 && !this.deliveryBusy && this.job.status !== 'running' &&
         this.job.status !== 'queued' && this.job.status !== 'validating' &&
         this.job.status !== 'pause-requested' && this.job.status !== 'cancel-requested') {
-        Button('•••')
+        Button('⋯')
           .width(44)
           .height(44)
           .padding(0)

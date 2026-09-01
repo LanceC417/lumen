@@ -72,7 +72,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'slider commits must not create a cancel-and-restart TaskPool backlog');
   assert.match(previewRequest, /resolveAdjustmentRenderProfile\(bridge\.getDeviceType\(\), 'settled'\)/,
     'settled preview timing must come from the shared render policy');
-  assert.match(renderPolicy, /device === 'pad' \? 1440 : 2560/,
+  assert.match(renderPolicy, /device === 'pad' \? 2048 : 3072/,
     'Pad final frames must match the visible canvas while keeping TaskPool latency bounded');
 
   const previewRenderer = methodBody(
@@ -92,7 +92,7 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'dragging must use the latest draft bridge and the bounded interactive frame');
   assert.match(geometryPreviewRequest, /}, profile\.debounceMs\);/,
     'geometry work must be coalesced instead of starting for every slider sample');
-  assert.match(renderPolicy, /device === 'pad' \? 480 : 720/,
+  assert.match(renderPolicy, /device === 'pad' \? 768 : 960/,
     'true tone and optical drafts must stay within the Pad interactive latency budget');
   assert.match(geometryPreviewRequest, /pendingInteractive = true/,
     'geometry input arriving during an active preview must retain only the latest frame');
@@ -130,8 +130,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'private async renderCanvas',
     'private async renderAdjustment'
   );
-  assert.match(compositeRenderer, /bridge\.getDeviceType\(\) === 'pad' \? 540 : 900/,
-    'Pad composite previews must use the reduced interactive resolution');
+  assert.match(compositeRenderer, /bridge\.getDeviceType\(\) === 'pad' \? 1200 : 1600/,
+    'Pad composite previews must remain visibly sharp without using export resolution');
 
   const adjustmentPreviewService = source(
     '../entry/src/main/ets/services/render/AdjustmentPreviewService.ets'

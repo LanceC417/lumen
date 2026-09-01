@@ -4,7 +4,8 @@ import { CubeLutDescriptor, LayerLutSettings } from '../models/CubeLut';
 import { EditorSession } from '../models/EditorSession';
 import {
   LayerParameterSyncOptions,
-  LayerParameterSyncSelection
+  LayerParameterSyncSelection,
+  LayerParameterSyncTarget
 } from '../models/LayerParameterSyncContracts';
 import { AdjustmentPresetRepositoryService } from '../services/editor/AdjustmentPresetRepositoryService';
 import { CubeLutRepositoryService } from '../services/editor/CubeLutRepositoryService';
@@ -248,8 +249,46 @@ export class EditorLibraryPageController {
       return;
     }
     bridge.state.parameterSyncSelection = LayerParameterSyncService.selectionForSession(session);
-    bridge.state.parameterSyncMessage = '';
+    bridge.state.parameterSyncTargetLayerIds = [];
+    const targetIds = LayerParameterSyncService.siblingTargetIds(session, session.selectedLayerId);
+    for (let index = 0; index < targetIds.length; index += 1) {
+      const target = EditorPageQuery.layer(session, targetIds[index]);
+      if (target !== undefined && !target.locked) bridge.state.parameterSyncTargetLayerIds.push(target.id);
+    }
+    bridge.state.parameterSyncMessage = targetIds.length === 0 ? '当前图层同组内没有其他照片' : '';
     bridge.state.showParameterSyncDialog = true;
+  }
+
+  parameterSyncTargets(bridge: EditorLibraryPageBridge): LayerParameterSyncTarget[] {
+    const session = bridge.getSession();
+    const ids = LayerParameterSyncService.siblingTargetIds(session, session.selectedLayerId);
+    const selectedIds = bridge.state.parameterSyncTargetLayerIds === undefined
+      ? ids : bridge.state.parameterSyncTargetLayerIds;
+    const result: LayerParameterSyncTarget[] = [];
+    for (let index = 0; index < ids.length; index += 1) {
+      const layer = EditorPageQuery.layer(session, ids[index]);
+      if (layer === undefined) continue;
+      result.push({
+        layerId: layer.id,
+        name: layer.name,
+        selected: selectedIds.indexOf(layer.id) >= 0,
+        locked: layer.locked
+      });
+    }
+    return result;
+  }
+
+  toggleParameterSyncTarget(bridge: EditorLibraryPageBridge, layerId: string): void {
+    const target = EditorPageQuery.layer(bridge.getSession(), layerId);
+    if (target === undefined || target.locked) return;
+    const next = bridge.state.parameterSyncTargetLayerIds === undefined
+      ? LayerParameterSyncService.siblingTargetIds(bridge.getSession(), bridge.getSession().selectedLayerId)
+      : bridge.state.parameterSyncTargetLayerIds.slice();
+    const index = next.indexOf(layerId);
+    if (index >= 0) next.splice(index, 1);
+    else next.push(layerId);
+    bridge.state.parameterSyncTargetLayerIds = next;
+    bridge.state.parameterSyncMessage = '';
   }
 
   toggleParameterSyncCategory(bridge: EditorLibraryPageBridge, name: string): void {
@@ -301,10 +340,17 @@ export class EditorLibraryPageController {
         localAdjustments: selection.localAdjustments
       };
       const session = bridge.getSession();
+      const targetLayerIds = bridge.state.parameterSyncTargetLayerIds === undefined
+        ? LayerParameterSyncService.siblingTargetIds(session, session.selectedLayerId)
+        : bridge.state.parameterSyncTargetLayerIds;
+      if (targetLayerIds.length === 0) {
+        bridge.state.parameterSyncMessage = '请至少选择一张目标照片';
+        return;
+      }
       const result = LayerParameterSyncService.synchronizeSameGroup(
         session,
         session.selectedLayerId,
-        undefined,
+        targetLayerIds,
         options
       );
       if (result.session !== session) {
@@ -315,8 +361,8 @@ export class EditorLibraryPageController {
         bridge.requestPreview(0);
       }
       bridge.state.parameterSyncMessage = result.appliedLayerIds.length === 0
-        ? '同组没有需要更新的可编辑图层'
-        : `已同步 ${result.appliedLayerIds.length} 个同组图层`;
+        ? '所选照片没有需要更新的参数'
+        : `已同步到 ${result.appliedLayerIds.length} 张照片`;
       if (result.skippedTargets.length > 0) {
         bridge.state.parameterSyncMessage += `，跳过 ${result.skippedTargets.length} 个`;
         const versionSkip = result.skippedTargets.find((item: LayerParameterSyncSkippedTarget): boolean =>

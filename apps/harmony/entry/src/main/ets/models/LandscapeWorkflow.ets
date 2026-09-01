@@ -101,6 +101,8 @@ export interface WorkflowAsset {
   rawDevelopedBitsPerChannel?: number;
   state: WorkflowAssetState;
   included: boolean;
+  /** 用户手工筛片星级，0 表示未评分；质量分析分数不能替代创作者的审美选择。 */
+  userRating?: number;
   /** 仅银河工作流读取；独立地景帧可标为 ground，纯星空帧可标为 sky。 */
   milkyWayRole?: MilkyWayAssetRole;
   qualityAnalysis?: WorkflowAssetQualityAnalysis;

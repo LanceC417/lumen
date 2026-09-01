@@ -97,7 +97,7 @@ describe('raster adjustment coordinator runtime', () => {
     f.subject.requestInteractiveAdjustment(f.bridge(() => session(0)));
     f.nextTimer();
     assert.equal(f.calls.length, 1);
-    assert.equal(f.calls[0].longestEdge, 480);
+    assert.equal(f.calls[0].longestEdge, 768);
     await f.complete(f.calls[0]);
     assert.equal(f.published.length, 1);
     assert.equal(f.published[0].result.usedOriginalSource, true);
@@ -128,7 +128,7 @@ describe('raster adjustment coordinator runtime', () => {
     assert.equal(f.published.length, 0, 'the old draft must not be published after release');
     f.nextTimer();
     assert.equal(f.calls[1].layer.contrast, 55);
-    assert.equal(f.calls[1].longestEdge, 1440);
+    assert.equal(f.calls[1].longestEdge, 2048);
     await f.complete(f.calls[1]);
     assert.equal(f.published.length, 1);
     assert.equal(JSON.parse(f.published[0].signature).contrast, 55);
@@ -144,7 +144,7 @@ describe('raster adjustment coordinator runtime', () => {
     f.subject.requestFastThenFinalAdjustment(f.bridge(() => session(60)));
     const fast = f.calls[1];
     assert.equal(old.token.cancelled, true);
-    assert.equal(fast.longestEdge, 480);
+    assert.equal(fast.longestEdge, 768);
     await f.complete(old);
     assert.equal(f.published.length, 0);
     assert.equal(f.subject.pendingFinal, true, 'old finally does not own the new pending final');
@@ -153,7 +153,7 @@ describe('raster adjustment coordinator runtime', () => {
     await f.complete(fast);
     assert.equal(f.published.length, 1);
     f.nextTimer();
-    assert.equal(f.calls[2].longestEdge, 1440);
+    assert.equal(f.calls[2].longestEdge, 2048);
     assert.equal(f.calls[2].layer.contrast, 60);
     await f.complete(f.calls[2]);
     assert.equal(f.published.length, 2);
@@ -235,7 +235,7 @@ describe('raster adjustment coordinator runtime', () => {
     assert.equal(f.discarded.length, 1);
     f.nextTimer();
     assert.equal(f.calls[1].layer.contrast, 50);
-    assert.equal(f.calls[1].longestEdge, 1440);
+    assert.equal(f.calls[1].longestEdge, 2048);
     await f.complete(f.calls[1]);
     assert.equal(f.published.length, 1);
     assert.equal(JSON.parse(f.published[0].signature).contrast, 50);

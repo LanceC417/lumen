@@ -43,6 +43,7 @@ export class WorkflowReviewController {
     if (asset.rawDevelopedBitsPerChannel !== undefined) {
       copy.rawDevelopedBitsPerChannel = asset.rawDevelopedBitsPerChannel;
     }
+    if (asset.userRating !== undefined) copy.userRating = asset.userRating;
     if (asset.milkyWayRole !== undefined) copy.milkyWayRole = asset.milkyWayRole;
     if (asset.qualityAnalysis !== undefined) copy.qualityAnalysis = asset.qualityAnalysis;
     if (asset.captureMetadata !== undefined) copy.captureMetadata = asset.captureMetadata;
@@ -90,6 +91,24 @@ export class WorkflowReviewController {
       referenceAssetId: excludedReference ? bestWorkflowReviewReferenceId(next, includedIds) : referenceAssetId,
       message: ''
     };
+  }
+
+  /** 星级只记录用户选择，不自动排除素材，也不篡改自动质量分析结果。 */
+  static setRating(assets: WorkflowAsset[], assetId: string, rating: number,
+    referenceAssetId: string): WorkflowReviewMutation {
+    const next = WorkflowReviewController.copyAssets(assets);
+    const normalized = Math.max(0, Math.min(5, Math.round(rating)));
+    for (let index = 0; index < next.length; index += 1) {
+      if (next[index].assetId !== assetId) continue;
+      next[index].userRating = next[index].userRating === normalized ? 0 : normalized;
+      return {
+        assets: next,
+        referenceAssetId,
+        message: next[index].userRating === 0 ? `已清除 ${next[index].displayName} 的评分` :
+          `${next[index].displayName}：${next[index].userRating} 星`
+      };
+    }
+    return { assets, referenceAssetId, message: '' };
   }
 
   static chooseReference(assets: WorkflowAsset[], assetId: string, milkyWay: boolean,

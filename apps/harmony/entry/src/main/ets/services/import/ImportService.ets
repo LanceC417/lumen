@@ -92,7 +92,7 @@ export class ImportService {
 
     const extension = ImportService.parseExtension(ImportService.parseFileName(result[0]));
     if (!isReleasePhotoExtension(extension)) {
-      throw new Error('当前版本只支持 JPEG 或 PNG 照片');
+      throw new Error('不支持此图片格式；可打开 JPEG、PNG、TIFF、HEIF/HEIC、WebP、BMP 或静态 GIF');
     }
 
     return ImportService.createAsset(context, '文件', result[0], false, onStage, isCancelled);
@@ -121,8 +121,10 @@ export class ImportService {
    * 再复用与文件 Picker 相同的真实沙箱复制和图片探测链路。
    */
   static async importExternalUri(context: common.Context, uri: string): Promise<ImportedAsset> {
-    if (!isSupportedExternalShareUri(uri) || !isReleasePhotoExtension(externalShareExtension(uri))) {
-      throw new Error('当前版本只接受分享的 JPEG 或 PNG 照片');
+    const extension = externalShareExtension(uri);
+    if (!isSupportedExternalShareUri(uri) ||
+      (!isReleasePhotoExtension(extension) && !isRawCandidateExtension(extension))) {
+      throw new Error('分享内容不是 Lumen 可打开的图片或 RAW 文件');
     }
     return ImportService.createAsset(context, '文件', uri, false);
   }
@@ -246,7 +248,7 @@ export class ImportService {
     // 必须在读取、复制和预览解码之前拦截，图库入口与文件入口不能绕过同一能力限制。
     if (isRawCandidate && !rawReleaseReady()) throw new Error(RAW_UNAVAILABLE_MESSAGE);
     if (!isRawCandidate && !isReleasePhotoExtension(extension)) {
-      throw new Error(`“${fileName}”不是当前版本支持的 JPEG 或 PNG 照片`);
+      throw new Error(`“${fileName}”不是 Lumen 支持的图片或 RAW 文件`);
     }
     ImportService.publishStage(onStage, '正在读取文件');
     ImportService.assertNotCancelled(isCancelled);
@@ -260,7 +262,11 @@ export class ImportService {
     }
     ImportService.publishStage(onStage, '正在解析图像');
     ImportService.assertNotCancelled(isCancelled);
-    const dimensions = await ImportService.readDimensions(uri);
+    // 相机 RAW 不能先交给系统 ImageKit 探测，否则 CR3/NEF 等即使 LibRaw 可解码也会
+    // 被系统图片解码器提前误拒。RAW 的真实尺寸、方向与预览统一由后续 LibRaw 显影取得。
+    const dimensions: ImportImageDimensions = isRawCandidate
+      ? { width: 0, height: 0, orientation: 1 }
+      : await ImportService.readDimensions(uri);
     if (!isRawCandidate && (dimensions.width <= 0 || dimensions.height <= 0)) {
       throw new Error(`“${fileName}”无法被当前设备的图片解码器打开`);
     }

@@ -59,7 +59,7 @@ describe('tablet-only runtime input and import boundaries', () => {
   test('project actions retain a 44vp touch target around the smaller 26vp glyph', () => {
     const home = source('components/LumenHomeComponents.ets');
     const project = home.slice(home.indexOf('export struct LumenHomeProjectTile'), home.indexOf('export struct LumenWorkflowCard'));
-    assert.match(project, /Text\('•••'\)\.fontSize\(12\)/);
+    assert.match(project, /Text\('⋯'\)\.fontSize\(22\)/);
     assert.match(project, /\.width\(26\)\.height\(26\)/);
     assert.match(project, /\.width\(44\)\s*\.height\(44\)/);
     assert.match(project, /\.bindMenu\(this\.projectMenu/);
@@ -122,17 +122,17 @@ describe('tablet-only runtime input and import boundaries', () => {
     return { ImportService, calls };
   }
 
-  test('gallery RAW is rejected by the same central policy before I/O, preview or project creation', async () => {
-    assert.equal(rawReleaseReady(), false, 'no camera evidence must not be fabricated to enable the button');
-    for (const uri of ['datashare:///Photo/DSC_001.DNG', 'datashare:///Photo/DSC_001.CR3?original=true', 'file:///DSC_001.NEF']) {
+  test('RAW uses the file engine path without asking ImageKit to decode the original first', async () => {
+    assert.equal(rawReleaseReady(), true);
+    for (const uri of ['file:///DSC_001.DNG', 'file:///DSC_001.CR3', 'file:///DSC_001.NEF']) {
       const { ImportService, calls } = imports(uri);
-      await assert.rejects(ImportService.pickFromPhotoLibrary({}), /RAW 显影暂未开放/);
-      assert.deepEqual(calls, ['gallery']);
-      calls.length = 0;
-      await assert.rejects(ImportService.createAsset({}, '文件', uri, true), /RAW 显影暂未开放/);
-      assert.deepEqual(calls, []);
-      await assert.rejects(ImportService.pickRawFromFile({}), /RAW 显影暂未开放/);
-      assert.deepEqual(calls, [], 'disabled RAW must not open a misleading file picker');
+      const asset = await ImportService.pickRawFromFile({});
+      assert.equal(asset.isRawCandidate, true);
+      assert.equal(asset.displayUri, undefined, 'LibRaw preview is produced by the next RAW preparation stage');
+      assert.deepEqual(calls, ['file', 'stat', 'space', 'copy']);
+      assert.equal(calls.includes('signature'), false);
+      assert.equal(calls.includes('dimensions'), false);
+      assert.equal(calls.includes('preview'), false);
     }
   });
 

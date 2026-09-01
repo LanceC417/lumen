@@ -2,7 +2,7 @@ import { lumenText } from '../constants/LumenI18n';
 import { LUMEN_METRICS, LumenThemeTokens, resolveLumenTheme } from '../constants/LumenTheme';
 import { AdjustmentPreset } from '../models/AdjustmentPreset';
 import { CubeLutDescriptor } from '../models/CubeLut';
-import { LayerParameterSyncSelection } from '../models/LayerParameterSyncContracts';
+import { LayerParameterSyncSelection, LayerParameterSyncTarget } from '../models/LayerParameterSyncContracts';
 import { LumenIcon } from './LumenIcon';
 import { LumenGhostButton, LumenPrimaryButton } from './LumenControls';
 
@@ -139,7 +139,7 @@ export struct LumenLutLibraryDialog {
           Column({ space: 3 }) {
             Text(lumenText('3D LUT', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
-            Text(lumenText('导入标准 .cube 文件；预览与全分辨率导出使用同一套三线性渲染。', this.language))
+            Text(lumenText('包含 Lumen 内置风格；可导入 Adobe、DaVinci Resolve 等应用导出的常见 3D .cube（暂不支持 1D 或复合 Shaper LUT）。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -155,7 +155,7 @@ export struct LumenLutLibraryDialog {
           if (this.luts.length === 0) {
             Column({ space: 8 }) {
               LumenIcon({ name: 'magic', iconSize: 28, color: this.tokens().icon })
-              Text(lumenText('本地还没有 LUT', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
+              Text(lumenText('LUT 库初始化失败', this.language)).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textSecondary)
               Text(lumenText('导入后会保存在本机，并可用于任意项目。', this.language))
                 .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
             }.justifyContent(FlexAlign.Center).width('100%').height(180)
@@ -218,13 +218,23 @@ export struct LumenParameterSyncDialog {
     exposure: true, whiteBalance: true, tone: true, color: true, toneCurve: true, hsl: true,
     landscapeDetail: true, lut: true, lens: false, perspective: false, crop: false, localAdjustments: false
   };
+  @Prop targets: LayerParameterSyncTarget[] = [];
   @Prop message: string = '';
   onClose: () => void = (): void => {};
   onToggleCategory: (id: LumenParameterSyncCategoryId) => void =
     (_id: LumenParameterSyncCategoryId): void => {};
+  onToggleTarget: (layerId: string) => void = (_layerId: string): void => {};
   onApply: () => void = (): void => {};
 
   private tokens(): LumenThemeTokens { return resolveLumenTheme(this.isDarkMode); }
+
+  private selectedTargetCount(): number {
+    let count = 0;
+    for (let index = 0; index < this.targets.length; index += 1) {
+      if (this.targets[index].selected && !this.targets[index].locked) count += 1;
+    }
+    return count;
+  }
 
   @Builder
   private category(label: string, id: LumenParameterSyncCategoryId, selected: boolean) {
@@ -241,10 +251,10 @@ export struct LumenParameterSyncDialog {
       Column() {
         Row() {
           Column({ space: 3 }) {
-            Text(lumenText('同步同组参数', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
+            Text(lumenText('批量同步参数', this.language)).fontSize(LUMEN_METRICS.fontXl).fontWeight(FontWeight.Medium)
               .fontColor(this.tokens().textPrimary)
             Text(`${lumenText('参数来源', this.language)}: ${this.sourceLayerName}\n${
-              lumenText('同步到同一组内的可编辑照片。', this.language)}`)
+              lumenText('先确认来源，再明确选择需要套用参数的目标照片。', this.language)}`)
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
           }.alignItems(HorizontalAlign.Start)
           Blank()
@@ -253,6 +263,37 @@ export struct LumenParameterSyncDialog {
         .width('100%').padding({ left: 20, right: 20, top: 16, bottom: 14 })
         .border({ width: { bottom: 1 }, color: this.tokens().divider })
         Column({ space: 12 }) {
+          Text(`${lumenText('目标照片', this.language)} · ${this.selectedTargetCount()} / ${this.targets.length}`)
+            .width('100%').fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+            .fontColor(this.tokens().textPrimary)
+          if (this.targets.length === 0) {
+            Text(lumenText('当前图层同组内没有其他照片', this.language)).width('100%')
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+              .padding(12).borderRadius(10).backgroundColor(this.tokens().panelMuted)
+          } else {
+            Scroll() {
+              Column({ space: 6 }) {
+                ForEach(this.targets, (target: LayerParameterSyncTarget) => {
+                  Button({ type: ButtonType.Normal, stateEffect: true }) {
+                    Row({ space: 10 }) {
+                      Text(target.selected ? '✓' : '').width(28).height(28).textAlign(TextAlign.Center)
+                        .fontColor(target.selected ? this.tokens().accentText : this.tokens().textTertiary)
+                        .backgroundColor(target.selected ? this.tokens().accent : this.tokens().control)
+                        .borderRadius(7)
+                      Text(target.name).layoutWeight(1).fontSize(LUMEN_METRICS.fontSm)
+                        .fontColor(target.locked ? this.tokens().textDisabled : this.tokens().textPrimary)
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                      if (target.locked) {
+                        Text(lumenText('已锁定', this.language)).fontSize(10).fontColor(this.tokens().textTertiary)
+                      }
+                    }.width('100%')
+                  }.width('100%').height(44).padding({ left: 8, right: 10 }).borderRadius(10)
+                    .backgroundColor(target.selected ? this.tokens().layerRowActive : this.tokens().panelMuted)
+                    .enabled(!target.locked).onClick(() => this.onToggleTarget(target.layerId))
+                }, (target: LayerParameterSyncTarget): string => `${target.layerId}-${target.selected}-${target.locked}`)
+              }.width('100%')
+            }.width('100%').height(Math.min(176, this.targets.length * 50)).scrollBar(BarState.Auto)
+          }
           Text(lumenText('同步范围', this.language)).width('100%').fontSize(LUMEN_METRICS.fontSm)
             .fontWeight(FontWeight.Medium).fontColor(this.tokens().textPrimary)
           Flex({ wrap: FlexWrap.Wrap }) {
@@ -275,7 +316,7 @@ export struct LumenParameterSyncDialog {
               .padding(10).borderRadius(10).backgroundColor(this.tokens().warningBg)
           }
           LumenPrimaryButton({
-            isDarkMode: this.isDarkMode, label: '同步到同组照片', isEnabled: true,
+            isDarkMode: this.isDarkMode, label: '同步到所选照片', isEnabled: this.selectedTargetCount() > 0,
             action: (): void => this.onApply()
           })
           if (this.message !== '') {

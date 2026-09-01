@@ -21,6 +21,18 @@ const LUT_FILE_SUFFIX: string = '.lumen-lut.json';
 const MAX_CUBE_SOURCE_BYTES: number = 32 * 1024 * 1024;
 const MAX_NORMALIZED_BYTES: number = 64 * 1024 * 1024;
 
+interface BuiltInCubeLutSpec {
+  id: string;
+  name: string;
+  style: string;
+}
+
+const BUILT_IN_CUBE_LUTS: BuiltInCubeLutSpec[] = [
+  { id: 'builtin-landscape-natural-v1', name: 'Lumen · 自然风光', style: 'natural' },
+  { id: 'builtin-golden-hour-v1', name: 'Lumen · 金色时刻', style: 'golden-hour' },
+  { id: 'builtin-blue-hour-v1', name: 'Lumen · 蓝调时刻', style: 'blue-hour' }
+];
+
 /** 真实 .cube 导入与本地库：源文件只读，校验后写入不可变的规范化 LUT 文档。 */
 export class CubeLutRepositoryService {
   static importFromUri(
@@ -84,6 +96,7 @@ export class CubeLutRepositoryService {
 
   static list(context: common.Context): CubeLutDescriptor[] {
     CubeLutRepositoryService.ensureDirectory(context);
+    CubeLutRepositoryService.ensureBuiltInLuts(context);
     const directory = CubeLutRepositoryService.directory(context);
     const names = fileIo.listFileSync(directory);
     const result: CubeLutDescriptor[] = [];
@@ -117,6 +130,9 @@ export class CubeLutRepositoryService {
     const path = CubeLutRepositoryService.pathForId(context, CubeLutRepositoryService.assertSafeId(lutId));
     if (!fileIo.accessSync(path)) {
       return false;
+    }
+    if (CubeLutRepositoryService.loadDocument(path).builtIn === true) {
+      throw new Error('Lumen 内置 LUT 不能删除');
     }
     fileIo.unlinkSync(path);
     return !fileIo.accessSync(path);
@@ -235,8 +251,96 @@ export class CubeLutRepositoryService {
       fingerprint: document.fingerprint,
       lutUri: path,
       createdAt: document.createdAt,
-      updatedAt: document.updatedAt
+      updatedAt: document.updatedAt,
+      builtIn: document.builtIn === true
     };
+  }
+
+  /**
+   * 首次打开 LUT 库时生成随应用交付的原创 sRGB LUT。内置项和外部 .cube 共用校验、
+   * 指纹与三线性渲染链路，避免界面出现没有实际文件的“预设占位”。
+   */
+  private static ensureBuiltInLuts(context: common.Context): void {
+    for (let index = 0; index < BUILT_IN_CUBE_LUTS.length; index += 1) {
+      const spec = BUILT_IN_CUBE_LUTS[index];
+      const path = CubeLutRepositoryService.pathForId(context, spec.id);
+      try {
+        const existing = CubeLutRepositoryService.loadDocument(path);
+        if (existing.id === spec.id && existing.builtIn === true) {
+          continue;
+        }
+      } catch (_error) {
+        // 首次安装尚无内置文档，或旧文件已损坏；下方用受校验的确定性数据重建。
+      }
+      const mathData: CubeLutMathData = {
+        title: spec.name,
+        size: 17,
+        domainMinimum: [0, 0, 0],
+        domainMaximum: [1, 1, 1],
+        data: CubeLutRepositoryService.createBuiltInData(spec.style, 17),
+        colorSpaceHint: 'sRGB'
+      };
+      assertValidCubeLutData(mathData);
+      const timestamp = '2026-09-01T00:00:00.000Z';
+      const document: CubeLutDocument = {
+        kind: LUMEN_CUBE_LUT_KIND,
+        schemaVersion: LUMEN_CUBE_LUT_SCHEMA_VERSION,
+        id: spec.id,
+        name: spec.name,
+        title: spec.name,
+        sourceFileName: `${spec.id}.cube`,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        size: mathData.size,
+        domainMinimum: mathData.domainMinimum,
+        domainMaximum: mathData.domainMaximum,
+        data: mathData.data,
+        inputColorSpace: 'sRGB',
+        fingerprint: cubeLutFingerprint(mathData),
+        builtIn: true
+      };
+      CubeLutRepositoryService.atomicWrite(path, JSON.stringify(document));
+    }
+  }
+
+  /** .cube 约定 R 最快、G 次之、B 最慢；这里只生成 LUT 能完整表达的全局 RGB 映射。 */
+  private static createBuiltInData(style: string, size: number): number[] {
+    const data: number[] = [];
+    for (let blueIndex = 0; blueIndex < size; blueIndex += 1) {
+      for (let greenIndex = 0; greenIndex < size; greenIndex += 1) {
+        for (let redIndex = 0; redIndex < size; redIndex += 1) {
+          const red = redIndex / (size - 1);
+          const green = greenIndex / (size - 1);
+          const blue = blueIndex / (size - 1);
+          const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+          let saturation = 1.05;
+          let redOffset = 0;
+          let greenOffset = 0;
+          let blueOffset = 0;
+          if (style === 'golden-hour') {
+            saturation = 1.07;
+            redOffset = 0.032 * (0.35 + luminance);
+            greenOffset = 0.010 * luminance;
+            blueOffset = -0.038 * luminance;
+          } else if (style === 'blue-hour') {
+            saturation = 1.04;
+            redOffset = -0.018 * (1 - luminance);
+            greenOffset = 0.004 * (1 - luminance);
+            blueOffset = 0.034 * (1 - luminance);
+          }
+          data.push(
+            CubeLutRepositoryService.clamp01(luminance + (red - luminance) * saturation + redOffset),
+            CubeLutRepositoryService.clamp01(luminance + (green - luminance) * saturation + greenOffset),
+            CubeLutRepositoryService.clamp01(luminance + (blue - luminance) * saturation + blueOffset)
+          );
+        }
+      }
+    }
+    return data;
+  }
+
+  private static clamp01(value: number): number {
+    return Math.max(0, Math.min(1, value));
   }
 
   private static normalizeSourceFileName(fileName: string, uri: string): string {
@@ -307,7 +411,9 @@ export class CubeLutRepositoryService {
   }
 
   private static assertSafeId(id: string): string {
-    if (!/^lut-[A-Za-z0-9._-]{1,120}$/.test(id)) {
+    // 用户导入项以 lut- 开头；随包内置项使用固定 builtin- ID。
+    // 两类均只允许安全字符，避免通过 ID 越过本地 LUT 目录。
+    if (!/^(?:lut|builtin)-[A-Za-z0-9._-]{1,120}$/.test(id)) {
       throw new Error('LUT ID 无效');
     }
     return id;

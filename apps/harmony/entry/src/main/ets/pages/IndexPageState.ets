@@ -303,6 +303,7 @@ export class EditorChromePageState {
   lutBusy: boolean = false;
   showParameterSyncDialog: boolean = false;
   parameterSyncSelection: LayerParameterSyncSelection = LayerParameterSyncService.defaultSelection();
+  parameterSyncTargetLayerIds: string[] = [];
   parameterSyncMessage: string = '';
   layerMoveBlockedByStylus: boolean = false;
   desktopInputHintVisible: boolean = false;

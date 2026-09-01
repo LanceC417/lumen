@@ -74,11 +74,13 @@ describe('风光选材与复核工作台展示', () => {
     assert.match(row, /this\.onMove\(this\.asset\.assetId, 1\)/);
     assert.match(row, /onPreview/);
     assert.doesNotMatch(source('LumenWorkflowStageBar'), /\.onClick\(/);
+    assert.match(row, /onSetRating/);
+    assert.match(row, /\.width\(44\)\.height\(44\)/);
   });
 
   test('失败与取消任务的更多菜单不局限于成功分支', () => {
     const row = source('LumenWorkflowJobRow');
-    const menuIndex = row.indexOf("Button('•••')");
+    const menuIndex = row.indexOf("Button('⋯')");
     const resumeIndex = row.indexOf('else if (this.canResume)');
     assert.ok(menuIndex > resumeIndex);
     assert.match(row, /this\.menuItems\.length > 0/);
