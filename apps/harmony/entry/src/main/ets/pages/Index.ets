@@ -1622,7 +1622,8 @@ struct Index {
         onAction: (id: LumenEditorDockActionId): void => this.handleEditorDockAction(id),
         onToggleInspector: (): void => { this.chromeState.editorInspectorVisible = true; }
       })
-      if (this.chromeState.editorChromeVisible || this.chromeState.desktopInputHintVisible) {
+      if ((this.chromeState.editorChromeVisible || this.chromeState.desktopInputHintVisible) &&
+        this.chromeState.editorStatusMessage.trim() !== '') {
         LumenEditorFloatingStatus({
           isDarkMode: this.isDarkMode,
           message: this.chromeState.editorStatusMessage,
@@ -1881,6 +1882,7 @@ struct Index {
             if (this.chromeState.editorDockGroup === 'adjust') {
               LumenEditorAdjustmentToolsPanel({ isDarkMode: this.isDarkMode, hasRawSource: EditorPageQuery.hasRawSource(
                 this.editorSession, this.projectState.hasImportedAsset, this.projectState.importedAsset.isRawCandidate),
+                canSyncParameters: this.editorLibraryPageController.canSynchronizeParameters(this.editorLibraryPageBridge()),
                 onOpenPresets: (): void => this.editorLibraryPageController.openPresets(this.editorLibraryPageBridge()),
                 onOpenLut: (): void => this.editorLibraryPageController.openLutLibrary(this.editorLibraryPageBridge()), onOpenSync: (): void =>
                   this.editorLibraryPageController.openParameterSync(this.editorLibraryPageBridge()),

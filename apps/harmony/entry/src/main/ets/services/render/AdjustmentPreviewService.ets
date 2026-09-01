@@ -241,7 +241,8 @@ export class AdjustmentPreviewService {
       priorityCenterX: 0.5,
       priorityCenterY: 0.5,
       tileSize: 128
-    }
+    },
+    preferPixelMap: boolean = false
   ): Promise<AdjustmentPreviewResult> {
     AdjustmentPreviewService.validateRequest(layer, targetLongestEdge, token);
     const request = AdjustmentPreviewService.registerRequest(layer.id, token.version);
@@ -327,9 +328,29 @@ export class AdjustmentPreviewService {
         pixels, previewWidth, previewHeight
       );
       AdjustmentPreviewService.assertCurrent(layer.id, request, token);
+      if (preferPixelMap) {
+        // 高频预览直接把已完成的 PixelMap 交给常驻 Image。省掉 PNG 编码、文件写入和
+        // 随后的图片解码，Native 调色完成后即可上屏；最终稳定帧仍写 PNG，便于长期持有。
+        const resultPixelMap = createdPixelMap;
+        createdPixelMap = undefined;
+        return {
+          // 高频 PixelMap 自身就是画面来源。URI 仅作为生命周期身份，必须保持为
+          // 原始素材 URI；否则 RAW 使用 displayAssetUri 时，丢弃过期帧会把显示代理
+          // 误认为临时预览文件并删除。
+          uri: layer.assetUri,
+          pixelMap: resultPixelMap,
+          frameKey: `pixelmap-${request.requestId}`,
+          width: previewWidth,
+          height: previewHeight,
+          sourceUri: layer.assetUri,
+          layerId: layer.id,
+          version: token.version,
+          usedOriginalSource: false,
+          histogram: publishedHistogram
+        };
+      }
       // Native PixelMap passed through nested @Prop objects is not a reliable ArkUI image source on
-      // every HarmonyOS build. Publish a completed PNG URI so the exact frame never falls back to the
-      // uncropped display proxy and stretch the full photograph into the crop bounds.
+      // every HarmonyOS build；因此最终稳定帧仍发布完整 PNG URI，避免页面恢复后引用临时对象。
       createdPreviewUri = await AdjustmentPreviewService.writePreviewPng(
         context, createdPixelMap, layer.id, request.requestId
       );

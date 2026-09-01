@@ -263,7 +263,8 @@ export class ProjectPageState {
 
 @Observed
 export class EditorChromePageState {
-  editorStatusMessage: string = '编辑器已就绪';
+  // 默认保持安静，只有导入、保存、错误等需要用户关注的事件才显示状态提示。
+  editorStatusMessage: string = '';
   projectSavePhase: 'saved' | 'saving' | 'dirty' | 'failed' = 'saved';
   editorLastPanOffsetX: number = 0;
   editorLastPanOffsetY: number = 0;

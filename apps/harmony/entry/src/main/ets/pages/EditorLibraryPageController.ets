@@ -240,12 +240,29 @@ export class EditorLibraryPageController {
     bridge.state.editorStatusMessage = `LUT 强度：${Math.round(value)}%`;
   }
 
+  /** 只有同组内确有另一张未锁定照片时才展示同步入口，单图项目不暴露无效功能。 */
+  canSynchronizeParameters(bridge: EditorLibraryPageBridge): boolean {
+    const session = bridge.getSession();
+    const source = EditorPageQuery.layer(session, session.selectedLayerId);
+    if (source === undefined || source.type === GROUP_LAYER_TYPE) return false;
+    const ids = LayerParameterSyncService.siblingTargetIds(session, source.id);
+    for (let index = 0; index < ids.length; index += 1) {
+      const target = EditorPageQuery.layer(session, ids[index]);
+      if (target !== undefined && !target.locked) return true;
+    }
+    return false;
+  }
+
   openParameterSync(bridge: EditorLibraryPageBridge): void {
     if (!bridge.gateAdvancedAdjustment()) return;
     const session = bridge.getSession();
     const layer = EditorPageQuery.layer(session, session.selectedLayerId);
     if (layer === undefined || layer.type === GROUP_LAYER_TYPE) {
       bridge.state.editorStatusMessage = '请选择组内照片或调整图层作为同步源';
+      return;
+    }
+    if (!this.canSynchronizeParameters(bridge)) {
+      bridge.state.editorStatusMessage = '参数同步仅在同一图层组包含多张可编辑照片时提供';
       return;
     }
     bridge.state.parameterSyncSelection = LayerParameterSyncService.selectionForSession(session);
@@ -255,7 +272,7 @@ export class EditorLibraryPageController {
       const target = EditorPageQuery.layer(session, targetIds[index]);
       if (target !== undefined && !target.locked) bridge.state.parameterSyncTargetLayerIds.push(target.id);
     }
-    bridge.state.parameterSyncMessage = targetIds.length === 0 ? '当前图层同组内没有其他照片' : '';
+    bridge.state.parameterSyncMessage = '';
     bridge.state.showParameterSyncDialog = true;
   }
 

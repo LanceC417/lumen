@@ -1,9 +1,8 @@
 import { CubeLutDocument, LayerLutSettings } from '../../models/CubeLut';
 import { CubeLutRepositoryService } from '../editor/CubeLutRepositoryService';
-import { CubeLutMathData, sampleCubeLutInto } from './CubeLutMath';
+import { CubeLutMathData } from './CubeLutMath';
 import { fileIo } from '@kit.CoreFileKit';
-
-const ROWS_PER_YIELD: number = 8;
+import { NativeAdjustmentRenderService } from './NativeAdjustmentRenderService';
 
 export type CubeLutRenderCheckpoint = () => void;
 
@@ -41,31 +40,9 @@ export class CubeLutRenderService {
     CubeLutRenderService.runCheckpoint(checkpoint);
     const data = CubeLutRenderService.loadMathData(settings);
     const strength = CubeLutRenderService.clamp(settings.strength, 0, 1);
-    const sampled: number[] = [0, 0, 0];
-
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const offset = (y * width + x) * 4;
-        const sourceRed = pixels[offset];
-        const sourceGreen = pixels[offset + 1];
-        const sourceBlue = pixels[offset + 2];
-        sampleCubeLutInto(data, sourceRed / 255, sourceGreen / 255, sourceBlue / 255, sampled);
-        pixels[offset] = CubeLutRenderService.clampByte(
-          sourceRed + (CubeLutRenderService.clamp(sampled[0], 0, 1) * 255 - sourceRed) * strength
-        );
-        pixels[offset + 1] = CubeLutRenderService.clampByte(
-          sourceGreen + (CubeLutRenderService.clamp(sampled[1], 0, 1) * 255 - sourceGreen) * strength
-        );
-        pixels[offset + 2] = CubeLutRenderService.clampByte(
-          sourceBlue + (CubeLutRenderService.clamp(sampled[2], 0, 1) * 255 - sourceBlue) * strength
-        );
-        // Alpha 不参与 LUT，保持逐字节不变。
-      }
-      if ((y + 1) % ROWS_PER_YIELD === 0) {
-        CubeLutRenderService.runCheckpoint(checkpoint);
-        await CubeLutRenderService.yieldToUi();
-      }
-    }
+    // LUT 是每像素八点三线性插值，2K 预览已有数百万个采样点。统一交给 Native
+    // 批量执行，避免 ArkTS 行级 yield 把一次拖动延迟放大到数秒；alpha 原样保留。
+    NativeAdjustmentRenderService.applyCubeLut(pixels, width, height, data, strength);
     CubeLutRenderService.runCheckpoint(checkpoint);
   }
 
@@ -115,13 +92,4 @@ export class CubeLutRenderService {
     return Math.max(minimum, Math.min(maximum, value));
   }
 
-  private static clampByte(value: number): number {
-    return Math.max(0, Math.min(255, Math.round(value)));
-  }
-
-  private static async yieldToUi(): Promise<void> {
-    await new Promise<void>((resolve: () => void): void => {
-      setTimeout(resolve, 0);
-    });
-  }
 }

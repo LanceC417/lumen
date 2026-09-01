@@ -141,8 +141,7 @@ export struct LumenLutLibraryDialog {
               .fontColor(this.tokens().textPrimary)
             Text(lumenText('包含 Lumen 内置风格；可导入 Adobe、DaVinci Resolve 等应用导出的常见 3D .cube（暂不支持 1D 或复合 Shaper LUT）。', this.language))
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
-          }.alignItems(HorizontalAlign.Start)
-          Blank()
+          }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start)
           LumenGhostButton({ isDarkMode: this.isDarkMode, label: '关闭', action: (): void => this.closeIfIdle() })
         }
         .width('100%').padding({ left: 20, right: 20, top: 16, bottom: 14 })
@@ -256,8 +255,7 @@ export struct LumenParameterSyncDialog {
             Text(`${lumenText('参数来源', this.language)}: ${this.sourceLayerName}\n${
               lumenText('先确认来源，再明确选择需要套用参数的目标照片。', this.language)}`)
               .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary).maxLines(2)
-          }.alignItems(HorizontalAlign.Start)
-          Blank()
+          }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start)
           LumenGhostButton({ isDarkMode: this.isDarkMode, label: '关闭', action: (): void => this.onClose() })
         }
         .width('100%').padding({ left: 20, right: 20, top: 16, bottom: 14 })

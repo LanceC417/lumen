@@ -146,6 +146,7 @@ describe('photographic canvas exact-frame presentation', () => {
     f.preview.adjustmentPreviews.push(f.entry());
     const value = f.present();
     assert.equal(value.showExactPreview, false);
-    assert.ok(value.liveContrast > 1);
+    assert.equal(value.liveContrast, 1, '保色亮度矩阵取代会改变饱和度的逐通道 contrast');
+    assert.notDeepEqual(Array.from(value.liveColorMatrix), liveMath.identityLiveEffects().colorMatrix);
   });
 });

@@ -723,12 +723,12 @@ export struct LumenEditorCanvasSurface {
           }
           .width(900).height(600).justifyContent(FlexAlign.Center)
         } else {
-          // 每个完成的真实草稿才换一次节点；触点输入本身不重建 Image。
-          // Repeat 在真机异步换源时曾复用旧帧，因此保留精确帧键并同步挂接完整图像。
+          // 图层节点必须常驻：完成帧只更新 Image 的 PixelMap 属性，不卸载整个子树。
+          // 若把 frameKey 放进 ForEach 键，ArkUI 会先移除旧纹理再挂接新纹理，
+          // 真机上会出现一帧空白画布。精确帧自身已带 frameKey，属性变更依然会刷新图像源。
           ForEach(this.state.presentations, (item: LumenEditorCanvasPresentation) => {
             this.canvasLayer(item)
-          }, (item: LumenEditorCanvasPresentation): string =>
-            `${item.layer.id}-${item.exactPreviewFrameKey}-${item.showExactPreview}`)
+          }, (item: LumenEditorCanvasPresentation): string => item.layer.id)
         }
 
         if (this.state.awaitingAdjustmentPreview) {

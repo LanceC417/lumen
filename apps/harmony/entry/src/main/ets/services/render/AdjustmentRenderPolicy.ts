@@ -19,10 +19,11 @@ export function resolveAdjustmentRenderProfile(device: AdjustmentRenderDevice,
   if (intent === 'interactive') {
     return {
       // 光学草稿使用真实 Brown-Conrady 重采样，不再用缩放/位移伪装畸变。
-      // 480px 在 2.8K Pad 上会显著发虚。交互帧提升至 768px，仍只有 2048px
-      // 精确帧约 14% 的像素数；配合 latest-only 合并，在清晰触屏反馈和能耗之间取平衡。
-      longestEdge: device === 'pad' ? 768 : 960,
-      debounceMs: device === 'pad' ? 18 : 16,
+      // 高频帧直接发布 PixelMap，不再承担 PNG 往返开销。1280px 与 MatePad Pro
+      // 当前照片视区近似 1:1；连续触点先由 GPU 跟手，96ms 合帧窗可避免为马上过期的
+      // 中间值启动无法中断的 Native 批处理。暂停或松手后只渲染最新真实参数。
+      longestEdge: device === 'pad' ? 1280 : 1600,
+      debounceMs: device === 'pad' ? 96 : 64,
       tileSize: 96
     };
   }

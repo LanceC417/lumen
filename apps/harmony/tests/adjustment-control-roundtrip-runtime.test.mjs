@@ -366,6 +366,20 @@ describe('真实面板手势提交、缓存及历史边界', () => {
     }
   });
 
+  test('API24 无 Begin 但具有当前触摸凭据的首个 Moving 会立即建立草稿并正常提交', () => {
+    const f = controlFixture();
+    f.armTouch('contrast');
+    f.change('contrast', 24, modes.Moving);
+    assert.equal(f.calls.drafts.length, 1);
+    assert.equal(f.calls.drafts[0].begin, true);
+    f.change('contrast', 41, modes.Moving);
+    assert.equal(f.calls.drafts.length, 2);
+    f.releaseTouch('contrast');
+    f.change('contrast', 41, modes.End);
+    close(f.selected().contrast, 41, 'implicit Begin gesture commits the final value');
+    assert.equal(f.calls.history, 1);
+  });
+
   test('Click 接管旧手势后，任意重复 End 不能写入旧控件或改动已提交目标', () => {
     const f = controlFixture();
     f.change('contrast', 20, modes.Begin);

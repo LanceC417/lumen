@@ -358,49 +358,43 @@ export struct LumenWorkflowCard {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Column({ space: 5 }) {
-        Row({ space: 10 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            LumenIcon({ name: this.iconName, iconSize: 22,
-              color: this.isEnabled ? this.tokens().iconActive : this.tokens().icon })
-          }.width(36).height(36).borderRadius(10).backgroundColor(this.tokens().panelMuted)
-          Text(lumenText(this.title, this.language))
-            .layoutWeight(1)
-            .fontSize(LUMEN_METRICS.fontMd)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.tokens().textPrimary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Blank()
-          if (this.statusLabel !== '' && this.statusLabel !== '可用') {
-            Text(lumenText(this.statusLabel, this.language)).fontSize(10)
-              .fontColor(this.isEnabled ? this.tokens().accent : this.tokens().textTertiary)
-              .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-              .borderRadius(7).backgroundColor(this.tokens().control)
-          } else if (this.routeOnly) {
-            Text(lumenText('路线', this.language)).fontSize(10).fontColor(this.tokens().textTertiary)
-          }
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          LumenIcon({ name: this.iconName, iconSize: 28,
+            color: this.isEnabled ? this.tokens().iconActive : this.tokens().icon })
+        }.width(52).height(52).borderRadius(14).backgroundColor(this.tokens().panelMuted)
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Text(lumenText(this.title, this.language))
+              .layoutWeight(1)
+              .fontSize(LUMEN_METRICS.fontMd)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.tokens().textPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.statusLabel !== '' && this.statusLabel !== '可用') {
+              Text(lumenText(this.statusLabel, this.language)).fontSize(10)
+                .fontColor(this.isEnabled ? this.tokens().accent : this.tokens().textTertiary)
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(6).backgroundColor(this.tokens().control)
+            } else if (this.routeOnly) {
+              Text(lumenText('路线', this.language)).fontSize(10).fontColor(this.tokens().textTertiary)
+            }
+          }.width('100%')
+          Text(lumenText(this.inputLabel, this.language))
+            .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textTertiary)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(lumenText(this.resultLabel, this.language))
+            .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-        .width('100%')
-        Text(lumenText(this.inputLabel, this.language))
-          .width('100%')
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.tokens().textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(lumenText(this.resultLabel, this.language))
-          .width('100%')
-          .fontSize(LUMEN_METRICS.fontXs)
-          .fontColor(this.tokens().textSecondary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1).alignItems(HorizontalAlign.Start)
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
+      .width('100%').alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .height(108)
-    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+    .height(92)
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .borderRadius(LUMEN_METRICS.radiusMd)
     .backgroundColor(this.tokens().panel)
     .border({ width: 1, color: this.tokens().divider })
@@ -527,25 +521,29 @@ export struct LumenHomeShell {
         Blank()
         Text(lumenText('多张照片合成', this.language))
           .fontSize(10).fontColor(this.tokens().textTertiary)
-      }.width('100%').height(52).padding({ left: 16, right: 16 })
+      }.width('100%').height(46).padding({ left: 16, right: 16 })
         .border({ width: { bottom: 1 }, color: this.tokens().divider })
-      Scroll() {
-        Column({ space: 10 }) {
-          ForEach(this.workflows, (workflow: LumenHomeWorkflowPresentation) => {
+      List({ space: 10 }) {
+        ForEach(this.workflows, (workflow: LumenHomeWorkflowPresentation) => {
+          ListItem() {
             LumenWorkflowCard({
               isDarkMode: this.isDarkMode, iconName: workflow.iconName, title: workflow.title,
               inputLabel: workflow.inputLabel, resultLabel: workflow.resultLabel,
               routeOnly: workflow.routeOnly, statusLabel: workflow.statusLabel,
               action: (): void => this.onSelectWorkflow(workflow.kind)
             })
-          }, (workflow: LumenHomeWorkflowPresentation): string => workflow.kind)
-          if (this.workflows.length === 0) {
+          }.width('100%')
+        }, (workflow: LumenHomeWorkflowPresentation): string => workflow.kind)
+        if (this.workflows.length === 0) {
+          ListItem() {
             Text(lumenText('暂无可用的风光工具', this.language))
               .width('100%').fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary).lineHeight(20)
               .padding({ top: 16, bottom: 16 })
-          }
-        }.width('100%').padding({ left: 12, right: 12, top: 12, bottom: 24 })
-      }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+          }.width('100%')
+        }
+      }
+      .width('100%').layoutWeight(1).padding({ left: 12, right: 12, top: 0, bottom: 20 })
+      .alignListItem(ListItemAlign.Start).scrollBar(BarState.Auto)
     }
     .width(292).height('100%').backgroundColor(this.tokens().sideBar)
     .border({ width: { left: 1 }, color: this.tokens().divider })
@@ -559,7 +557,7 @@ export struct LumenHomeShell {
       })
       Row() {
         Scroll() {
-          Column({ space: 22 }) {
+          Column({ space: 16 }) {
             if (this.recoveryProjectName !== '') {
               Row({ space: 16 }) {
                 Column({ space: 4 }) {
@@ -585,7 +583,8 @@ export struct LumenHomeShell {
                 .enabled(this.importEnabled).onClick(() => { this.showImportMenu = !this.showImportMenu; })
                 .bindPopup(this.showImportMenu, { builder: this.importMenu, placement: Placement.BottomRight,
                   onStateChange: (event: HomeImportMenuState): void => { if (!event.isVisible) this.showImportMenu = false; } })
-            }.width('100%').padding({ bottom: 9 }).border({ width: { bottom: 1 }, color: this.tokens().divider })
+            }.width('100%').height(44).padding({ bottom: 4 })
+              .border({ width: { bottom: 1 }, color: this.tokens().divider })
 
             Row({ space: 12 }) {
               LumenHomeActionTile({
@@ -667,7 +666,7 @@ export struct LumenHomeShell {
               }.width('100%').alignItems(HorizontalAlign.Start)
             }
           }.width('100%').alignItems(HorizontalAlign.Start)
-            .padding({ left: 28, right: 28, top: 22, bottom: 36 })
+            .padding({ left: 28, right: 28, top: 12, bottom: 36 })
         }.layoutWeight(1).height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
         this.workflowRail()
       }.width('100%').layoutWeight(1).alignItems(VerticalAlign.Top)

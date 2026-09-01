@@ -3,9 +3,31 @@ import { EditorLayer, LayerAdjustments } from '../../models/EditorSession';
 import { LuminanceHistogram } from './HistogramMath';
 import { isAdjustmentCurveIdentity } from './AdjustmentColorMath';
 import { createPhotographicCurveLut } from './PhotographicCurveMath';
+import { CubeLutMathData } from './CubeLutMath';
 
 /** 高频基础调色的 Native 编译优化入口；参数语义仍由 AdjustmentPipelineService 决定。 */
 export class NativeAdjustmentRenderService {
+  /**
+   * 在 C++ 热路径执行标准 3D LUT 三线性插值。输入使用 Float64，避免把 .cube 文本中的
+   * 双精度样本提前降成 Float32；因此预览、导出与原 ArkTS 参考实现保持同一舍入语义。
+   */
+  static applyCubeLut(pixels: Uint8Array, width: number, height: number,
+    data: CubeLutMathData, strength: number): void {
+    if (pixels.byteOffset !== 0 || pixels.byteLength !== pixels.buffer.byteLength) {
+      throw new Error('Native LUT 需要完整像素缓冲区');
+    }
+    const samples = new Float64Array(data.data.length);
+    for (let index = 0; index < data.data.length; index += 1) samples[index] = data.data[index];
+    const minimum = new Float64Array(data.domainMinimum);
+    const maximum = new Float64Array(data.domainMaximum);
+    if (!nativeAdjustment.applyCubeLutRgba(
+      pixels.buffer as ArrayBuffer, width, height, samples.buffer as ArrayBuffer, data.size,
+      minimum.buffer as ArrayBuffer, maximum.buffer as ArrayBuffer, strength
+    )) {
+      throw new Error('Native 3D LUT 未完成');
+    }
+  }
+
   static createSpatial(pixels: Uint8Array, width: number, height: number,
     adjustments: LayerAdjustments, pixelScale: number): Object {
     if (adjustments.spatialModelVersion !== 2 || pixels.byteOffset !== 0 ||

@@ -75,6 +75,7 @@ export struct LumenEditorAdjustmentToolsPanel {
   @StorageLink('lumenLanguage') private language: string = 'zh-Hans';
   @Prop isDarkMode: boolean = true;
   @Prop hasRawSource: boolean = false;
+  @Prop canSyncParameters: boolean = false;
   onOpenPresets: () => void = (): void => {};
   onOpenLut: () => void = (): void => {};
   onOpenSync: () => void = (): void => {};
@@ -97,7 +98,9 @@ export struct LumenEditorAdjustmentToolsPanel {
       Flex({ wrap: FlexWrap.Wrap }) {
         this.action('滤镜与预设', this.onOpenPresets, true)
         this.action('3D LUT', this.onOpenLut)
-        this.action('同步参数', this.onOpenSync)
+        if (this.canSyncParameters) {
+          this.action('同步参数', this.onOpenSync)
+        }
         if (this.hasRawSource) {
           this.action('RAW 显影', this.onOpenRaw)
         }

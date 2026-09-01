@@ -139,6 +139,8 @@ export function controlFixture() {
       const base = panel.cachedControlValue(id, fallback, resetValue);
       panel.handleSliderChange(id, value, base, mode, true, true);
     },
+    armTouch(id) { panel.touchArmedControlId = id; },
+    releaseTouch(id) { if (panel.touchArmedControlId === id) panel.touchArmedControlId = ''; },
     undo() { const restored = history.undo(); assert.ok(restored); current = restored.session;
       chrome.editorAdjustmentUiNonce++; project(); },
     selectLayer(id) { host.selectEditorLayer(id); project(); },

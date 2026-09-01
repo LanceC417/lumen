@@ -22,6 +22,9 @@ export interface LumenNativeAdjustment {
   /** 原位处理 RGBA8888；alpha 不变。 */
   applyBasicRgba(pixels: ArrayBuffer, width: number, height: number,
     options: NativeBasicAdjustmentOptions, histogram: ArrayBuffer): boolean;
+  /** 原位应用标准 3D .cube LUT；采样顺序为 R 最快、G 次之、B 最慢。 */
+  applyCubeLutRgba(pixels: ArrayBuffer, width: number, height: number, lut: ArrayBuffer,
+    size: number, domainMinimum: ArrayBuffer, domainMaximum: ArrayBuffer, strength: number): boolean;
   /** v2 空间滤镜；强持有 RGBA8 sRGB ArrayBuffer。句柄只在创建环境内使用，不可传输。 */
   createSpatialRgba(pixels: ArrayBuffer, width: number, height: number, options: NativeSpatialOptions): Object;
   /** 原位执行 1…32768 行，true 表示完成；批间调用方检查取消。 */

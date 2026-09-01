@@ -3,7 +3,10 @@ import { readFileSync, statSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import test, { describe } from 'node:test';
-import { requiresEditorRasterDraft } from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
+import {
+  requiresEditorRasterDraft,
+  supportsEditorRealtimeGpuProxy
+} from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
 
 describe('pad input responsiveness policy', () => {
 test('pad input responsiveness policy 模块行为保持稳定', async () => {
@@ -92,8 +95,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'dragging must use the latest draft bridge and the bounded interactive frame');
   assert.match(geometryPreviewRequest, /}, profile\.debounceMs\);/,
     'geometry work must be coalesced instead of starting for every slider sample');
-  assert.match(renderPolicy, /device === 'pad' \? 768 : 960/,
-    'true tone and optical drafts must stay within the Pad interactive latency budget');
+  assert.match(renderPolicy, /device === 'pad' \? 1280 : 1600/,
+    'complex LUT, HSL and optical drafts must cover the visible Pad canvas without becoming visibly soft');
   assert.match(geometryPreviewRequest, /pendingInteractive = true/,
     'geometry input arriving during an active preview must retain only the latest frame');
   assert.match(geometryPreviewRequest, /AdjustmentPreviewService\.cancel\(runningToken\)/,
@@ -105,8 +108,11 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
   assert.match(adjustmentController, /id\.indexOf\('geometry-'\) === 0/,
     'optical controls must publish real bounded raster drafts while dragging');
   assert.match(documentController,
-    /needsFastRasterFrame[\s\S]{0,900}requestFastThenFinalAdjustment/,
-    'releasing an optical slider must publish one fast committed frame before settled refinement');
+    /if \(needsRasterFrame\)[\s\S]{0,420}requestFastThenFinalAdjustment/,
+    'releasing every pixel slider must publish one truthful fast frame before settled refinement');
+  assert.match(documentController,
+    /gpuProxy = supportsEditorRealtimeGpuProxy[\s\S]{0,3000}if \(rasterDraft\) this\.requestInteractivePreview\(bridge\)/,
+    'common controls must combine immediate GPU feedback with a coalesced truthful frame');
   assert.match(previewCoordinator, /requestFastThenFinalAdjustment/,
     'group reset must publish a fast truthful frame before the settled frame when other edits remain');
   const cancelAdjustment = methodBody(previewCoordinator, 'cancelAdjustment', 'private async renderCanvas');
@@ -188,8 +194,9 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'async exact-image publication must not retain a stale decoded Repeat node on device');
   assert.match(canvasLayer, /@ObjectLink interactiveState: EditorCanvasInteractiveState/,
     'the retained image node must observe geometry and neutral raster-interaction state');
-  assert.match(canvasLayer, /item\.exactPreviewFrameKey/,
-    'a newly published precise source must refresh the image node once after input settles');
+  assert.match(canvasLayer,
+    /ForEach\(this\.state\.presentations[\s\S]{0,220}\(item: LumenEditorCanvasPresentation\): string => item\.layer\.id\)/,
+    'precise frame publication must keep each decoded image node mounted by stable layer identity');
   assert.doesNotMatch(canvasLayer,
     /\.key\([\s\S]{0,420}liveBrightness|\.key\([\s\S]{0,420}liveColorMatrix/,
     'GPU parameters must update child props instead of unmounting the image node every frame');
@@ -236,11 +243,11 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     /if \(draftSession !== undefined\) this\.interactiveDraftSession = draftSession;/,
     'each raster-control sample must replace the previous transient draft');
   assert.match(documentController,
-    /if \(draftSession !== undefined\) \{\s+if \(rasterDraft\) this\.requestInteractivePreview\(bridge\);/,
-    'the latest tone and optics draft must drive one bounded raster-preview request');
+    /if \(draftSession !== undefined\) \{[\s\S]{0,900}if \(rasterDraft\) this\.requestInteractivePreview\(bridge\);/,
+    'all pixel controls must calibrate immediate GPU feedback with coalesced bounded frames');
   assert.match(documentController,
-    /interactiveAdjustmentBaseValue = bridge\.preview\.interactiveAdjustmentValue/,
-    'publishing a completed draft must advance the gesture baseline');
+    /interactiveAdjustmentBaseValue = renderedValue/,
+    'publishing a completed draft must rebase the GPU delta on the value actually rendered');
   assert.match(adjustmentController,
     /requiresRasterDraft[\s\S]{0,120}return requiresEditorRasterDraft\(id\)/,
     'all controllers must share one truthful raster-control classification');
@@ -250,8 +257,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     assert.equal(requiresEditorRasterDraft(id), true, `${id} must use the final color/geometry algorithm while dragging`);
   }
   assert.match(documentController,
-    /const effects = rasterDraft \|\| AdjustmentPipelineService\.fromLayer\(selected\)\.toneModelVersion === 2\s*\? identityLiveEffects\(\)/,
-    'true draft pixels and photographic v2 pixels must not receive a second, encoded-space GPU adjustment');
+    /const effects = gpuProxy \? resolveEditorCanvasInteractiveTransition/,
+    'common controls must update the retained high-quality image on every Moving sample');
   assert.match(precisionSlider,
     /sliderInteractionMode\(SliderInteraction\.SLIDE_AND_CLICK_UP\)[\s\S]{0,120}minResponsiveDistance\(8\)/,
     'a vertical gesture beginning over a slider must remain available to the inspector scroll');
@@ -262,7 +269,10 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'raster dragging and pending photographic edits must retain the previous complete source-matched frame');
   assert.match(canvasViewModel,
     /if \(photographic \|\| \(interactive && requiresEditorRasterDraft\(preview\.interactiveAdjustmentControlId\)\)\) \{[^}]*liveEffects = identityLiveEffects\(\);/,
-    'raster dragging and photographic v2 must render retained frames without an approximate color filter');
+    'the immutable presentation remains neutral because transient GPU state is observed separately by the Image node');
+  assert.match(canvasLayer,
+    /interactiveApplies\(\)[\s\S]{0,220}this\.interactiveState\.colorMatrix/,
+    'the retained Image node must consume the observed live matrix without remounting its decoded source');
   assert.match(documentController, /const live = bridge\.preview\.canvasInteractiveState;/,
     'moving samples must target the observed canvas state owned outside the retained image node');
   assert.match(documentController, /live\.active = true;/,
@@ -510,11 +520,13 @@ test('a gesture-managed commit records history once and leaves the only preview 
   const timers = [];
   let histories = 0;
   let standaloneFinals = 0;
+  let settledFinals = 0;
   let fastThenFinals = 0;
   const dependencies = {
     setTimeout: (callback, delay) => { timers.push({ callback, delay }); return timers.length; },
     clearTimeout() {},
     EditorPageQuery: { layerLocked: () => false },
+    supportsEditorRealtimeGpuProxy,
     EditorPreviewCoordinator: {
       selectedDisplayLayer: (session) => session.document.layers[0],
       needsRasterPreview: (layer) => layer.contrast !== 0,
@@ -526,7 +538,8 @@ test('a gesture-managed commit records history once and leaves the only preview 
   const committed = { selectedLayerId: 'galaxy-primary', document: { layers: [{ id: 'galaxy-primary', contrast: 50 }] } };
   const bridge = {
     getSession: () => committed,
-    preview: { interactiveAdjustmentActive: true, interactiveAdjustmentSettling: false }, chrome: {},
+    preview: { interactiveAdjustmentActive: true, interactiveAdjustmentSettling: false,
+      interactiveAdjustmentControlId: 'contrast' }, chrome: {},
     pushHistory: () => { histories += 1; },
     selectedNeedsRasterPreview: () => true,
     requestFinalPreview: () => { standaloneFinals += 1; }
@@ -536,6 +549,7 @@ test('a gesture-managed commit records history once and leaves the only preview 
     interactiveDraftSession: { document: { layers: [{ contrast: 45 }] } },
     interactiveSettleTimer: -1,
     previewBridge: (value) => value,
+    requestAdjustmentPreview: () => { settledFinals += 1; },
     previewCoordinator: { requestFastThenFinalAdjustment: (value) => {
       assert.equal(value.getSession(), committed, 'settled snapshot is the committed session');
       assert.equal(settlement.interactiveDraftSession, undefined, 'old draft is cleared before scheduling');
@@ -548,7 +562,8 @@ test('a gesture-managed commit records history once and leaves the only preview 
   assert.equal(timers.filter((timer) => timer.delay === 0).length, 1,
     'commit must not add a competing final timer alongside the settling timer');
   for (const timer of timers.filter((timer) => timer.delay === 0)) timer.callback();
-  assert.equal(fastThenFinals, 1);
+  assert.equal(fastThenFinals, 1, 'GPU-proxied contrast still receives a truthful visible-resolution frame');
+  assert.equal(settledFinals, 0, 'the fast-to-final coordinator owns the single settled refinement');
   assert.equal(standaloneFinals, 0);
 
   timers.length = 0;

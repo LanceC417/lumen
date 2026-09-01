@@ -11,7 +11,8 @@ import { EditorSessionService } from '../services/editor/EditorSessionService';
 import {
   identityLiveEffects,
   requiresEditorRasterDraft,
-  resolveEditorCanvasInteractiveTransition
+  resolveEditorCanvasInteractiveTransition,
+  supportsEditorRealtimeGpuProxy
 } from '../services/editor/EditorCanvasPresentationMath';
 import { AdjustmentPipelineService } from '../services/render/AdjustmentPipelineService';
 import {
@@ -68,7 +69,7 @@ export class EditorDocumentPageController {
   private interactiveHistogramBase: InteractiveHistogramSnapshot | undefined = undefined;
   private interactiveHistogramTimer: number = -1;
   private interactiveSettleTimer: number = -1;
-  // 光学参数拖动时只保留 latest-only 草稿，不把每个触点发布成 ArkUI 文档状态。
+  // 像素参数拖动时只保留 latest-only 草稿，不把每个触点发布成 ArkUI 文档状态。
   // 预览协调器从这里读取最新草稿；松手后真正的 EditorSession 才成为唯一事实源。
   private interactiveDraftSession: EditorSession | undefined = undefined;
   private interactiveRevision: number = 0;
@@ -233,12 +234,14 @@ export class EditorDocumentPageController {
       }
     }
     const rasterDraft = requiresEditorRasterDraft(controlId);
-    const effects = rasterDraft || AdjustmentPipelineService.fromLayer(selected).toneModelVersion === 2
-      ? identityLiveEffects() : resolveEditorCanvasInteractiveTransition(
-      AdjustmentPipelineService.fromLayer(selected),
-      selected.brightness === undefined ? 0 : selected.brightness,
+    const gpuProxy = supportsEditorRealtimeGpuProxy(controlId);
+    const committedSelected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
+    const proxyBase = committedSelected === undefined ? selected : committedSelected;
+    const effects = gpuProxy ? resolveEditorCanvasInteractiveTransition(
+      AdjustmentPipelineService.fromLayer(proxyBase),
+      proxyBase.brightness === undefined ? 0 : proxyBase.brightness,
       controlId, bridge.preview.interactiveAdjustmentBaseValue, value, hasExactFrame
-    );
+    ) : identityLiveEffects();
     const live = bridge.preview.canvasInteractiveState;
     live.layerId = selectedLayerId;
     live.draftLayer = draftSession === undefined ? undefined : selected;
@@ -267,6 +270,10 @@ export class EditorDocumentPageController {
     live.active = true;
     if (!rasterDraft) this.scheduleInteractiveHistogram(bridge);
     if (draftSession !== undefined) {
+      // GPU 代理先在当前触摸事件内跟手；latest-only 原生草稿随后用正式色调管线校准
+      // 颜色和局部曲线。画布 Image 节点使用稳定 key 后，更新 PixelMap 不再卸载整棵
+      // 子树，因此可以恢复全参数真实草稿而不会出现空白帧。交互档最长边覆盖 Pad 的
+      // 实际画布像素，既不肉眼降质，也不会让每个 Moving 样本排队。
       if (rasterDraft) this.requestInteractivePreview(bridge);
       if (this.hasStructuredLayers(session)) this.requestCanvasPreview(bridge, session);
     }
@@ -301,7 +308,7 @@ export class EditorDocumentPageController {
       }, 0);
       return;
     }
-    const needsFastRasterFrame = this.interactiveDraftSession !== undefined;
+    const needsRasterFrame = this.interactiveDraftSession !== undefined;
     const selected = EditorPreviewCoordinator.selectedDisplayLayer(bridge.getSession());
     if (selected !== undefined && !EditorPreviewCoordinator.needsRasterPreview(selected) &&
       this.interactiveDraftSession === undefined) {
@@ -321,9 +328,9 @@ export class EditorDocumentPageController {
         if (this.hasStructuredLayers(bridge.getSession())) {
           this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
         }
-        if (needsFastRasterFrame) {
-          // 色调和光学不能使用编码空间的 GPU 近似。松手时先用已提交会话生成一张
-          // 低分辨率真实帧，再静默精确化；避免快速拖动直接等待最终帧而像“没有生效”。
+        if (needsRasterFrame) {
+          // 任意像素调整松手后都先发布一张正式管线的可见分辨率帧，再后台精确化。
+          // GPU 代理只覆盖触点到这张帧之间的几十毫秒，不能让用户等待 2K PNG 才看到真实结果。
           this.previewCoordinator.requestFastThenFinalAdjustment(this.previewBridge(bridge));
         } else {
           this.requestAdjustmentPreview(bridge, 0);
@@ -466,8 +473,9 @@ export class EditorDocumentPageController {
         bridge.preview.canvasCompositePreviewStale = false;
         this.requestHistogram(bridge, uri);
       },
-      onAdjustmentPublished: (result: AdjustmentPreviewResult, signature: string): void => {
-        this.publishAdjustmentPreview(bridge, result, signature);
+      onAdjustmentPublished: (result: AdjustmentPreviewResult, signature: string,
+        renderedLayer: EditorLayer): void => {
+        this.publishAdjustmentPreview(bridge, result, signature, renderedLayer);
       },
       onAdjustmentRemoved: (layerId: string, removeFile: boolean): void => {
         if (bridge.preview.interactiveAdjustmentSettling &&
@@ -704,7 +712,7 @@ export class EditorDocumentPageController {
   }
 
   private publishAdjustmentPreview(bridge: EditorDocumentPageBridge, result: AdjustmentPreviewResult,
-    signature: string): void {
+    signature: string, renderedLayer?: EditorLayer): void {
     const retained: AdjustmentPreviewEntry[] = [];
     for (let index = 0; index < bridge.preview.adjustmentPreviews.length; index += 1) {
       const entry = bridge.preview.adjustmentPreviews[index];
@@ -735,9 +743,28 @@ export class EditorDocumentPageController {
       bridge.chrome.editorStatusMessage = '';
     } else if (bridge.preview.interactiveAdjustmentActive &&
       bridge.preview.interactiveAdjustmentLayerId === result.layerId) {
-      // 真实草稿可能略落后于触点；它不叠加 GPU 增量，不能把它错标成当前触点的基线。
-      if (!requiresEditorRasterDraft(bridge.preview.interactiveAdjustmentControlId)) {
-        bridge.preview.interactiveAdjustmentBaseValue = bridge.preview.interactiveAdjustmentValue;
+      // 真实帧可能略落后于触点。上屏时把 GPU 增量改为“已渲染值 -> 当前触点值”，
+      // 防止把完整手势增量再次叠在新帧上；触点停住时会严格回到单位效果。
+      const controlId = bridge.preview.interactiveAdjustmentControlId;
+      if (renderedLayer !== undefined && supportsEditorRealtimeGpuProxy(controlId)) {
+        const renderedValue = this.interactiveControlValue(
+          renderedLayer, controlId, bridge.preview.interactiveAdjustmentBaseValue
+        );
+        bridge.preview.interactiveAdjustmentBaseValue = renderedValue;
+        const effects = resolveEditorCanvasInteractiveTransition(
+          AdjustmentPipelineService.fromLayer(renderedLayer),
+          renderedLayer.brightness === undefined ? 0 : renderedLayer.brightness,
+          controlId,
+          renderedValue,
+          bridge.preview.interactiveAdjustmentValue,
+          true
+        );
+        const live = bridge.preview.canvasInteractiveState;
+        live.brightness = effects.brightness;
+        live.contrast = effects.contrast;
+        live.saturation = effects.saturation;
+        live.blur = effects.blur;
+        live.colorMatrix = effects.colorMatrix;
       }
     }
     if (!result.usedOriginalSource && result.uri !== '') {
@@ -771,6 +798,28 @@ export class EditorDocumentPageController {
     } else {
       this.requestHistogram(bridge, result.uri);
     }
+  }
+
+  /** 从实际完成渲染的快照读取控件值，作为下一段即时增量的可信基线。 */
+  private interactiveControlValue(layer: EditorLayer, controlId: string, fallback: number): number {
+    if (controlId === 'brightness') return layer.brightness === undefined ? 0 : layer.brightness;
+    const adjustments = AdjustmentPipelineService.fromLayer(layer);
+    if (controlId === 'exposure') return adjustments.exposure;
+    if (controlId === 'contrast') return adjustments.contrast;
+    if (controlId === 'highlights') return adjustments.highlights;
+    if (controlId === 'shadows') return adjustments.shadows;
+    if (controlId === 'whites') return adjustments.whites;
+    if (controlId === 'blacks') return adjustments.blacks;
+    if (controlId === 'temperature') return adjustments.temperature;
+    if (controlId === 'tint') return adjustments.tint;
+    if (controlId === 'vibrance') return adjustments.vibrance;
+    if (controlId === 'saturation') return adjustments.saturation;
+    if (controlId === 'texture') return adjustments.texture;
+    if (controlId === 'clarity') return adjustments.clarity;
+    if (controlId === 'dehaze') return adjustments.dehaze;
+    if (controlId === 'sharpening') return adjustments.sharpening;
+    if (controlId === 'noise-reduction') return adjustments.noiseReduction;
+    return fallback;
   }
 
   removeAdjustmentPreview(bridge: EditorDocumentPageBridge, layerId: string,

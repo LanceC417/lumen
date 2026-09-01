@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, test } from 'node:test';
 import {
   identityLiveEffects, requiresEditorRasterDraft, resolveEditorCanvasInteractiveTransition,
-  resolveEditorCanvasLiveEffectDelta, resolveEditorCanvasLiveEffects
+  resolveEditorCanvasLiveEffectDelta, resolveEditorCanvasLiveEffects, supportsEditorRealtimeGpuProxy
 } from '../entry/src/main/ets/services/editor/EditorCanvasPresentationMath.ts';
 import { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE, collectVisibleRenderableLayerIndexes } from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
 
@@ -48,11 +48,11 @@ function histogram(mean = 0.3) {
 
 function fixture(initial = session()) {
   let committed = initial;
-  const calls = { sessions: [], history: [], drafts: [], fast: [], cancelled: [], histograms: [], histogramUris: [], setters: [] };
+  const calls = { sessions: [], history: [], drafts: [], final: [], fast: [], cancelled: [], histograms: [], histogramUris: [], setters: [] };
   const timers = new Map();
   let timerId = 0;
   const effects = { identityLiveEffects, requiresEditorRasterDraft, resolveEditorCanvasInteractiveTransition,
-    resolveEditorCanvasLiveEffectDelta, resolveEditorCanvasLiveEffects };
+    resolveEditorCanvasLiveEffectDelta, resolveEditorCanvasLiveEffects, supportsEditorRealtimeGpuProxy };
   const EditorPageQuery = {
     layer: (value, id) => value.document.layers.find((layer) => layer.id === id),
     layerLocked: (value, id) => value.document.layers.find((layer) => layer.id === id)?.locked === true,
@@ -125,6 +125,7 @@ function fixture(initial = session()) {
   };
   document.previewCoordinator.cancelAdjustment = (id) => calls.cancelled.push(id);
   document.previewCoordinator.requestInteractiveAdjustment = (value) => calls.drafts.push(value.getSession());
+  document.previewCoordinator.requestFinalAdjustment = (value) => calls.final.push(value.getSession());
   document.previewCoordinator.requestFastThenFinalAdjustment = (value) => {
     calls.fast.push(value.getSession());
     if (!Coordinator.needsRasterPreview(value.getSession().document.layers[0])) {
@@ -146,7 +147,7 @@ function fixture(initial = session()) {
       layerId: layer.id, sourceUri: layer.assetUri,
       uri: usedOriginalSource ? layer.assetUri : `/preview/${key}.png`, frameKey: key,
       width: 320, height: 240, version: 1, usedOriginalSource, histogram: histogram(0.45)
-    }, Coordinator.adjustmentSignature(layer, value.document.documentVersion));
+    }, Coordinator.adjustmentSignature(layer, value.document.documentVersion), layer);
   };
   const flushZeroTimers = () => {
     for (const [id, timer] of [...timers]) {
@@ -172,20 +173,20 @@ function assertNeutralEffects(actual) {
 }
 
 describe('raster gesture page and canvas runtime', () => {
-  test('contrast +50 creates a true immutable draft with no project/history publication or approximate color filter', () => {
+  test('contrast +50 keeps an immutable draft, updates GPU immediately and schedules a truthful frame', () => {
     const f = fixture();
     f.drag('contrast', 50);
-    assert.equal(f.calls.drafts.length, 1);
-    assert.equal(f.calls.drafts[0].document.layers[0].contrast, 50);
-    assert.equal(f.calls.drafts[0].document.layers[0].adjustments.contrast, 50);
+    assert.equal(f.calls.drafts.length, 1,
+      'common controls must retain a latest-only truthful draft behind immediate GPU feedback');
+    assert.deepEqual(f.calls.setters.at(-1), { field: 'contrast', number: 50 });
     assert.equal(f.committed().document.layers[0].contrast, 0);
     assert.equal(f.committed().dirty, false);
     assert.deepEqual(f.calls.sessions, []);
     assert.deepEqual(f.calls.history, []);
-    assertNeutralEffects(f.preview.canvasInteractiveState);
-    assertNeutralEffects(f.canvas());
-    assert.equal(f.timers.size, 0, 'raster gestures do not schedule an approximate histogram');
-    assert.equal(f.preview.histogramRedMean, 0.3);
+    assert.equal(f.preview.canvasInteractiveState.active, true);
+    assert.notDeepEqual(Array.from(f.preview.canvasInteractiveState.colorMatrix), identityLiveEffects().colorMatrix);
+    assertNeutralEffects(f.canvas(), 'presentation fallback remains neutral because the observed Image state owns live feedback');
+    assert.equal(f.timers.size, 0, 'histogram work must not compete with touch input');
   });
 
   test('locked layers cannot make a preview draft; advanced controls retain the entitlement gate', () => {
@@ -194,102 +195,95 @@ describe('raster gesture page and canvas runtime', () => {
     const f = fixture(locked);
     f.drag('contrast', 50);
     assert.deepEqual(f.calls.setters, []);
-    assert.deepEqual(f.calls.drafts, []);
     const gated = fixture();
     gated.adjustmentBridge.gateAdvancedAdjustment = () => false;
     for (const id of ['texture', 'clarity', 'dehaze', 'sharpening', 'noise-reduction', 'vignette']) {
       gated.drag(id, 50);
     }
-    assert.deepEqual(gated.calls.drafts, []);
+    assert.deepEqual(gated.calls.setters, []);
     gated.drag('contrast', 50);
-    assert.equal(gated.calls.drafts.length, 1, 'basic contrast remains available');
+    assert.deepEqual(gated.calls.setters.at(-1), { field: 'contrast', number: 50 },
+      'basic contrast remains available without scheduling a low-resolution frame');
   });
 
-  test('drag and release retain the last exact frame without GPU reapplication until the final is published', () => {
+  test('GPU drag and release retain the previous exact frame until the fast truthful frame and final frame are published', () => {
     const f = fixture(session({ contrast: 10 }));
     f.publish(f.committed(), 'previous');
     f.drag('contrast', 50, 10);
     assert.equal(f.canvas().exactPreviewFrameKey, 'previous');
     assert.equal(f.canvas().showExactPreview, true);
-    assertNeutralEffects(f.canvas());
-    f.publish(f.calls.drafts[0], 'draft-50');
-    assert.equal(f.canvas().exactPreviewFrameKey, 'draft-50');
-    assertNeutralEffects(f.canvas());
-    assert.equal(f.preview.histogramRedMean, 0.45, 'histogram follows rendered pixels');
+    assert.notDeepEqual(Array.from(f.preview.canvasInteractiveState.colorMatrix), identityLiveEffects().colorMatrix);
     f.setCommitted(session({ contrast: 50 }));
     f.document.settleInteractiveAdjustment(f.bridge);
-    assert.equal(f.canvas().exactPreviewFrameKey, 'draft-50');
-    assertNeutralEffects(f.canvas());
     f.flushZeroTimers();
-    assert.equal(f.calls.fast.length, 1);
-    assert.equal(f.calls.fast[0], f.committed(), 'final request reads the committed session');
-    assert.equal(f.canvas().exactPreviewFrameKey, 'draft-50');
-    f.publish(f.committed(), 'final-50');
-    assert.equal(f.canvas().exactPreviewFrameKey, 'final-50');
+    assert.equal(f.calls.fast.length, 1, 'release first requests the visible-resolution truthful frame');
+    assert.equal(f.calls.fast[0], f.committed(), 'fast request reads the committed session');
+    assert.equal(f.calls.final.length, 0, 'final refinement starts only after the fast frame is accepted');
+    assert.equal(f.canvas().exactPreviewFrameKey, 'previous');
+    assert.equal(f.preview.canvasInteractiveState.active, true);
+    f.publish(f.committed(), 'fast-50');
+    assert.equal(f.canvas().exactPreviewFrameKey, 'fast-50');
     assert.equal(f.preview.interactiveAdjustmentActive, false);
     assertNeutralEffects(f.preview.canvasInteractiveState);
-    assertNeutralEffects(f.canvas());
-    assert.deepEqual(f.calls.sessions, []);
-    assert.deepEqual(f.calls.history, []);
   });
 
-  test('returning to neutral publishes the source without reapplying committed contrast; removal clears settling', () => {
-    const f = fixture(session({ contrast: 50 }));
+  test('complex vignette keeps truthful bounded raster drafts and fast-to-final settlement', () => {
+    const f = fixture(session({ vignette: 10 }));
+    f.drag('vignette', 50, 10);
+    assert.equal(f.calls.drafts.length, 1);
+    assert.equal(f.calls.drafts[0].document.layers[0].adjustments.vignette, 50);
+    assertNeutralEffects(f.preview.canvasInteractiveState);
+    f.publish(f.calls.drafts[0], 'vignette-draft');
+    f.setCommitted(session({ vignette: 50 }));
+    f.document.settleInteractiveAdjustment(f.bridge);
+    f.flushZeroTimers();
+    assert.equal(f.calls.fast.length, 1);
+    assert.equal(f.calls.final.length, 0);
+    assert.equal(f.canvas().exactPreviewFrameKey, 'vignette-draft');
+  });
+
+  test('a completed neutral complex draft samples the displayed source and clears settlement', () => {
+    const f = fixture(session({ vignette: 50 }));
     f.publish(f.committed(), 'previous-50');
-    f.drag('contrast', 0, 50);
-    assert.equal(f.canvas().exactPreviewFrameKey, 'previous-50');
+    f.drag('vignette', 0, 50);
     const neutralDraft = f.calls.drafts[0];
     f.publish(neutralDraft, 'neutral', true);
     assert.equal(f.canvas().showExactPreview, false);
-    assert.equal(f.canvas().exactPreviewUri, '/sandbox/galaxy-display.png');
-    assertNeutralEffects(f.canvas());
-    assert.deepEqual(f.calls.histogramUris.at(-1), { uri: '/sandbox/galaxy-display.png', layer: undefined },
-      'neutral histogram must sample the displayed source, not reapply committed +50');
+    assert.deepEqual(f.calls.histogramUris.at(-1), { uri: '/sandbox/galaxy-display.png', layer: undefined });
     f.setCommitted(session());
     f.document.settleInteractiveAdjustment(f.bridge);
     f.flushZeroTimers();
     assert.equal(f.preview.interactiveAdjustmentActive, false);
     assert.equal(f.preview.interactiveAdjustmentSettling, false);
     assert.equal(f.preview.adjustmentPreviews.length, 0);
-    assertNeutralEffects(f.canvas());
   });
 
-  test('a completed neutral draft samples the displayed source even if the finger already moved away from zero', () => {
-    const f = fixture(session({ contrast: 50 }));
-    f.drag('contrast', 0, 50);
-    const completedNeutral = f.calls.drafts[0];
-    f.drag('contrast', 60, 50, false);
-    f.publish(completedNeutral, 'neutral-in-flight', true);
-    assert.equal(f.canvas().showExactPreview, false);
-    assertNeutralEffects(f.canvas());
-    assert.deepEqual(f.calls.histogramUris.at(-1), { uri: '/sandbox/galaxy-display.png', layer: undefined });
-  });
-
-  test('clipping warnings sample the displayed completed draft rather than newer touch parameters', () => {
+  test('successive GPU samples update immediately and truthful drafts retain the latest touch value', () => {
     const f = fixture();
-    f.bridge.chrome.showHighlightClippingWarning = true;
     f.drag('contrast', 20);
-    const completedDraft = f.calls.drafts[0];
+    const first = Array.from(f.preview.canvasInteractiveState.colorMatrix);
     f.drag('contrast', 60, 0, false);
-    f.publish(completedDraft, 'completed-20');
-    assert.deepEqual(f.calls.histogramUris.at(-1), { uri: '/preview/completed-20.png', layer: undefined });
+    const second = Array.from(f.preview.canvasInteractiveState.colorMatrix);
+    assert.notDeepEqual(second, first);
+    assert.equal(f.calls.drafts.length, 2);
+    assert.equal(f.calls.drafts.at(-1).document.layers[0].contrast, 60,
+      'the preview coordinator receives the newest immutable draft and coalesces its native work');
+    assert.equal(f.preview.interactiveAdjustmentValue, 60);
   });
 
-  test('a new gesture supersedes a settling draft, retaining its complete frame and not running its old final callback', () => {
+  test('a new gesture supersedes a settling GPU edit and prevents its obsolete final callback', () => {
     const f = fixture();
+    f.publish(f.committed(), 'base');
     f.drag('contrast', 50);
-    f.publish(f.calls.drafts[0], 'contrast-50');
     f.setCommitted(session({ contrast: 50 }));
     f.document.settleInteractiveAdjustment(f.bridge);
     f.drag('exposure', 1, 0, true);
     assert.equal(f.preview.interactiveAdjustmentSettling, false);
     assert.equal(f.preview.interactiveAdjustmentControlId, 'exposure');
-    assert.equal(f.calls.drafts.at(-1).document.layers[0].adjustments.exposure, 1);
-    assert.equal(f.calls.drafts.at(-1).document.layers[0].adjustments.contrast, 50);
-    assert.equal(f.canvas().exactPreviewFrameKey, 'contrast-50');
-    assertNeutralEffects(f.canvas());
+    assert.equal(f.calls.setters.at(-1).field, 'exposure');
+    assert.equal(f.canvas().exactPreviewFrameKey, 'base');
     f.flushZeroTimers();
-    assert.equal(f.calls.fast.length, 0, 'the old settle callback cannot promote the new draft');
+    assert.equal(f.calls.final.length, 0, 'the old settle callback cannot promote the new draft');
     assert.deepEqual(f.calls.cancelled, ['galaxy-primary', 'galaxy-primary']);
   });
 });

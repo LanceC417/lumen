@@ -41,7 +41,7 @@ describe('UI 交互稿无痕接入策略', () => {
     assert.match(home, /width\(292\).*height\('100%'\)/s);
     assert.match(home, /subtitle: '鸿蒙专业修图工作台'/);
     assert.match(home, /Text\('⋯'\)\.fontSize\(22\)/);
-    assert.match(home, /\.height\(108\)/);
+    assert.match(home, /\.height\(92\)/);
     const workflowCard = home.slice(home.indexOf('export struct LumenWorkflowCard'),
       home.indexOf('export interface LumenHomeProjectPresentation'));
     assert.match(workflowCard, /this\.statusLabel !== '' && this\.statusLabel !== '可用'/,
@@ -54,14 +54,18 @@ describe('UI 交互稿无痕接入策略', () => {
       assert.match(index, new RegExp(`${action}:`));
     }
     for (const label of ['导入图片为图层', '添加文字', '添加形状', '透明图层']) assert.match(canvas, new RegExp(label));
-    const flexibleGap = topBar.indexOf('Blank()', topBar.indexOf("accessibilityText(lumenText('重做'"));
-    const rightActions = topBar.indexOf("Row({ space: LUMEN_METRICS.spaceXs })", flexibleGap);
-    assert.ok(flexibleGap >= 0 && rightActions > flexibleGap, '设置与保存/导出前必须有弹性间距');
+    const center = topBar.indexOf('.layoutWeight(1).height(48).justifyContent(FlexAlign.Center)');
+    const settings = topBar.indexOf("iconName: 'settings'", center);
+    const rightAlign = topBar.indexOf('.justifyContent(FlexAlign.End)', settings);
+    assert.ok(center >= 0 && settings > center && rightAlign > settings,
+      '中央工具必须占据弹性区，设置作为右侧动作的最后一项固定到边缘');
   });
 
   test('未发布工作流不展示占位卡，只在没有可用工具时显示简短空状态', () => {
     assert.doesNotMatch(home, /stagedWorkflowCard|hasAvailableWorkflow|statusLabel: '筹备中'/);
-    assert.match(home, /if \(this\.workflows\.length === 0\) \{\s*Text\(lumenText\('暂无可用的风光工具'/);
+    assert.match(home,
+      /if \(this\.workflows\.length === 0\) \{\s*ListItem\(\) \{\s*Text\(lumenText\('暂无可用的风光工具'/,
+      'List 空状态也必须由合法的 ListItem 承载');
     assert.match(home, /statusLabel: workflow.statusLabel/);
     assert.doesNotMatch(home, /开发验证/);
     assert.doesNotMatch(home, /workflows\[0\]\.availabilityNotice/);

@@ -58,45 +58,43 @@ export struct LumenEditorTopBar {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
       }
-      .layoutWeight(1)
-      .constraintSize({ maxWidth: 300 })
+      .width(this.barWidth < 900 ? 210 : 300)
       .alignItems(VerticalAlign.Center)
 
-      Row({ space: LUMEN_METRICS.spaceXs }) {
-        LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'undo', accessibleLabel: '撤销', isEnabled: this.canUndo,
-          action: this.onUndo })
-        LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'redo', accessibleLabel: '重做', isEnabled: this.canRedo,
-          action: this.onRedo })
-        if (this.barWidth < 900) {
-          LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'history', accessibleLabel: '历史记录',
-            hitSize: 44, action: this.onHistory })
-        } else {
-          Button(lumenText(`历史 ${this.historyLabel}`, this.language), { type: ButtonType.Normal, stateEffect: true })
-            .height(44).padding({ left: 8, right: 8 }).fontSize(LUMEN_METRICS.fontXs)
-            .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(Color.Transparent)
-            .onClick(this.onHistory)
+      Row() {
+        Row({ space: LUMEN_METRICS.spaceXs }) {
+          LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'undo', accessibleLabel: '撤销', isEnabled: this.canUndo,
+            action: this.onUndo })
+          LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'redo', accessibleLabel: '重做', isEnabled: this.canRedo,
+            action: this.onRedo })
+          if (this.barWidth < 900) {
+            LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'history', accessibleLabel: '历史记录',
+              hitSize: 44, action: this.onHistory })
+          } else {
+            Button(lumenText(`历史 ${this.historyLabel}`, this.language), { type: ButtonType.Normal, stateEffect: true })
+              .height(44).padding({ left: 8, right: 8 }).fontSize(LUMEN_METRICS.fontXs)
+              .fontColor(this.tokens().textSecondary).borderRadius(9).backgroundColor(Color.Transparent)
+              .onClick(this.onHistory)
+          }
+          if (this.barWidth >= 1100) {
+            LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'minus', accessibleLabel: '缩小画布', action: this.onZoomOut })
+            Text(`${this.zoomPercent}%`).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary)
+              .width(42).textAlign(TextAlign.Center)
+            LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'plus', accessibleLabel: '放大画布', action: this.onZoomIn })
+            LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'reset', accessibleLabel: '完整适配画布', action: this.onFit })
+          } else {
+            Button(`${this.zoomPercent}%`, { type: ButtonType.Normal }).width(54).height(44)
+              .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary).backgroundColor(Color.Transparent)
+              .accessibilityText(lumenText('完整适配画布', this.language)).onClick(this.onFit)
+          }
         }
-        if (this.barWidth >= 1100) {
-          LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'minus', accessibleLabel: '缩小画布', action: this.onZoomOut })
-          Text(`${this.zoomPercent}%`).fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textTertiary)
-            .width(42).textAlign(TextAlign.Center)
-          LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'plus', accessibleLabel: '放大画布', action: this.onZoomIn })
-          LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'reset', accessibleLabel: '完整适配画布', action: this.onFit })
-        } else {
-          Button(`${this.zoomPercent}%`, { type: ButtonType.Normal }).width(54).height(44)
-            .fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary).backgroundColor(Color.Transparent)
-            .accessibilityText(lumenText('完整适配画布', this.language)).onClick(this.onFit)
-        }
+        .height(48)
+        .padding({ left: 4, right: 4 })
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(LUMEN_METRICS.radiusSm)
+        .backgroundColor(Color.Transparent)
       }
-      .height(48)
-      .padding({ left: 4, right: 4 })
-      .alignItems(VerticalAlign.Center)
-      .borderRadius(LUMEN_METRICS.radiusSm)
-      .backgroundColor(Color.Transparent)
-
-      // 中央编辑工具与右侧文件动作之间必须保留弹性空间。此前少了这一段，
-      // 保存、导出和设置会紧贴中央工具，看起来像“设置居中”。
-      Blank()
+      .layoutWeight(1).height(48).justifyContent(FlexAlign.Center)
 
       Row({ space: LUMEN_METRICS.spaceXs }) {
         Button(lumenText('对比', this.language), { type: ButtonType.Normal, stateEffect: true })
@@ -123,6 +121,7 @@ export struct LumenEditorTopBar {
         LumenIconButton({ isDarkMode: this.isDarkMode, iconName: 'settings', accessibleLabel: '设置', hitSize: 44,
           action: this.onOpenSettings })
       }
+      .justifyContent(FlexAlign.End)
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')

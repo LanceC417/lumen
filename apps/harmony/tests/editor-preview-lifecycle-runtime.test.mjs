@@ -112,7 +112,9 @@ describe('LUT与直方图新增I/O警告的失败传播', () => {
     const Subject = load('services/render/CubeLutRenderService.ets', 'CubeLutRenderService', {
       fileIo: { accessSync() { accesses++; throw new Error('LUT storage unavailable'); } },
       CubeLutRepositoryService: { isValidLayerSettings: () => true },
-      sampleCubeLutInto() { assert.fail('无法验证缓存文件时禁止改写像素'); }
+      NativeAdjustmentRenderService: {
+        applyCubeLut() { assert.fail('无法验证缓存文件时禁止改写像素'); }
+      }
     });
     Subject.renderCache.set('/file.cube|lut|abc|2', {});
     const pixels = new Uint8Array([51, 100, 200, 255]);

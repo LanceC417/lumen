@@ -50,7 +50,8 @@ export interface EditorPreviewCoordinatorBridge {
   onCanvasStale: () => void;
   onCanvasStateChanged: (phase: EditorCanvasPreviewPhase, message: string) => void;
   onCanvasPublished: (uri: string) => void;
-  onAdjustmentPublished: (result: AdjustmentPreviewResult, signature: string) => void;
+  onAdjustmentPublished: (result: AdjustmentPreviewResult, signature: string,
+    renderedLayer: EditorLayer) => void;
   onAdjustmentRemoved: (layerId: string, removeFile: boolean) => void;
   onStatusMessage: (message: string) => void;
 }
@@ -423,8 +424,10 @@ export class EditorPreviewCoordinator {
     const renderSignature = EditorPreviewCoordinator.adjustmentSignature(
       layer, session.document.documentVersion);
     const renderProjectId = session.document.projectId;
-    hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'render start exposure=%{public}s edge=%{public}d',
-      String(layer.exposure), interactiveLongestEdge);
+    const logAdjustments = AdjustmentPipelineService.fromLayer(layer);
+    hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
+      'render start exposure=%{public}s contrast=%{public}s edge=%{public}d',
+      String(logAdjustments.exposure), String(logAdjustments.contrast), interactiveLongestEdge);
     this.adjustmentVersion += 1;
     const token = AdjustmentPreviewService.createToken(this.adjustmentVersion);
     this.adjustmentTokens.set(layerId, token);
@@ -436,11 +439,12 @@ export class EditorPreviewCoordinator {
       const longestEdge = interactiveLongestEdge > 0 ? interactiveLongestEdge : profile.longestEdge;
       const result = await AdjustmentPreviewService.render(
         hostContext, layer, longestEdge, token,
-        EditorPreviewCoordinator.previewPriority(session, layer, profile)
+        EditorPreviewCoordinator.previewPriority(session, layer, profile),
+        interactiveLongestEdge > 0
       );
       hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
-        'render completed exposure=%{public}s size=%{public}dx%{public}d',
-        String(layer.exposure), result.width, result.height);
+        'render completed exposure=%{public}s contrast=%{public}s size=%{public}dx%{public}d',
+        String(logAdjustments.exposure), String(logAdjustments.contrast), result.width, result.height);
       if (token.cancelled || this.adjustmentTokens.get(layerId) !== token) {
         await EditorPreviewCoordinator.releaseResult(result);
         return;
@@ -461,9 +465,10 @@ export class EditorPreviewCoordinator {
       const canPublishMovingDraft = sameTarget && interactiveLongestEdge > 0 && !this.pendingFinal &&
         latestBridge.isRasterGestureActive !== undefined && latestBridge.isRasterGestureActive(layerId);
       if (sameTarget && (currentSignature === renderSignature || canPublishMovingDraft)) {
-        hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'publish exact exposure=%{public}s uri=%{public}s',
-          String(layer.exposure), result.uri);
-        latestBridge.onAdjustmentPublished(result, renderSignature);
+        hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
+          'publish exact exposure=%{public}s contrast=%{public}s uri=%{public}s',
+          String(logAdjustments.exposure), String(logAdjustments.contrast), result.uri);
+        latestBridge.onAdjustmentPublished(result, renderSignature, layer);
       } else if (!this.pendingFinal) {
         hilog.warn(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG,
           'discard stale exact renderedExposure=%{public}s currentExposure=%{public}s',

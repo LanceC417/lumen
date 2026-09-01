@@ -36,8 +36,8 @@ function fixture() {
     createToken: (version) => ({ version, cancelled: false }),
     cancel: (token) => { token.cancelled = true; },
     discardUnpublishedPreview: (result) => discarded.push(result),
-    render: (_context, layer, longestEdge, token) => new Promise((resolve, reject) => {
-      calls.push({ layer: structuredClone(layer), longestEdge, token, resolve, reject });
+    render: (_context, layer, longestEdge, token, _priority, preferPixelMap) => new Promise((resolve, reject) => {
+      calls.push({ layer: structuredClone(layer), longestEdge, token, preferPixelMap, resolve, reject });
     })
   };
   const Subject = runInNewContext(runtime, {
@@ -45,7 +45,10 @@ function fixture() {
     PREVIEW_LOG_TAG: 'test',
     hilog: { info() {}, warn() {}, error() {} },
     AdjustmentPreviewService: PreviewService,
-    AdjustmentPipelineService: { requiresRasterPreview: (layer) => layer.contrast !== 0 },
+    AdjustmentPipelineService: {
+      requiresRasterPreview: (layer) => layer.contrast !== 0,
+      fromLayer: (layer) => ({ exposure: layer.exposure ?? 0, contrast: layer.contrast ?? 0 })
+    },
     GeometryPipelineService: { isNeutral: () => true },
     resolveAdjustmentRenderProfile,
     setTimeout: (callback, delay) => {
@@ -61,7 +64,8 @@ function fixture() {
     getHostContext: () => ({}),
     getDeviceType: () => 'pad',
     onCanvasStale() {}, onCanvasStateChanged() {}, onCanvasPublished() {},
-    onAdjustmentPublished: (result, signature) => published.push({ result, signature }),
+    onAdjustmentPublished: (result, signature, renderedLayer) =>
+      published.push({ result, signature, renderedLayer: structuredClone(renderedLayer) }),
     onAdjustmentRemoved: (id, removeFile) => removed.push({ id, removeFile }),
     onStatusMessage: (message) => statuses.push(message)
   });
@@ -97,7 +101,8 @@ describe('raster adjustment coordinator runtime', () => {
     f.subject.requestInteractiveAdjustment(f.bridge(() => session(0)));
     f.nextTimer();
     assert.equal(f.calls.length, 1);
-    assert.equal(f.calls[0].longestEdge, 768);
+    assert.equal(f.calls[0].longestEdge, 1280);
+    assert.equal(f.calls[0].preferPixelMap, true);
     await f.complete(f.calls[0]);
     assert.equal(f.published.length, 1);
     assert.equal(f.published[0].result.usedOriginalSource, true);
@@ -144,7 +149,8 @@ describe('raster adjustment coordinator runtime', () => {
     f.subject.requestFastThenFinalAdjustment(f.bridge(() => session(60)));
     const fast = f.calls[1];
     assert.equal(old.token.cancelled, true);
-    assert.equal(fast.longestEdge, 768);
+    assert.equal(fast.longestEdge, 1280);
+    assert.equal(fast.preferPixelMap, true);
     await f.complete(old);
     assert.equal(f.published.length, 0);
     assert.equal(f.subject.pendingFinal, true, 'old finally does not own the new pending final');

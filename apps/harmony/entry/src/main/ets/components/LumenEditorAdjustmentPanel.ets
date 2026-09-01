@@ -203,6 +203,8 @@ export struct LumenEditorAdjustmentPanel {
   @State private activeGestureBaseValue: number = 0;
   @State private activeGestureExternalRevision: number = -1;
   @State private advancedOpticsExpanded: boolean = false;
+  // 不参与布局；只证明无 Begin 的 Moving 确实来自当前按下的 Slider，而不是切层后的迟到事件。
+  private touchArmedControlId: string = '';
   onSelectSection: (section: string) => void = (_section: string): void => {};
   onSelectCurveChannel: (channel: string) => void = (_channel: string): void => {};
   onSelectHslChannel: (channel: string) => void = (_channel: string): void => {};
@@ -370,9 +372,12 @@ export struct LumenEditorAdjustmentPanel {
       }
       return;
     }
-    // Moving/End 必须持有当前 Begin 的控件和上下文；无主、重复结束或其它控件的迟到事件均丢弃。
-    // 新 Begin/Click 可以接管，旧控件随后结束时不能再终止或覆盖新手势。
-    if (mode !== SliderChangeMode.Begin && mode !== SliderChangeMode.Click &&
+    // API 24 在 SLIDE_AND_CLICK_UP 下可能直接从 Moving 开始、直到松手才补发 Click。
+    // 首个无主 Moving 必须被视为隐式 Begin，否则滑块虽然跟手，画面却会等到松手后才变化。
+    const implicitBegin = mode === SliderChangeMode.Moving && this.activeGestureControlId === '' &&
+      this.touchArmedControlId === id;
+    // 已被其它控件接管、上下文已经切换或重复到达的 End 仍需丢弃，避免迟到事件写错图层。
+    if (mode !== SliderChangeMode.Begin && mode !== SliderChangeMode.Click && !implicitBegin &&
       (this.activeGestureControlId !== id || this.activeGestureExternalRevision !== this.externalValueRevision)) {
       if (mode === SliderChangeMode.End && this.activeGestureControlId === id) {
         this.activeGestureControlId = '';
@@ -382,11 +387,11 @@ export struct LumenEditorAdjustmentPanel {
       return;
     }
     const nextValue = this.onConstrainValue(id, requestedValue);
-    if (mode === SliderChangeMode.Begin) {
+    if (mode === SliderChangeMode.Begin || implicitBegin) {
       // 去重只保留本次手势的完成回调，不得永久禁用曾经提交过的目标值。
       this.lastCommittedControlId = '';
     }
-    if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Click) {
+    if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Click || implicitBegin) {
       this.activeGestureControlId = id;
       this.activeGestureBaseValue = baseValue;
       this.activeGestureExternalRevision = this.externalValueRevision;
@@ -415,7 +420,7 @@ export struct LumenEditorAdjustmentPanel {
       this.onValueChange(id, nextValue);
       this.onCommit(id, rasterPreviewOnCommit);
     } else if (!completed) {
-      this.onLiveValueChange(id, nextValue, gestureBase, mode === SliderChangeMode.Begin);
+      this.onLiveValueChange(id, nextValue, gestureBase, mode === SliderChangeMode.Begin || implicitBegin);
     } else {
       // 拖回起点也要结束草稿，但不能生成一条未改变参数的历史记录。
       this.onFinishLivePreview();
@@ -622,6 +627,11 @@ export struct LumenEditorAdjustmentPanel {
         // 从轨道起手的竖向移动会交给外层 Scroll，避免滚面板时误改参数。
         .sliderInteractionMode(SliderInteraction.SLIDE_AND_CLICK_UP)
         .minResponsiveDistance(8)
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) this.touchArmedControlId = id;
+          else if ((event.type === TouchType.Up || event.type === TouchType.Cancel) &&
+            this.touchArmedControlId === id) this.touchArmedControlId = '';
+        })
         .onChange((nextValue: number, mode: SliderChangeMode) => {
           this.handleSliderChange(id, nextValue, this.cachedControlValue(id, value, resetValue), mode,
             rasterPreviewOnCommit, interactiveRasterPreview);

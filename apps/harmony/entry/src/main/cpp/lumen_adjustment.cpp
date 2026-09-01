@@ -434,10 +434,121 @@ napi_value ApplyBasicRgba(napi_env env, napi_callback_info info)
     return result;
 }
 
+napi_value ApplyCubeLutRgba(napi_env env, napi_callback_info info)
+{
+    std::size_t argc = 8;
+    napi_value args[8];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc != 8) return Throw(env, "applyCubeLutRgba 需要像素、尺寸、LUT、色域和强度");
+
+    void *rawPixels = nullptr;
+    std::size_t pixelBytes = 0;
+    void *rawLut = nullptr;
+    std::size_t lutBytes = 0;
+    void *rawMinimum = nullptr;
+    std::size_t minimumBytes = 0;
+    void *rawMaximum = nullptr;
+    std::size_t maximumBytes = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t size = 0;
+    double strength = 0;
+    if (napi_get_arraybuffer_info(env, args[0], &rawPixels, &pixelBytes) != napi_ok || rawPixels == nullptr ||
+        napi_get_value_uint32(env, args[1], &width) != napi_ok ||
+        napi_get_value_uint32(env, args[2], &height) != napi_ok ||
+        napi_get_arraybuffer_info(env, args[3], &rawLut, &lutBytes) != napi_ok || rawLut == nullptr ||
+        napi_get_value_uint32(env, args[4], &size) != napi_ok ||
+        napi_get_arraybuffer_info(env, args[5], &rawMinimum, &minimumBytes) != napi_ok || rawMinimum == nullptr ||
+        napi_get_arraybuffer_info(env, args[6], &rawMaximum, &maximumBytes) != napi_ok || rawMaximum == nullptr ||
+        napi_get_value_double(env, args[7], &strength) != napi_ok ||
+        width == 0 || height == 0 || size < 2 || size > 65 || !std::isfinite(strength) ||
+        strength < 0 || strength > 1 ||
+        pixelBytes != static_cast<std::size_t>(width) * height * 4 ||
+        minimumBytes != 3 * sizeof(double) || maximumBytes != 3 * sizeof(double)) {
+        return Throw(env, "applyCubeLutRgba 参数或像素尺寸无效");
+    }
+    const std::size_t sampleCount = static_cast<std::size_t>(size) * size * size * 3;
+    if (lutBytes != sampleCount * sizeof(double)) {
+        return Throw(env, "applyCubeLutRgba LUT 样本数量无效");
+    }
+
+    auto *pixels = static_cast<uint8_t *>(rawPixels);
+    const auto *lut = static_cast<const double *>(rawLut);
+    const auto *minimum = static_cast<const double *>(rawMinimum);
+    const auto *maximum = static_cast<const double *>(rawMaximum);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        if (!std::isfinite(minimum[channel]) || !std::isfinite(maximum[channel]) ||
+            maximum[channel] <= minimum[channel]) {
+            return Throw(env, "applyCubeLutRgba LUT 输入色域无效");
+        }
+    }
+    for (std::size_t index = 0; index < sampleCount; ++index) {
+        if (!std::isfinite(lut[index]) || std::abs(lut[index]) > 16) {
+            return Throw(env, "applyCubeLutRgba LUT 包含无效样本");
+        }
+    }
+    if (strength == 0) {
+        napi_value result;
+        napi_get_boolean(env, true, &result);
+        return result;
+    }
+
+    const auto sample = [lut, size](uint32_t red, uint32_t green, uint32_t blue,
+                                    std::size_t channel) -> double {
+        const std::size_t index = ((static_cast<std::size_t>(blue) * size + green) * size + red) * 3 + channel;
+        return lut[index];
+    };
+    const std::size_t pixelCount = static_cast<std::size_t>(width) * height;
+    for (std::size_t pixel = 0; pixel < pixelCount; ++pixel) {
+        const std::size_t offset = pixel * 4;
+        const double input[3] = {
+            static_cast<double>(pixels[offset]) / 255.0,
+            static_cast<double>(pixels[offset + 1]) / 255.0,
+            static_cast<double>(pixels[offset + 2]) / 255.0
+        };
+        double coordinate[3];
+        uint32_t lower[3];
+        uint32_t upper[3];
+        double mix[3];
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            coordinate[channel] = Clamp((input[channel] - minimum[channel]) /
+                (maximum[channel] - minimum[channel]), 0.0, 1.0) * static_cast<double>(size - 1);
+            lower[channel] = static_cast<uint32_t>(std::floor(coordinate[channel]));
+            upper[channel] = std::min(size - 1, lower[channel] + 1);
+            mix[channel] = coordinate[channel] - static_cast<double>(lower[channel]);
+        }
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            const double c000 = sample(lower[0], lower[1], lower[2], channel);
+            const double c100 = sample(upper[0], lower[1], lower[2], channel);
+            const double c010 = sample(lower[0], upper[1], lower[2], channel);
+            const double c110 = sample(upper[0], upper[1], lower[2], channel);
+            const double c001 = sample(lower[0], lower[1], upper[2], channel);
+            const double c101 = sample(upper[0], lower[1], upper[2], channel);
+            const double c011 = sample(lower[0], upper[1], upper[2], channel);
+            const double c111 = sample(upper[0], upper[1], upper[2], channel);
+            const double bottom0 = c000 + (c100 - c000) * mix[0];
+            const double bottom1 = c010 + (c110 - c010) * mix[0];
+            const double top0 = c001 + (c101 - c001) * mix[0];
+            const double top1 = c011 + (c111 - c011) * mix[0];
+            const double transformed = (bottom0 + (bottom1 - bottom0) * mix[1]) +
+                ((top0 + (top1 - top0) * mix[1]) - (bottom0 + (bottom1 - bottom0) * mix[1])) * mix[2];
+            const double source = static_cast<double>(pixels[offset + channel]);
+            const double target = Clamp(transformed, 0.0, 1.0) * 255.0;
+            pixels[offset + channel] = static_cast<uint8_t>(Clamp(
+                std::floor(source + (target - source) * strength + 0.5), 0.0, 255.0));
+        }
+    }
+
+    napi_value result;
+    napi_get_boolean(env, true, &result);
+    return result;
+}
+
 napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor descriptors[] = {
         {"applyBasicRgba", nullptr, ApplyBasicRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"applyCubeLutRgba", nullptr, ApplyCubeLutRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createSpatialRgba", nullptr, CreateSpatialRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"renderSpatialRows", nullptr, RenderSpatialRows, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"disposeSpatialRgba", nullptr, DisposeSpatialRgba, nullptr, nullptr, nullptr, napi_default, nullptr},
