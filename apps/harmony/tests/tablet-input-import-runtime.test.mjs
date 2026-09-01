@@ -62,6 +62,8 @@ describe('tablet-only runtime input and import boundaries', () => {
     assert.match(project, /LumenOverflowIcon\(\{ iconSize: 20, color: '#FFFFFF' \}\)/);
     assert.match(project, /\.width\(28\)\s*\.height\(28\)/);
     assert.match(project, /\.width\(44\)\s*\.height\(44\)/);
+    assert.match(project, /\.position\(\{ x: 200, y: 0 \}\)/);
+    assert.doesNotMatch(project, /this\.raw \? 'RAW'/);
     assert.match(project, /\.bindMenu\(this\.projectMenu/);
     assert.match(home, /title: '从图库打开'[\s\S]{0,250}onAction\('gallery'\)/);
     assert.match(home, /title: '从文件打开'[\s\S]{0,250}onAction\('import'\)/);

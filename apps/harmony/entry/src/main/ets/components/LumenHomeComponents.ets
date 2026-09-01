@@ -276,13 +276,15 @@ export struct LumenHomeProjectTile {
           LumenIcon({ name: 'layers', iconSize: 34, color: this.tokens().iconActive })
             .onClick(() => { if (!this.renaming) this.action(); })
         }
-        Text(this.raw ? 'RAW' : lumenText('项目', this.language))
-          .fontSize(10)
-          .fontColor('#FFFFFF')
-          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-          .borderRadius(8)
-          .backgroundColor('#66000000')
-          .position({ x: 10, y: 10 })
+        if (this.raw) {
+          Text('RAW')
+            .fontSize(10)
+            .fontColor('#FFFFFF')
+            .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+            .borderRadius(8)
+            .backgroundColor('#66000000')
+            .position({ x: 10, y: 14 })
+        }
         Button({ type: ButtonType.Normal, stateEffect: true }) {
           Stack({ alignContent: Alignment.Center }) {
             LumenOverflowIcon({ iconSize: 20, color: '#FFFFFF' })
@@ -298,7 +300,7 @@ export struct LumenHomeProjectTile {
           .borderRadius(22)
           .backgroundColor(Color.Transparent)
           .accessibilityText(lumenText('项目操作', this.language))
-          .position({ x: 200, y: 8 })
+          .position({ x: 200, y: 0 })
           .bindMenu(this.projectMenu, { placement: Placement.BottomRight })
       }
       .width('100%')

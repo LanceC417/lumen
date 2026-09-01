@@ -42,6 +42,14 @@ describe('UI 交互稿无痕接入策略', () => {
     assert.match(home, /width\(292\).*height\('100%'\)/s);
     assert.match(home, /subtitle: '鸿蒙专业修图工作台'/);
     assert.match(home, /LumenOverflowIcon\(\{ iconSize: 20, color: '#FFFFFF' \}\)/);
+    const projectTile = home.slice(home.indexOf('export struct LumenHomeProjectTile'),
+      home.indexOf('export struct LumenWorkflowCard'));
+    assert.doesNotMatch(projectTile, /lumenText\('项目', this\.language\)/,
+      '最近项目卡片不应重复显示没有信息增量的“项目”标签');
+    assert.match(projectTile, /if \(this\.raw\) \{\s*Text\('RAW'\)/,
+      '只有 RAW 项目才保留具有格式信息的标签');
+    assert.match(projectTile, /\.position\(\{ x: 200, y: 0 \}\)/,
+      '项目菜单的可见圆点应与卡片顶部保持固定视觉边距');
     assert.match(icons, /export struct LumenOverflowIcon/);
     assert.match(icons, /Row\(\{ space: 3 \}\)[\s\S]*\.justifyContent\(FlexAlign\.Center\)[\s\S]*\.alignItems\(VerticalAlign\.Center\)/,
       '三点菜单必须用几何图形在两个方向居中，不能依赖文字基线');
