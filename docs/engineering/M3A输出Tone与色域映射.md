@@ -11,7 +11,7 @@ M3A 为 scene-linear Rec.2020 工作图冻结独立的有限输出映射 `OKLAB_
 
 实现位于 [OutputGamutMappingMath.ts](../../apps/harmony/entry/src/main/ets/services/render/OutputGamutMappingMath.ts)，原色矩阵事实来源仍是 [WorkingColorSpaceMath.ts](../../apps/harmony/entry/src/main/ets/services/render/WorkingColorSpaceMath.ts)，M1/M3A 共用的感知矩阵集中在 [OklabD65Math.ts](../../apps/harmony/entry/src/main/ets/services/render/OklabD65Math.ts)，自动证据位于 [output-gamut-mapping-m3a.test.mjs](../../apps/harmony/tests/output-gamut-mapping-m3a.test.mjs)。
 
-当前模块既是 M3A CPU 正确性参考，也是 M3B 显式 v2 F16 生产执行器的最终输出边界。它仍不替换旧 sRGB RGBA8888 项目；M4A 的迁移核心要求明确确认并可撤销，默认启用仍由设备与样片门禁关闭。
+当前模块既是 M3A CPU 正确性参考，也是 M3B 显式 v2 F16 生产执行器的最终输出边界。它仍不替换旧 sRGB RGBA8888 项目；M4 的项目级迁移入口要求明确确认并可撤销，默认启用仍由设备与样片门禁关闭。
 
 ## 2. 亮度映射
 
@@ -97,6 +97,6 @@ node --test \
 - 日落橙红、深蓝天空、霓虹、高饱和花叶、ColorChecker 与加性超白的真实样片视觉评审尚未完成；固定数学夹具不能代替摄影样片。
 - 目标 HarmonyOS 设备的 sRGB/P3 面板、ImageKit profile、显示截图、耗时和能耗尚未取得。
 - M3B 已让完整图层树、几何裁切、蒙版、LUT 和八种混合的 Float32 合成直接进入本模块，再交给既有 profile 编码边界；合成与输出映射之间没有中间 F16 往返。
-- M4A 已把 glow/bloom、创意混合、旧配方和可撤销历史列为固定披露，并对来源证据失败关闭；M4B 仍须把披露、来源选择、输出 profile 和前后对照接到用户确认入口。
+- M4 已把 glow/bloom、创意混合、旧配方和可撤销历史列为固定披露，并把来源选择与确认接到项目级入口；输出 profile 与新旧真实样片前后对照仍须由目标设备验收完成。
 
 在这些证据完成前，对外只能表述为“M3A 输出映射已接入显式 F16 项目”，不能表述为“宽色域默认上线”或“目标设备已验收”。

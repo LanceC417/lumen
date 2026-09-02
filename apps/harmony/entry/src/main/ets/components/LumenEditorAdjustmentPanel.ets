@@ -108,6 +108,7 @@ export struct LumenEditorAdjustmentPanel {
   @Prop curveChannel: string = 'master';
   @Prop toneModelVersion: number = 2;
   @Prop hasLegacyAdjustments: boolean = false;
+  @Prop showProjectColorMigration: boolean = false;
   @Prop hslChannel: string = 'blue';
   @Prop gradingZone: string = 'midtones';
   @Prop locked: boolean = false;
@@ -214,6 +215,7 @@ export struct LumenEditorAdjustmentPanel {
   onConstrainValue: (id: LumenAdjustmentControlId, value: number) => number =
     (_id: LumenAdjustmentControlId, value: number): number => value;
   onUpgradeToneModel: () => void = (): void => {};
+  onOpenProjectColorMigration: () => void = (): void => {};
   onLiveValueChange: (id: LumenAdjustmentControlId, value: number,
     baseValue: number, begin: boolean) => void =
     (_id: LumenAdjustmentControlId, _value: number, _baseValue: number, _begin: boolean): void => {};
@@ -651,6 +653,22 @@ export struct LumenEditorAdjustmentPanel {
   }
 
   @Builder
+  private projectColorMigration() {
+    Column({ space: 7 }) {
+      Text(lumenText('项目仍使用兼容色彩管线', this.language)).width('100%')
+        .fontSize(LUMEN_METRICS.fontSm).fontWeight(FontWeight.Medium)
+        .fontColor(this.tokens().textPrimary)
+      Text(lumenText('可显式迁移整份项目到 Rec.2020 / F16；迁移前会展示外观变化和来源选择。', this.language))
+        .width('100%').fontSize(LUMEN_METRICS.fontXs).fontColor(this.tokens().textSecondary)
+      Button(lumenText('查看项目迁移', this.language)).height(44).width('100%')
+        .fontSize(LUMEN_METRICS.fontSm).fontColor(this.tokens().textPrimary)
+        .backgroundColor(this.tokens().control).borderRadius(10)
+        .onClick(() => this.onOpenProjectColorMigration())
+    }.width('100%').padding(10).borderRadius(12).backgroundColor(this.tokens().panelMuted)
+      .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   private toneControls() {
     if (this.toneModelVersion === 2) {
       Text(lumenText('光线调整 · 保持色彩关系', this.language)).width('100%').fontSize(LUMEN_METRICS.fontXs)
@@ -990,6 +1008,7 @@ export struct LumenEditorAdjustmentPanel {
           }
           .width('100%').height(52).padding(2).borderRadius(12).backgroundColor(this.tokens().control)
         }
+        if (this.showProjectColorMigration && !this.basicOnly) this.projectColorMigration()
         if (this.hasLegacyAdjustments && !this.basicOnly) this.adjustmentUpgrade()
         if (this.section === 'tone') {
           this.toneControls()

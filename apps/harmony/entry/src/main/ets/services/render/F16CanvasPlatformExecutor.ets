@@ -69,9 +69,16 @@ import type { FiniteOutputTonePolicy } from './OutputGamutMappingMath';
 import { WorkingRasterImageService } from './WorkingRasterImageService';
 import { floatToHalf, halfToFloat } from './WorkingColorSpaceMath';
 import type { CubeLutMathData } from './CubeLutMath';
+import { orientRgbaF16Region, planExifOrientedRegion } from './ExifOrientationMath';
 
 interface ImageSourceHandle { source: image.ImageSource; file?: fileIo.File; }
-interface SourceDescriptor { width: number; height: number; orientation: number; }
+interface SourceDescriptor {
+  width: number;
+  height: number;
+  storageWidth: number;
+  storageHeight: number;
+  orientation: number;
+}
 interface RecipeRuntime { layer: EditorLayer; nodes: F16AdjustmentNode[]; }
 interface PixelRuntime extends RecipeRuntime {
   plan: F16ProductionPixelLayerPlan;
@@ -219,7 +226,8 @@ export class F16CanvasPlatformExecutor {
       handles.set(layer.id, handle);
       const descriptor = await F16CanvasPlatformExecutor.readSourceDescriptor(handle.source);
       result.push({ layerId: layer.id, width: descriptor.width,
-        height: descriptor.height, orientation: descriptor.orientation });
+        height: descriptor.height, storageWidth: descriptor.storageWidth,
+        storageHeight: descriptor.storageHeight, orientation: descriptor.orientation });
     }
     return result;
   }
@@ -280,7 +288,7 @@ export class F16CanvasPlatformExecutor {
         runtime.plan.rasterWidth, runtime.plan.rasterHeight, layout.adjustmentSource,
         runtime.layer.geometry);
       const source = await F16CanvasPlatformExecutor.decodeGeometryTile(
-        runtime.handle.source, geometry, request.isCancelled
+        runtime.handle.source, geometry, runtime.plan, request.isCancelled
       );
       adjusted = renderF16TileReference(source,
         F16CanvasPlatformExecutor.adjustmentTile(layout), runtime.nodes,
@@ -345,29 +353,36 @@ export class F16CanvasPlatformExecutor {
   }
 
   private static async decodeGeometryTile(source: image.ImageSource, plan: GeometryTilePlan,
+    sourcePlan: F16ProductionPixelLayerPlan,
     isCancelled: () => boolean): Promise<Uint16Array> {
     const regional = plan.source.width === 0 || plan.source.height === 0
       ? new Uint16Array(0)
-      : await F16CanvasPlatformExecutor.decodeSourceRegion(source, plan.source, isCancelled);
+      : await F16CanvasPlatformExecutor.decodeSourceRegion(source, plan.source, sourcePlan, isCancelled);
     F16CanvasPlatformExecutor.assertNotCancelled(isCancelled);
     return transformRgbaF16Tile(regional, plan).pixels;
   }
 
   private static async decodeSourceRegion(source: image.ImageSource, rect: GeometryTileRect,
+    sourcePlan: F16ProductionPixelLayerPlan,
     isCancelled: () => boolean): Promise<Uint16Array> {
+    const orientationPlan = planExifOrientedRegion(sourcePlan.storageWidth, sourcePlan.storageHeight,
+      sourcePlan.orientation, rect);
+    const stored = orientationPlan.stored;
     const decoded = await WorkingRasterImageService.decodeLinearRec2020F16(source, {
-      desiredRegion: { x: rect.x, y: rect.y, size: { width: rect.width, height: rect.height } },
+      desiredRegion: { x: stored.x, y: stored.y,
+        size: { width: stored.width, height: stored.height } },
       editable: false, cancelSignal: { cancelled: isCancelled() }
     });
     try {
-      if (decoded.width !== rect.width || decoded.height !== rect.height) {
+      if (decoded.width !== stored.width || decoded.height !== stored.height) {
         throw new Error('ImageKit F16 区域解码尺寸与 tile 计划不一致');
       }
       const info = await decoded.pixelMap.getImageInfo();
-      const buffer = new ArrayBuffer(rect.width * rect.height * 8);
+      const buffer = new ArrayBuffer(stored.width * stored.height * 8);
       await decoded.pixelMap.readPixelsToBuffer(buffer);
       F16CanvasPlatformExecutor.assertNotCancelled(isCancelled);
-      return F16CanvasPlatformExecutor.toUnpremultiplied(new Uint16Array(buffer), info.alphaType);
+      const pixels = F16CanvasPlatformExecutor.toUnpremultiplied(new Uint16Array(buffer), info.alphaType);
+      return orientRgbaF16Region(pixels, orientationPlan);
     } finally {
       await decoded.pixelMap.release();
     }
@@ -402,7 +417,8 @@ export class F16CanvasPlatformExecutor {
     const recipePolicy = compileF16OutputTonePolicy(request.inputReference, nodes);
     return createF16TileCacheBaseIdentity({
       sourceIdentity,
-      sourceReadIdentity: `${plan.readMode}|${plan.sourceWidth}x${plan.sourceHeight}|${
+      sourceReadIdentity: `${plan.readMode}|${plan.sourceWidth}x${plan.sourceHeight}|storage=${
+        plan.storageWidth}x${plan.storageHeight}|orientation=${plan.orientation}|${
         F16_CANVAS_LAYOUT_VERSION}|${transformIdentity}`,
       geometryIdentity: plan.geometryIdentity,
       recipeIdentity: f16LayerRecipeIdentity(nodes),
@@ -512,7 +528,8 @@ export class F16CanvasPlatformExecutor {
     const orientation = F16CanvasPlatformExecutor.parseOrientation(orientationText);
     const swapsAxes = orientation >= 5 && orientation <= 8;
     return { width: swapsAxes ? info.size.height : info.size.width,
-      height: swapsAxes ? info.size.width : info.size.height, orientation };
+      height: swapsAxes ? info.size.width : info.size.height,
+      storageWidth: info.size.width, storageHeight: info.size.height, orientation };
   }
 
   private static parseOrientation(value: string): number {

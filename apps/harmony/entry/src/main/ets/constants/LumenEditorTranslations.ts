@@ -1,5 +1,8 @@
 /** 编辑器固定文案，仅在展示边界使用，不改变动作标识或用户内容。 */
 export const LUMEN_EDITOR_TRANSLATIONS: Record<string, string> = {
+  '项目仍使用兼容色彩管线': 'This project still uses the compatibility color pipeline',
+  '可显式迁移整份项目到 Rec.2020 / F16；迁移前会展示外观变化和来源选择。': 'You can explicitly migrate the whole project to Rec.2020 / F16. Appearance changes and input semantics are shown before migration.',
+  '查看项目迁移': 'Review project migration',
   '正在保存项目…': 'Saving project…', '项目保存失败': 'Project save failed',
   '项目有未保存更改': 'Unsaved project changes', '项目已保存': 'Project saved',
   '自然风光': 'Natural landscape', '清透晴空': 'Clear sky', '金色时刻': 'Golden hour',

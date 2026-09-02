@@ -8,6 +8,7 @@ import type { GeometryMathParameters, GeometryMathParametersInput } from './Geom
 import { ADJUSTMENT_LAYER_TYPE, GROUP_LAYER_TYPE } from '../../models/EditorLayerTypes.ts';
 import { buildLayerHierarchy } from '../editor/LayerStructureMath.ts';
 import type { LayerHierarchy } from '../editor/LayerStructureMath.ts';
+import { isSupportedF16ExifOrientation, orientedExifSize } from './ExifOrientationMath.ts';
 
 export const F16_CANVAS_PRODUCTION_ORCHESTRATOR_VERSION: string = 'F16_LAYER_TREE_TILED_V3';
 
@@ -20,7 +21,14 @@ export interface F16ProductionLayer {
   geometry?: GeometryMathParametersInput; blendMode: string; opacity: number;
 }
 
-export interface F16SourceDescriptor { width: number; height: number; orientation: number; }
+export interface F16SourceDescriptor {
+  /** width/height 始终是应用 EXIF 后的视觉正向尺寸。 */
+  width: number;
+  height: number;
+  orientation: number;
+  storageWidth?: number;
+  storageHeight?: number;
+}
 export interface F16ProductionSourceDescriptor extends F16SourceDescriptor { layerId: string; }
 
 export interface F16CanvasProductionRequest {
@@ -39,6 +47,9 @@ export interface F16ProductionPixelLayerPlan {
   blendMode: F16BlendMode;
   sourceWidth: number;
   sourceHeight: number;
+  storageWidth: number;
+  storageHeight: number;
+  orientation: number;
   rasterWidth: number;
   rasterHeight: number;
   geometry: GeometryMathParameters;
@@ -74,8 +85,24 @@ export function planF16CanvasProduction(request: F16CanvasProductionRequest): F1
     const source = sources[index];
     if (sourceByLayer.has(source.layerId)) throw new Error(`F16 图层源描述重复：${source.layerId}`);
     assertPositiveSize(source.width, source.height, 'F16 源图');
-    if (source.orientation !== 1) throw new Error('F16 完整分块尚未接通 EXIF 方向重采样');
-    sourceByLayer.set(source.layerId, source);
+    if (!isSupportedF16ExifOrientation(source.orientation)) {
+      throw new Error('F16 完整分块仅支持 EXIF 方向 1、3、6、8');
+    }
+    const storageWidth = source.storageWidth === undefined ?
+      (source.orientation === 6 || source.orientation === 8 ? source.height : source.width) :
+      source.storageWidth;
+    const storageHeight = source.storageHeight === undefined ?
+      (source.orientation === 6 || source.orientation === 8 ? source.width : source.height) :
+      source.storageHeight;
+    assertPositiveSize(storageWidth, storageHeight, 'F16 存储源图');
+    const oriented = orientedExifSize(storageWidth, storageHeight, source.orientation);
+    if (oriented.width !== source.width || oriented.height !== source.height) {
+      throw new Error('F16 EXIF 正向尺寸与存储尺寸不一致');
+    }
+    sourceByLayer.set(source.layerId, {
+      layerId: source.layerId, width: source.width, height: source.height,
+      orientation: source.orientation, storageWidth, storageHeight
+    });
   }
   const pixelLayers: F16ProductionPixelLayerPlan[] = [];
   for (let index = 0; index < request.visibleLayers.length; index += 1) {
@@ -92,9 +119,12 @@ export function planF16CanvasProduction(request: F16CanvasProductionRequest): F1
     if (source === undefined) throw new Error(`F16 像素图层“${layer.id}”缺少源描述`);
     const geometry = normalizeGeometryMathParameters(layer.geometry);
     const raster = resolveGeometryTiledOutputSize(source.width, source.height, geometry);
+    const storageWidth = source.storageWidth === undefined ? source.width : source.storageWidth;
+    const storageHeight = source.storageHeight === undefined ? source.height : source.storageHeight;
     pixelLayers.push({
       layer, blendMode: layer.blendMode as F16BlendMode,
       sourceWidth: source.width, sourceHeight: source.height,
+      storageWidth, storageHeight, orientation: source.orientation,
       rasterWidth: raster.width, rasterHeight: raster.height,
       geometry, geometryIdentity: JSON.stringify(geometry),
       maskEnabled: enabledMask(layer), readMode: 'DYNAMIC_LAYER_REGION_DECODE'

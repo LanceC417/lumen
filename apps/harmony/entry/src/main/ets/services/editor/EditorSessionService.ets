@@ -97,6 +97,7 @@ export class EditorSessionService {
     return EditorSessionService.createSession(document);
   }
   static appendAssetAsLayer(session: EditorSession, asset: ImportedAsset): EditorSession {
+    if (session.document.colorPipeline?.version === 2 && session.document.colorPipeline.inputReference === 'SCENE_REFERRED') throw new Error('scene-referred 项目不能直接加入普通显示编码素材；请先转换为已验证的 scene-linear Rec.2020 图层');
     const nextLayers = session.document.layers.slice();
     nextLayers.push(EditorSessionService.createAssetLayer(asset, session.document.layers.length + 1));
     const nextDocument = EditorSessionService.copyDocument(session.document);
@@ -116,8 +117,7 @@ export class EditorSessionService {
       activePanel: session.activePanel,
       dirty: true
     };
-  }
-  /**
+  } /**
    * 把已验证的工作流输出作为带稳定来源标识的图层加入项目。
    * 相同 jobId + artifactId 已存在时直接返回副本，调用方可安全重试。
    */
@@ -197,11 +197,11 @@ export class EditorSessionService {
     }
     return EditorSessionService.updateLayers(session, nextLayers);
   }
-
   static upsertRawDevelopmentLayer(session: EditorSession, source: RawDevelopmentLayerSource): EditorSession {
     if (source.rawSourceUri.trim() === '' || source.asset.uri.trim() === '' || source.asset.isRawCandidate) {
       throw new Error('RAW 显影图层参数无效');
     }
+    if (session.document.colorPipeline?.version === 2 && session.document.colorPipeline.inputReference === 'SCENE_REFERRED' && !(source.workingPrecision === 'RGBA_F16' && source.workingPrimaries === 'REC2020_D65' && source.workingTransfer === 'SCENE_LINEAR' && source.workingProfileVerified === true)) throw new Error('scene-referred 项目只能加入已验证的 scene-linear Rec.2020 RAW 显影图层');
     const nextLayers: EditorLayer[] = [];
     let targetId = '';
     let replaced = false;
@@ -260,7 +260,7 @@ export class EditorSessionService {
   }
 
   // 新建透明像素图层。assetUri 指向实际透明 PNG，确保保存、恢复和导出共享同一像素资产。
-  static addBlankLayer(session: EditorSession, assetUri: string): EditorSession {
+  static addBlankLayer(session: EditorSession, assetUri: string): EditorSession { if (session.document.colorPipeline?.version === 2 && session.document.colorPipeline.inputReference === 'SCENE_REFERRED') throw new Error('scene-referred 项目不能直接加入未验证的栅格图层');
     const nextLayers = session.document.layers.slice();
     const blankLayer = EditorSessionService.createBlankLayer(nextLayers.length + 1, assetUri);
     nextLayers.push(blankLayer);
@@ -1904,7 +1904,7 @@ export class EditorSessionService {
     }
   }
 
-  private static selectAddedLayer(session: EditorSession, layers: EditorLayer[], selectedLayerId: string): EditorSession {
+  private static selectAddedLayer(session: EditorSession, layers: EditorLayer[], selectedLayerId: string): EditorSession { if (session.document.colorPipeline?.version === 2 && session.document.colorPipeline.inputReference === 'SCENE_REFERRED' && layers.some((layer: EditorLayer): boolean => layer.assetUri.trim() !== '' && !(layer.rawWorkingPrecision === 'RGBA_F16' && layer.rawWorkingPrimaries === 'REC2020_D65' && layer.rawWorkingTransfer === 'SCENE_LINEAR' && layer.rawWorkingProfileVerified === true))) throw new Error('scene-referred 项目只能包含已验证的 scene-linear Rec.2020 图层');
     const nextDocument = EditorSessionService.copyDocument(session.document);
     nextDocument.layers = layers;
     return {
@@ -2266,7 +2266,7 @@ export class EditorSessionService {
     return normalizeLayerSelection(session.selectedLayerIds, session.selectedLayerId, orderedIds);
   }
 
-  private static updateLayers(session: EditorSession, layers: EditorLayer[]): EditorSession {
+  private static updateLayers(session: EditorSession, layers: EditorLayer[]): EditorSession { if (session.document.colorPipeline?.version === 2 && session.document.colorPipeline.inputReference === 'SCENE_REFERRED' && layers.some((layer: EditorLayer): boolean => layer.assetUri.trim() !== '' && !(layer.rawWorkingPrecision === 'RGBA_F16' && layer.rawWorkingPrimaries === 'REC2020_D65' && layer.rawWorkingTransfer === 'SCENE_LINEAR' && layer.rawWorkingProfileVerified === true))) throw new Error('scene-referred 项目只能包含已验证的 scene-linear Rec.2020 图层');
     const nextDocument = EditorSessionService.copyDocument(session.document);
     nextDocument.layers = layers;
     return {

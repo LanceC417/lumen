@@ -121,6 +121,7 @@ describe('M2 RAW / raster Rec.2020 input boundary', () => {
     assert.deepEqual(entries.get(34675), {
       type: 7, count: REC2020_FIXTURE_ICC_LENGTH, value: REC2020_FIXTURE_ICC_OFFSET
     });
+    assert.deepEqual(entries.get(274), { type: 3, count: 1, value: 1 });
     assert.match(bytes.subarray(REC2020_FIXTURE_ICC_OFFSET, REC2020_FIXTURE_PIXEL_OFFSET)
       .toString('latin1'), /Rec\. 2020 gamma 1 toe slope 1/);
     assert.equal(entries.get(273).value, REC2020_FIXTURE_PIXEL_OFFSET);
@@ -152,6 +153,17 @@ describe('M2 RAW / raster Rec.2020 input boundary', () => {
       Uint8Array.from(REC2020_FIXTURE_RELABELLED_RGBA),
       REC2020_FIXTURE_WIDTH, REC2020_FIXTURE_HEIGHT, true
     ), /Rec\.2020→sRGB 像素转换失败/);
+    for (const orientation of [3, 6, 8]) {
+      const oriented = Buffer.from(createRec2020LinearTiffFixture(orientation));
+      const offset = oriented.readUInt32LE(4);
+      const count = oriented.readUInt16LE(offset);
+      let storedOrientation = 0;
+      for (let index = 0; index < count; index += 1) {
+        const entry = offset + 2 + index * 12;
+        if (oriented.readUInt16LE(entry) === 274) storedOrientation = oriented.readUInt16LE(entry + 8);
+      }
+      assert.equal(storedOrientation, orientation);
+    }
   });
 
   test('default device smoke executes the production sRGB converter and publishes pixel evidence', () => {

@@ -3,6 +3,12 @@ import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import type { EditorLayer } from '../../models/EditorSession';
+import {
+  createRec2020LinearTiffFixture,
+  REC2020_FIXTURE_HEIGHT,
+  REC2020_FIXTURE_WIDTH
+} from './WorkingRasterColorDeviceFixtureMath';
+import { WorkingRasterColorDeviceSmokeService } from './WorkingRasterColorDeviceSmokeService';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
 import { F16CanvasPlatformExecutor } from '../render/F16CanvasPlatformExecutor';
 import { WorkflowExecutionRuntimeService } from '../workflow/WorkflowExecutionRuntimeService';
@@ -31,9 +37,12 @@ interface F16CanvasDeviceEvidence {
   cacheSecondPassHits: number;
   cacheHashStable: boolean;
   cancellationRejectedPublication: boolean;
+  exifOrientationsPassed: number[];
+  exifOrientationHashes: string[];
   error: string;
 }
 interface F16CanvasCacheEvidence { hits: number; hashStable: boolean; cancelled: boolean; }
+interface F16ExifEvidence { orientations: number[]; hashes: string[]; }
 
 /** 目标设备证据：真实 ImageKit F16 区域解码和生产执行器，不以主机纯数学替代。 */
 export class F16CanvasDeviceSmokeService {
@@ -42,7 +51,8 @@ export class F16CanvasDeviceSmokeService {
       status: 'failed',
       scope: 'synthetic BMP through production ImageKit/F16 tile canvas; 32MP geometry, 50MP identity, cache and cancellation; not camera image-quality or M4 migration approval',
       cases: [], cacheSecondPassHits: 0, cacheHashStable: false,
-      cancellationRejectedPublication: false, error: ''
+      cancellationRejectedPublication: false,
+      exifOrientationsPassed: [], exifOrientationHashes: [], error: ''
     };
     hilog.info(LOG_DOMAIN, LOG_TAG, 'BEGIN %{public}s', directory);
     try {
@@ -59,6 +69,9 @@ export class F16CanvasDeviceSmokeService {
       if (cache.hits <= 0 || !cache.hashStable || !cache.cancelled) {
         throw new Error('F16 缓存或取消设备判据未满足');
       }
+      const exif = await F16CanvasDeviceSmokeService.runExifOrientationCases(directory);
+      evidence.exifOrientationsPassed = exif.orientations;
+      evidence.exifOrientationHashes = exif.hashes;
       evidence.status = 'passed';
     } catch (error) {
       evidence.error = (error as Error).message;
@@ -66,6 +79,73 @@ export class F16CanvasDeviceSmokeService {
     F16CanvasDeviceSmokeService.writeSummary(`${directory}/f16-canvas-summary.json`, evidence);
     hilog.info(LOG_DOMAIN, LOG_TAG, 'DONE %{public}s summary=%{public}s',
       JSON.stringify(evidence), `${directory}/f16-canvas-summary.json`);
+  }
+
+  private static async runExifOrientationCases(directory: string): Promise<F16ExifEvidence> {
+    const orientations: number[] = [1, 3, 6, 8];
+    const passed: number[] = [];
+    const hashes: string[] = [];
+    let reference: Uint8Array | undefined = undefined;
+    for (let index = 0; index < orientations.length; index += 1) {
+      const orientation = orientations[index];
+      const path = `${directory}/f16-exif-${orientation}.tif`;
+      try {
+        WorkingRasterColorDeviceSmokeService.writeFixture(
+          path, createRec2020LinearTiffFixture(orientation)
+        );
+        const width = orientation === 6 || orientation === 8 ?
+          REC2020_FIXTURE_HEIGHT : REC2020_FIXTURE_WIDTH;
+        const height = orientation === 6 || orientation === 8 ?
+          REC2020_FIXTURE_WIDTH : REC2020_FIXTURE_HEIGHT;
+        const layer = F16CanvasDeviceSmokeService.layer(path, `f16-exif-${orientation}`);
+        layer.width = width;
+        layer.height = height;
+        const result = await F16CanvasPlatformExecutor.render({
+          visibleLayers: [layer], documentWidth: width, documentHeight: height,
+          outputWidth: width, outputHeight: height, inputReference: 'DISPLAY_REFERRED',
+          outputProfileId: 'sRGB', isCancelled: (): boolean => false
+        });
+        if (result.pixels.length !== REC2020_FIXTURE_WIDTH * REC2020_FIXTURE_HEIGHT * 4) {
+          throw new Error(`EXIF ${orientation}: F16 输出尺寸无效`);
+        }
+        if (orientation === 1) {
+          F16CanvasDeviceSmokeService.assertDistinctExifReference(result.pixels);
+          reference = result.pixels;
+        } else {
+          if (reference === undefined) throw new Error('EXIF 方向基准未建立');
+          F16CanvasDeviceSmokeService.assertExifPermutation(reference, result.pixels, orientation);
+        }
+        passed.push(orientation);
+        hashes.push(`${orientation}:${F16CanvasDeviceSmokeService.fnv1a32(result.pixels)}`);
+      } finally {
+        try { if (fileIo.accessSync(path)) fileIo.unlinkSync(path); } catch (_error) {}
+      }
+    }
+    return { orientations: passed, hashes };
+  }
+
+  private static assertDistinctExifReference(pixels: Uint8Array): void {
+    let different = 0;
+    for (let index = 1; index < REC2020_FIXTURE_WIDTH; index += 1) {
+      const offset = index * 4;
+      if (pixels[offset] !== pixels[0] || pixels[offset + 1] !== pixels[1] ||
+        pixels[offset + 2] !== pixels[2]) different += 1;
+    }
+    if (different < 2) throw new Error('EXIF 方向设备夹具没有足够的可区分色块');
+  }
+
+  private static assertExifPermutation(reference: Uint8Array, actual: Uint8Array,
+    orientation: number): void {
+    const order = orientation === 6 ? [0, 1, 2, 3] : [3, 2, 1, 0];
+    for (let target = 0; target < order.length; target += 1) {
+      const sourceOffset = order[target] * 4;
+      const targetOffset = target * 4;
+      for (let channel = 0; channel < 4; channel += 1) {
+        if (actual[targetOffset + channel] !== reference[sourceOffset + channel]) {
+          throw new Error(`EXIF ${orientation}: 生产执行器像素方向不等价`);
+        }
+      }
+    }
   }
 
   private static async runLargeCase(directory: string, id: string, width: number,

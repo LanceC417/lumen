@@ -213,6 +213,8 @@ import {
   EditorAdjustmentPageBridge,
   EditorAdjustmentPageController
 } from './EditorAdjustmentPageController';
+import { EditorColorMigrationPageBridge } from './EditorColorMigrationPageController';
+import { EditorColorMigrationPageSection } from './EditorColorMigrationPageSection';
 import {
   WorkflowTakeoverPageBridge,
   WorkflowTakeoverPageController
@@ -470,6 +472,13 @@ struct Index {
     };
   }
 
+  private editorColorMigrationPageBridge(): EditorColorMigrationPageBridge { return {
+      chrome: this.chromeState, getSession: (): EditorSession => this.editorSession,
+      updateSession: (session: EditorSession, recordHistory?: boolean): void =>
+        this.updateEditorSession(session, recordHistory === undefined ? true : recordHistory),
+      syncDraft: (session: EditorSession): void => this.syncSelectedLayerDraft(session), requestPreview: (): void => this.requestCanvasCompositePreview(this.editorSession, 0, true),
+      saveProject: (): Promise<void> => this.projectPageController.save(this.projectPageBridge(), true)
+    }; }
   /** 工作流手动接管只通过显式桥接调用遮罩与修复工具，避免控制器形成循环依赖。 */
   private workflowTakeoverPageBridge(): WorkflowTakeoverPageBridge {
     return {
@@ -1321,7 +1330,7 @@ struct Index {
       exportDelivery: this.exportState.showExportDeliveryDialog,
       newCanvas: this.shellState.showNewCanvasDialog,
       deleteProject: this.projectState.pendingDeleteProjectId !== '',
-      editorToolDialog: this.shellState.showCommandPalette || this.maskState.showLayerMaskDialog || this.selectionState.showSelectionBrushDialog || this.repairState.showLocalRepairDialog || this.sourceFrameState.showSourceFrameBrushDialog || this.chromeState.showAdjustmentPresetDialog || this.chromeState.showLutDialog || this.chromeState.showParameterSyncDialog,
+      editorToolDialog: this.shellState.showCommandPalette || this.maskState.showLayerMaskDialog || this.selectionState.showSelectionBrushDialog || this.repairState.showLocalRepairDialog || this.sourceFrameState.showSourceFrameBrushDialog || this.chromeState.showAdjustmentPresetDialog || this.chromeState.showLutDialog || this.chromeState.showParameterSyncDialog || this.chromeState.showColorMigrationDialog,
       businessDialog: this.batchState.showBatchExportDialog || this.workflowState.selectedWorkflowKind !== '' || this.workflowState.workflowWorkbenchJobId !== '' || this.workflowState.showTemporalCandidateDialog || this.workflowState.showTimelapseReviewDialog || this.layerCreationState.generalLayerDialogMode !== '',
       historyPanel: this.currentView === 'editor' && this.chromeState.editorHistoryVisible, editorView: this.currentView === 'editor'
     });
@@ -1426,6 +1435,10 @@ struct Index {
       else if (this.activeGlobalDialog() === 'temporal-candidate') this.temporalCandidateDialog()
       else if (this.activeGlobalDialog() === 'timelapse-review') this.timelapseReviewDialog()
       else if (this.activeGlobalDialog() === 'batch-export') this.batchExportDialog()
+      else if (this.activeGlobalDialog() === 'color-migration') {
+        EditorColorMigrationPageSection({ chrome: this.chromeState, isDarkMode: this.isDarkMode,
+          viewportWidth: this.chromeState.viewportWidth, viewportHeight: this.chromeState.viewportHeight, bridgeProvider: (): EditorColorMigrationPageBridge => this.editorColorMigrationPageBridge() })
+      }
       else if (this.activeGlobalDialog() === 'adjustment-preset') this.adjustmentPresetDialog()
       else if (this.activeGlobalDialog() === 'lut-library') this.lutLibraryDialog()
       else if (this.activeGlobalDialog() === 'parameter-sync') this.parameterSyncDialog()
@@ -1761,6 +1774,8 @@ struct Index {
       curveChannel: this.chromeState.editorCurveChannel,
       toneModelVersion: EditorSessionService.getLayerAdjustments(this.editorSession, this.editorSession.selectedLayerId).toneModelVersion ?? 1,
       hasLegacyAdjustments: this.editorAdjustmentPageController.hasLegacyAdjustments(this.editorAdjustmentPageBridge()),
+      showProjectColorMigration: !(this.editorSession.document.colorPipeline?.mode === 'LINEAR_REC2020_F16' &&
+        this.editorSession.document.colorPipeline?.version === 2),
       hslChannel: this.chromeState.editorHslChannel,
       gradingZone: this.chromeState.editorColorGradingZone,
       locked: EditorPageQuery.layerLocked(this.editorSession, this.editorSession.selectedLayerId),
@@ -1809,6 +1824,7 @@ struct Index {
       onSelectHslChannel: (channel: string) => { if (this.chromeState.editorHslChannel !== channel) { this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()); this.chromeState.editorHslChannel = channel; this.chromeState.editorAdjustmentUiNonce += 1; } },
       onConstrainValue: (id: LumenAdjustmentControlId, value: number) => this.editorAdjustmentPageController.constrainValue(this.editorAdjustmentPageBridge(), id, value),
       onUpgradeToneModel: () => this.editorAdjustmentPageController.upgradeToneModel(this.editorAdjustmentPageBridge()),
+      onOpenProjectColorMigration: () => { this.chromeState.colorMigrationReference = 'DISPLAY_REFERRED'; this.chromeState.colorMigrationMessage = ''; this.chromeState.showColorMigrationDialog = true; },
       onSelectGradingZone: (zone: string) => { if (this.chromeState.editorColorGradingZone !== zone) { this.editorDocumentPageController.cancelInteractiveAdjustment(this.editorDocumentPageBridge()); this.chromeState.editorColorGradingZone = zone; this.chromeState.editorAdjustmentUiNonce += 1; } },
       onValueChange: (id: LumenAdjustmentControlId, value: number) => {
         if (this.chromeState.editorDockGroup === 'crop') this.ensureCropDraft();

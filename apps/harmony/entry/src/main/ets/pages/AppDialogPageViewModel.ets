@@ -23,6 +23,7 @@ export class AppDialogPageViewModel {
     shell.showCommandPalette = false;
     if (!chrome.adjustmentPresetBusy) chrome.showAdjustmentPresetDialog = false;
     if (!chrome.lutBusy) chrome.showLutDialog = false;
+    chrome.showColorMigrationDialog = false;
     chrome.showParameterSyncDialog = false;
     if (!mask.layerMaskBusy) mask.showLayerMaskDialog = false;
     if (!repair.localRepairBusy) repair.showLocalRepairDialog = false;
@@ -42,6 +43,7 @@ export class AppDialogPageViewModel {
       exportState.showExportDeliveryDialog || chrome.showAdjustmentPresetDialog || mask.showLayerMaskDialog ||
       repair.showLocalRepairDialog || sourceFrame.showSourceFrameBrushDialog || batch.showBatchExportDialog ||
       chrome.showLutDialog || chrome.showParameterSyncDialog || selection.showSelectionBrushDialog ||
+      chrome.showColorMigrationDialog ||
       workflow.showTemporalCandidateDialog || workflow.showTimelapseReviewDialog || shell.showOnboardingGuide ||
       shell.showCommandPalette || project.isEditingLayerName;
   }
@@ -60,6 +62,7 @@ export class AppDialogPageViewModel {
     if (repair.showLocalRepairDialog) return 'local-repair';
     if (selection.showSelectionBrushDialog) return 'selection-brush';
     if (chrome.showParameterSyncDialog) return 'parameter-sync';
+    if (chrome.showColorMigrationDialog) return 'color-migration';
     if (chrome.showLutDialog) return 'lut-library';
     if (chrome.showAdjustmentPresetDialog) return 'adjustment-preset';
     if (layerCreation.generalLayerDialogMode !== '') return 'general-layer';

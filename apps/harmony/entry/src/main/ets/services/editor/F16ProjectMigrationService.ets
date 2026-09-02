@@ -1,8 +1,10 @@
 import { EditorLayer, EditorSession, LayerAdjustments } from '../../models/EditorSession';
 import { DocumentColorInputReference } from '../../models/DocumentColorPipeline';
 import {
+  M4ColorMigrationAssessment,
   M4ColorMigrationPlan,
   M4MigrationLayerEvidence,
+  assessM4ColorMigration,
   planM4ColorMigration
 } from '../../models/DocumentColorMigrationMath';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
@@ -20,6 +22,15 @@ export interface F16ProjectMigrationResult {
 
 /** 显式整项目迁移；调用方只在展示披露并取得确认后传 appearanceAccepted=true。 */
 export class F16ProjectMigrationService {
+  static assess(session: EditorSession, inputReference: DocumentColorInputReference):
+    M4ColorMigrationAssessment {
+    return assessM4ColorMigration({
+      currentPipeline: session.document.colorPipeline,
+      inputReference,
+      layers: F16ProjectMigrationService.layerEvidence(session)
+    });
+  }
+
   static migrate(session: EditorSession, inputReference: DocumentColorInputReference,
     appearanceAccepted: boolean): F16ProjectMigrationResult {
     const evidence = F16ProjectMigrationService.layerEvidence(session);
@@ -57,9 +68,9 @@ export class F16ProjectMigrationService {
       result.push({
         id: layer.id, type: layer.type, effectivelyVisible: visibleIds.has(layer.id),
         hasPixelAsset: layer.assetUri.trim() !== '',
-        toneModelVersion: adjustments.toneModelVersion,
-        spatialModelVersion: adjustments.spatialModelVersion,
-        hslModelVersion: adjustments.hslModelVersion,
+        toneModelVersion: adjustments.toneModelVersion ?? 1,
+        spatialModelVersion: adjustments.spatialModelVersion ?? 1,
+        hslModelVersion: adjustments.hslModelVersion ?? 1,
         sceneLinearVerified: F16ProjectMigrationService.sceneLinearVerified(layer)
       });
     }

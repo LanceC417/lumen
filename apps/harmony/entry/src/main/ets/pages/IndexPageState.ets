@@ -303,6 +303,9 @@ export class EditorChromePageState {
   lutMessage: string = '';
   lutBusy: boolean = false;
   showParameterSyncDialog: boolean = false;
+  showColorMigrationDialog: boolean = false;
+  colorMigrationReference: string = 'DISPLAY_REFERRED';
+  colorMigrationMessage: string = '';
   parameterSyncSelection: LayerParameterSyncSelection = LayerParameterSyncService.defaultSelection();
   parameterSyncTargetLayerIds: string[] = [];
   parameterSyncMessage: string = '';

@@ -66,7 +66,8 @@ export class WorkingRasterColorDeviceSmokeService {
     }
   }
 
-  private static writeFixture(path: string, bytes: Uint8Array): void {
+  /** 供设备烟测复用同一确定性 TIFF 写入边界，调用方仍负责删除自己的文件。 */
+  static writeFixture(path: string, bytes: Uint8Array): void {
     let file: fileIo.File | undefined = undefined;
     try {
       file = fileIo.openSync(path,

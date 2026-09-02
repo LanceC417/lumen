@@ -1,5 +1,19 @@
 /** 弹窗与触屏指引的固定文案。 */
 export const LUMEN_DIALOG_TRANSLATIONS: Record<string, string> = {
+  '已选择': 'Selected',
+  '升级项目工作色彩': 'Upgrade project working color',
+  '整份项目一次迁移，可通过一次撤销完整恢复': 'Migrate the whole project once and restore it with one undo',
+  '选择输入语义': 'Choose input semantics',
+  '显示参考（JPEG / PNG / 普通照片）': 'Display-referred (JPEG / PNG / regular photos)',
+  '保留 1.0 为显示白点；有增益时使用配方驱动肩部保护高光。': 'Keep 1.0 as display white; use a recipe-driven shoulder to protect highlights when gain is applied.',
+  '场景参考（已验证 RAW 线性图层）': 'Scene-referred (verified linear RAW layers)',
+  '保留大于 1 的场景高光；只有全部像素层证据可信时可选。': 'Preserve scene highlights above 1. Available only when every pixel layer has trusted evidence.',
+  '我已阅读并接受上述外观变化': 'I have read and accept the appearance changes above',
+  '迁移整份项目': 'Migrate the whole project',
+  '光线、HSL、空间细节与曲线统一迁移到 v2，旧参数值保留但画面可能变化': 'Tone, HSL, spatial detail and curves move to v2. Existing values remain, but appearance may change.',
+  'Orton 柔光与高光扩散改在线性光域相加，并由输出肩部统一滚降': 'Orton glow and highlight bloom become additive in linear light and share the output highlight shoulder.',
+  '创意混合模式通过显式 encoded-sRGB 适配器执行，超白和负分量不再逐通道硬裁': 'Creative blend modes use an explicit encoded-sRGB adapter; super-whites and negative components are no longer hard-clipped per channel.',
+  '项目切换为 scene-linear Rec.2020 / F16；撤销可恢复迁移前的完整项目合同': 'The project switches to scene-linear Rec.2020 / F16. Undo restores the complete pre-migration contract.',
   '存副本到图库': 'Save a copy to Gallery',
   '图库中会新增一张成片；可再次调整的参数保存在 Lumen 项目中。':
     'A new image will be added to Gallery. Re-editable adjustments remain in your Lumen project.',

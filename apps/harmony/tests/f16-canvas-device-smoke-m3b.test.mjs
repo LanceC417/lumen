@@ -27,4 +27,17 @@ describe('M3B target-device evidence contract', () => {
     assert.match(source, /cache\.hits <= 0 \|\| !cache\.hashStable \|\| !cache\.cancelled/);
     assert.match(source, /fileIo\.unlinkSync\(path\)/, 'large temporary fixtures must have an owner and cleanup');
   });
+
+  test('EXIF 1/3/6/8 use tagged TIFFs and production output must match an exact pixel permutation', () => {
+    const source = readFileSync(new URL(
+      '../entry/src/main/ets/services/dev/F16CanvasDeviceSmokeService.ets', import.meta.url
+    ), 'utf8');
+    assert.match(source, /const orientations: number\[\] = \[1, 3, 6, 8\]/);
+    assert.match(source, /createRec2020LinearTiffFixture\(orientation\)/);
+    assert.match(source, /F16CanvasPlatformExecutor\.render/);
+    assert.match(source, /assertDistinctExifReference/);
+    assert.match(source, /assertExifPermutation/);
+    assert.match(source, /exifOrientationsPassed/);
+    assert.match(source, /fileIo\.unlinkSync\(path\)/);
+  });
 });

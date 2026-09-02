@@ -2,9 +2,9 @@ export const REC2020_FIXTURE_WIDTH: number = 4;
 export const REC2020_FIXTURE_HEIGHT: number = 1;
 export const REC2020_FIXTURE_SRGB_TOLERANCE: number = 6;
 export const REC2020_FIXTURE_RELABEL_MINIMUM_DELTA: number = 20;
-export const REC2020_FIXTURE_ICC_OFFSET: number = 174;
+export const REC2020_FIXTURE_ICC_OFFSET: number = 186;
 export const REC2020_FIXTURE_ICC_LENGTH: number = 496;
-export const REC2020_FIXTURE_PIXEL_OFFSET: number = 670;
+export const REC2020_FIXTURE_PIXEL_OFFSET: number = 682;
 
 export const REC2020_FIXTURE_LINEAR_RGB: number[][] = [
   [0.18, 0.18, 0.18],
@@ -44,7 +44,10 @@ export interface WorkingRasterColorDeviceEvidence {
  * 构造 4×1 RGB16 TIFF。ICC 头、tag 表和 XYZ 色度值与固定 LibRaw 0.22.2
  * `Rec. 2020 gamma 1 toe slope 1` 输出一致，不经设备编码器生成。
  */
-export function createRec2020LinearTiffFixture(): Uint8Array {
+export function createRec2020LinearTiffFixture(orientation: number = 1): Uint8Array {
+  if (orientation !== 1 && orientation !== 3 && orientation !== 6 && orientation !== 8) {
+    throw new Error('Rec.2020 设备夹具只支持 EXIF 方向 1、3、6、8');
+  }
   const bytes = new Uint8Array(REC2020_FIXTURE_PIXEL_OFFSET + REC2020_FIXTURE_WIDTH * 3 * 2);
   const view = new DataView(bytes.buffer);
   bytes[0] = 0x49;
@@ -54,7 +57,7 @@ export function createRec2020LinearTiffFixture(): Uint8Array {
   const entries: number[][] = [
     [256, 4, 1, REC2020_FIXTURE_WIDTH], [257, 4, 1, REC2020_FIXTURE_HEIGHT],
     [258, 3, 3, 158], [259, 3, 1, 1], [262, 3, 1, 2],
-    [273, 4, 1, REC2020_FIXTURE_PIXEL_OFFSET], [277, 3, 1, 3],
+    [273, 4, 1, REC2020_FIXTURE_PIXEL_OFFSET], [274, 3, 1, orientation], [277, 3, 1, 3],
     [278, 4, 1, REC2020_FIXTURE_HEIGHT], [279, 4, 1, REC2020_FIXTURE_WIDTH * 3 * 2],
     [284, 3, 1, 1], [339, 3, 3, 166],
     [34675, 7, REC2020_FIXTURE_ICC_LENGTH, REC2020_FIXTURE_ICC_OFFSET]
@@ -71,12 +74,12 @@ export function createRec2020LinearTiffFixture(): Uint8Array {
       view.setUint32(offset + 8, entries[index][3], true);
     }
   }
-  view.setUint16(158, 16, true);
-  view.setUint16(160, 16, true);
-  view.setUint16(162, 16, true);
-  view.setUint16(166, 1, true);
-  view.setUint16(168, 1, true);
-  view.setUint16(170, 1, true);
+  view.setUint16(170, 16, true);
+  view.setUint16(172, 16, true);
+  view.setUint16(174, 16, true);
+  view.setUint16(178, 1, true);
+  view.setUint16(180, 1, true);
+  view.setUint16(182, 1, true);
   writeLibRawRec2020Icc(bytes, REC2020_FIXTURE_ICC_OFFSET);
   for (let pixel = 0; pixel < REC2020_FIXTURE_LINEAR_RGB.length; pixel += 1) {
     for (let channel = 0; channel < 3; channel += 1) {

@@ -4,6 +4,7 @@ export type LumenGlobalDialogId =
   'none' | 'new-canvas' | 'raw-development' | 'leave-project' |
   'workflow-start' | 'workflow-run' | 'deep-space-info' | 'temporal-candidate' | 'timelapse-review' |
   'general-layer' | 'adjustment-preset' | 'lut-library' |
+  'color-migration' |
   'parameter-sync' | 'selection-brush' | 'layer-mask' | 'local-repair' |
   'source-frame-brush' | 'batch-export' | 'service-status' | 'onboarding' |
   'contextual-failure' | 'feedback';

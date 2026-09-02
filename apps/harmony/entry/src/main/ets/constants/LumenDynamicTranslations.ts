@@ -28,6 +28,7 @@ const LUMEN_ERROR_PREFIXES: Record<string, string> = {
 
 /** 仅匹配完整展示模板；文件名、用户名称与自由文本作为参数原样保留。 */
 const LUMEN_DISPLAY_PATTERNS: LumenDisplayPattern[] = [
+  { pattern: /^将升级 (\d+) 个图层配方$/, render: (p) => `${p[1]} layer recipes will be upgraded` },
   { pattern: /^(\d+) 位容器，当前有效精度 (\d+) 位；内嵌 sRGB，不会恢复已丢失的色阶。$/, render: (p) => `${p[1]}-bit container with ${p[2]}-bit effective precision; embedded sRGB. Lost tonal levels cannot be recovered.` },
   { pattern: /^(\d+)–(\d+) 张已显影照片$/, render: (p) => `${p[1]}–${p[2]} developed photos` },
   { pattern: /^(\d+)–(\d+) 张(.+)$/, render: (p, t) => `${p[1]}–${p[2]} ${t(p[3])}` },

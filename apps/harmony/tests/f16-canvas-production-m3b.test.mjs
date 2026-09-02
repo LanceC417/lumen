@@ -124,7 +124,20 @@ describe('M3B-B6 production recipe and platform capability', () => {
     assert.equal(tree.pixelLayers[0].layer.id, 'child');
     assert.throws(() => planF16CanvasProduction({ ...base,
       visibleLayers: [layer({ maskEnabled: true })] }), /像素引用/);
-    assert.throws(() => planF16CanvasProduction({ ...base, source: { ...base.source, orientation: 6 } }), /EXIF/);
+    for (const orientation of [3, 6, 8]) {
+      const swapsAxes = orientation === 6 || orientation === 8;
+      const oriented = planF16CanvasProduction({ ...base, source: {
+        width: swapsAxes ? 4000 : 6000, height: swapsAxes ? 6000 : 4000,
+        storageWidth: 6000, storageHeight: 4000, orientation
+      } });
+      assert.equal(oriented.pixelLayers[0].orientation, orientation);
+      assert.equal(oriented.pixelLayers[0].storageWidth, 6000);
+    }
+    assert.throws(() => planF16CanvasProduction({ ...base,
+      source: { ...base.source, orientation: 2 } }), /EXIF/);
+    assert.throws(() => planF16CanvasProduction({ ...base, source: {
+      width: 6000, height: 4000, storageWidth: 6000, storageHeight: 4000, orientation: 6
+    } }), /尺寸与存储尺寸不一致/);
   });
 
   test('platform source proves region decode, cache orchestration, unpremultiply and shared sink wiring', () => {

@@ -96,6 +96,17 @@ export function copyDocumentColorPipeline(value: DocumentColorPipeline): Documen
   return copied;
 }
 
+/** scene-referred 是文档级合同；没有可信线性证据的新像素必须在写入前拒绝。 */
+export function assertScenePixelLayerAdditionAllowed(currentPipeline: DocumentColorPipeline | undefined,
+  sceneLinearVerified: boolean): void {
+  if (!isValidDocumentColorPipeline(currentPipeline)) throw new Error('项目工作域合同无效');
+  if (currentPipeline !== undefined && currentPipeline.mode === 'LINEAR_REC2020_F16' &&
+    currentPipeline.version === 2 && currentPipeline.inputReference === 'SCENE_REFERRED' &&
+    !sceneLinearVerified) {
+    throw new Error('scene-referred 项目不能直接加入普通显示编码素材；请先转换为已验证的 scene-linear Rec.2020 图层');
+  }
+}
+
 /**
  * 旧版/缺失工作域明确是 display-referred；v1 F16 没有足够证据，禁止猜测。
  * 只有 v2 F16 合同可进入 M3A/M3B 输出映射。

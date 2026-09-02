@@ -30,10 +30,24 @@ export interface M4ColorMigrationRequest {
   layers: M4MigrationLayerEvidence[];
 }
 
+export interface M4ColorMigrationAssessmentRequest {
+  currentPipeline?: DocumentColorPipeline;
+  inputReference: DocumentColorInputReference;
+  layers: M4MigrationLayerEvidence[];
+}
+
 export interface M4ColorMigrationPlan {
   version: string;
   targetPipeline: DocumentColorPipeline;
   recipeLayerIds: string[];
+  changesAppearance: boolean;
+  disclosures: string[];
+}
+
+export interface M4ColorMigrationAssessment {
+  available: boolean;
+  blocker: string;
+  recipeLayerCount: number;
   changesAppearance: boolean;
   disclosures: string[];
 }
@@ -44,6 +58,27 @@ const APPEARANCE_DISCLOSURES: string[] = [
   '创意混合模式通过显式 encoded-sRGB 适配器执行，超白和负分量不再逐通道硬裁',
   '项目切换为 scene-linear Rec.2020 / F16；撤销可恢复迁移前的完整项目合同'
 ];
+
+export function m4AppearanceDisclosures(): string[] {
+  return APPEARANCE_DISCLOSURES.slice();
+}
+
+/** UI 的只读能力探测与正式迁移共用同一个计划器，避免按钮状态和提交判据漂移。 */
+export function assessM4ColorMigration(request: M4ColorMigrationAssessmentRequest):
+  M4ColorMigrationAssessment {
+  try {
+    const plan = planM4ColorMigration({ ...request, appearanceAccepted: true });
+    return {
+      available: true, blocker: '', recipeLayerCount: plan.recipeLayerIds.length,
+      changesAppearance: plan.changesAppearance, disclosures: plan.disclosures.slice()
+    };
+  } catch (error) {
+    return {
+      available: false, blocker: (error as Error).message, recipeLayerCount: 0,
+      changesAppearance: false, disclosures: m4AppearanceDisclosures()
+    };
+  }
+}
 
 /** M4 只生成一次整项目迁移计划；没有明确外观确认时绝不返回可写入合同。 */
 export function planM4ColorMigration(request: M4ColorMigrationRequest): M4ColorMigrationPlan {
