@@ -40,7 +40,7 @@ function recipe(overrides = {}) {
   };
 }
 
-describe('M3B-B5 production recipe and platform capability', () => {
+describe('M3B-B6 production recipe and platform capability', () => {
   test('the v2 layer recipe compiles every connected node once in deterministic order', () => {
     const adjusted = recipe({
       exposure: 1, contrast: 12, temperature: 8, vibrance: 9, saturation: 7,
@@ -75,7 +75,7 @@ describe('M3B-B5 production recipe and platform capability', () => {
     assert.deepEqual(compileF16LayerRecipe(layer({ lut: { strength: 0 } }), recipe()), []);
   });
 
-  test('only exact full-size or <=4MP same-aspect single flat photos are publishable', () => {
+  test('single flat photos add bounded geometry and mask production capabilities', () => {
     const base = {
       visibleLayers: [layer()], documentWidth: 6000, documentHeight: 4000,
       outputWidth: 6000, outputHeight: 4000,
@@ -86,10 +86,37 @@ describe('M3B-B5 production recipe and platform capability', () => {
     assert.equal(exact.orchestratorVersion, F16_CANVAS_PRODUCTION_ORCHESTRATOR_VERSION);
     const preview = planF16CanvasProduction({ ...base, outputWidth: 1500, outputHeight: 1000 });
     assert.equal(preview.readMode, 'RESIZED_PIXEL_MAP');
+    const geometric = planF16CanvasProduction({
+      ...base,
+      visibleLayers: [layer({ geometry: {
+        lens: { k1: 0.12 }, rotationDegrees: 8, verticalPerspective: 0.1
+      } })]
+    });
+    assert.equal(geometric.geometryMode, 'DYNAMIC_INVERSE');
+    assert.equal(geometric.readMode, 'DYNAMIC_GEOMETRY_REGION_DECODE');
+    const masked = planF16CanvasProduction({
+      ...base,
+      visibleLayers: [layer({
+        maskUri: '/tmp/mask.png', maskEnabled: true, maskWidth: 1000, maskHeight: 667,
+        maskDensity: 0.7, maskInverted: true
+      })]
+    });
+    assert.equal(masked.maskEnabled, true);
+    assert.equal(masked.readMode, 'DYNAMIC_GEOMETRY_REGION_DECODE');
+    const fiftyMp = {
+      visibleLayers: [layer()], documentWidth: 10000, documentHeight: 5000,
+      outputWidth: 10000, outputHeight: 5000,
+      source: { width: 10000, height: 5000, orientation: 1 }
+    };
+    assert.equal(planF16CanvasProduction(fiftyMp).readMode, 'EXACT_REGION_DECODE');
+    assert.throws(() => planF16CanvasProduction({ ...fiftyMp,
+      visibleLayers: [layer({ geometry: { rotationDegrees: 1 } })] }), /32MP/);
     assert.throws(() => planF16CanvasProduction({ ...base, outputWidth: 3000, outputHeight: 2000 }), /4MP/);
     assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer(), layer({ id: '2' })] }), /单个/);
-    assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer({ maskEnabled: true })] }), /蒙版/);
-    assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer({ geometry: {} })] }), /几何/);
+    assert.throws(() => planF16CanvasProduction({ ...base,
+      visibleLayers: [layer({ geometry: { crop: { left: 0.1 } } })] }), /裁切/);
+    assert.throws(() => planF16CanvasProduction({ ...base,
+      visibleLayers: [layer({ maskEnabled: true })] }), /像素引用/);
     assert.throws(() => planF16CanvasProduction({ ...base, source: { ...base.source, orientation: 6 } }), /EXIF/);
   });
 
@@ -100,11 +127,22 @@ describe('M3B-B5 production recipe and platform capability', () => {
     const working = readFileSync(new URL(
       '../entry/src/main/ets/services/render/WorkingRasterImageService.ets', import.meta.url
     ), 'utf8');
+    const maskSource = readFileSync(new URL(
+      '../entry/src/main/ets/services/render/F16MaskPlatformService.ets', import.meta.url
+    ), 'utf8');
     assert.match(working, /desiredRegion: options\.desiredRegion/);
     assert.match(source, /decodeLinearRec2020F16/);
     assert.match(source, /desiredRegion:/);
     assert.match(source, /F16TileCacheService\.read/);
     assert.match(source, /F16TileCacheService\.write/);
+    assert.match(source, /planGeometryOutputTile/);
+    assert.match(source, /transformRgbaF16Tile/);
+    assert.match(source, /planGeometryMaskTileSource/);
+    assert.match(source, /F16MaskPlatformService\.readCoverage/);
+    assert.match(source, /maskCoverage/);
+    assert.match(maskSource, /desiredRegion:/);
+    assert.match(maskSource, /inspectFrame/);
+    assert.match(maskSource, /coverageChannel/);
     assert.match(source, /renderF16TileReference/);
     assert.match(source, /renderF16CanvasOutputTileReference/);
     assert.match(source, /image\.AlphaType\.PREMUL/);

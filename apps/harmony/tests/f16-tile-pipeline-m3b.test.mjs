@@ -121,6 +121,7 @@ describe('M3B F16 tile/storage boundary foundation', () => {
     const input = {
       sourceIdentity: 'asset|42',
       sourceReadIdentity: 'EXACT_REGION_DECODE|8000x4000',
+      geometryIdentity: '{"rotationDegrees":0}',
       recipeIdentity: 'recipe|7',
       colorPipelineIdentity: 'LINEAR_REC2020_F16|2|DISPLAY_REFERRED',
       outputProfileId: 'sRGB',
@@ -144,6 +145,7 @@ describe('M3B F16 tile/storage boundary foundation', () => {
       { layerCompositeVersion: 'F16_EXTENDED_SRGB_SOURCE_OVER_V3' },
       { tileExecutorVersion: 'F16_CANVAS_TILE_OUTPUT_V2' },
       { sourceReadIdentity: 'RESIZED_PIXEL_MAP|8000x4000' },
+      { geometryIdentity: '{"rotationDegrees":1}' },
       { frameWidth: 4000 }, { frameHeight: 2000 }
     ]) {
       assert.notEqual(createF16TileCacheBaseIdentity({ ...input, ...changed }), base);

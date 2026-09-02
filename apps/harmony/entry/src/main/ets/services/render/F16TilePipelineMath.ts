@@ -13,7 +13,7 @@ export const M3B_MAXIMUM_FRAME_EDGE: number = 32_768;
 export const M3B_F16_RGBA_BYTES_PER_PIXEL: number = 8;
 export const M3B_FLOAT32_RGBA_BYTES_PER_PIXEL: number = 16;
 export const M3B_MAXIMUM_ACTIVE_FLOAT32_RASTERS: number = 4;
-export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V3';
+export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V4';
 
 export interface F16TileRect {
   x: number;
@@ -53,6 +53,7 @@ export interface F16TileCancelSignal {
 export interface F16TileCacheBaseInput {
   sourceIdentity: string;
   sourceReadIdentity: string;
+  geometryIdentity: string;
   recipeIdentity: string;
   colorPipelineIdentity: string;
   outputProfileId: string;
@@ -173,6 +174,7 @@ export function renderF16TileReference(sourcePixels: Uint16Array, tile: F16TileD
 export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): string {
   assertIdentityPart(input.sourceIdentity, 'source');
   assertIdentityPart(input.sourceReadIdentity, 'source read');
+  assertIdentityPart(input.geometryIdentity, 'geometry');
   assertIdentityPart(input.recipeIdentity, 'recipe');
   assertIdentityPart(input.colorPipelineIdentity, 'color pipeline');
   assertIdentityPart(input.outputProfileId, 'output profile');
@@ -194,6 +196,7 @@ export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): st
     F16_TILE_CACHE_IDENTITY_VERSION,
     identityPart(input.sourceIdentity),
     identityPart(input.sourceReadIdentity),
+    identityPart(input.geometryIdentity),
     identityPart(input.recipeIdentity),
     identityPart(input.colorPipelineIdentity),
     identityPart(input.outputProfileId),

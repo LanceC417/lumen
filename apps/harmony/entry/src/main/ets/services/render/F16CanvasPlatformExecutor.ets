@@ -17,6 +17,10 @@ import {
 } from './F16CanvasTileExecutorMath';
 import { F16_LAYER_COMPOSITE_VERSION } from './F16LayerCompositeMath';
 import {
+  F16MaskPlatformService
+} from './F16MaskPlatformService';
+import type { F16MaskPlatformHandle } from './F16MaskPlatformService';
+import {
   compileF16LayerRecipe,
   f16LayerRecipeIdentity
 } from './F16LayerRecipeMath';
@@ -31,6 +35,13 @@ import {
 } from './F16TilePipelineMath';
 import type { F16TileDescriptor, F16TileRect } from './F16TilePipelineMath';
 import { GEOMETRY_TILE_MAPPING_VERSION } from './GeometryMath';
+import {
+  planGeometryMaskTileSource,
+  planGeometryOutputTile,
+  transformMaskCoverageTile,
+  transformRgbaF16Tile
+} from './GeometryMath';
+import type { GeometryTilePlan, GeometryTileRect } from './GeometryMath';
 import { OUTPUT_GAMUT_MAPPING_VERSION } from './OutputGamutMappingMath';
 import { WorkingRasterImageService } from './WorkingRasterImageService';
 import { floatToHalf, halfToFloat } from './WorkingColorSpaceMath';
@@ -67,18 +78,19 @@ interface SourceDescriptor {
   orientation: number;
 }
 
-/** B5 的首条真实平台链：ImageKit F16 局部读取 → 配方 tile → 缓存 → M3A → RGBA8 sink。 */
+/** B6 单平面平台链：动态几何/蒙版局部读取 → 配方 tile → 缓存 → M3A → RGBA8 sink。 */
 export class F16CanvasPlatformExecutor {
   static async render(request: F16CanvasPlatformRequest): Promise<F16CanvasPlatformResult> {
     F16CanvasPlatformExecutor.assertNotCancelled(request.isCancelled);
     if (request.visibleLayers.length !== 1) {
       // 在打开源文件前先关闭最常见的结构能力缺口。
-      throw new Error('F16 B5 生产切片当前只放行单个可见像素图层');
+      throw new Error('F16 B6 生产切片当前只放行单个可见像素图层');
     }
     const layer = request.visibleLayers[0];
     const nodes = compileF16LayerRecipe(layer, AdjustmentPipelineService.fromLayer(layer));
     const handle = F16CanvasPlatformExecutor.openSource(layer.assetUri);
     let resizedPixelMap: image.PixelMap | undefined = undefined;
+    let maskHandle: F16MaskPlatformHandle | undefined = undefined;
     try {
       const descriptor = await F16CanvasPlatformExecutor.readSourceDescriptor(handle.source);
       const production = planF16CanvasProduction({
@@ -89,6 +101,14 @@ export class F16CanvasPlatformExecutor {
         outputHeight: request.outputHeight,
         source: descriptor
       });
+      if (production.maskEnabled) {
+        maskHandle = await F16MaskPlatformService.open(
+          layer.maskUri === undefined ? '' : layer.maskUri,
+          layer.maskWidth,
+          layer.maskHeight,
+          request.isCancelled
+        );
+      }
       const tilePlan = createF16TilePlan(production.width, production.height, nodes);
       const policy = compileF16OutputTonePolicy(request.inputReference, nodes);
       const output = F16CanvasPlatformExecutor.allocateOutput(production.width, production.height);
@@ -112,6 +132,15 @@ export class F16CanvasPlatformExecutor {
       for (let index = 0; index < tilePlan.tiles.length; index += 1) {
         F16CanvasPlatformExecutor.assertNotCancelled(request.isCancelled);
         const tile = tilePlan.tiles[index];
+        const geometryPlan = production.geometryMode === 'DYNAMIC_INVERSE' || maskHandle !== undefined
+          ? planGeometryOutputTile(
+            production.sourceWidth,
+            production.sourceHeight,
+            production.width,
+            production.height,
+            tile.source,
+            layer.geometry
+          ) : undefined;
         const entryIdentity = baseIdentity === '' ? '' : createF16TileCacheEntryIdentity(baseIdentity, tile.core);
         let adjusted = F16CanvasPlatformExecutor.readCache(
           request.cacheContext, entryIdentity, tile.core.width, tile.core.height
@@ -119,11 +148,17 @@ export class F16CanvasPlatformExecutor {
         if (adjusted !== undefined) {
           cacheHits += 1;
         } else {
-          const sourcePixels = resizedPixelMap === undefined
-            ? await F16CanvasPlatformExecutor.decodeExactRegion(handle.source, tile, request.isCancelled)
-            : await F16CanvasPlatformExecutor.readPixelMapRegion(
-              resizedPixelMap, resizedAlphaType, tile.source, request.isCancelled
-            );
+          const sourcePixels = production.readMode === 'DYNAMIC_GEOMETRY_REGION_DECODE'
+            ? await F16CanvasPlatformExecutor.decodeGeometryTile(
+              handle.source,
+              geometryPlan as GeometryTilePlan,
+              request.isCancelled
+            ) : resizedPixelMap === undefined
+              ? await F16CanvasPlatformExecutor.decodeSourceRegion(
+                handle.source, tile.source, request.isCancelled
+              ) : await F16CanvasPlatformExecutor.readPixelMapRegion(
+                resizedPixelMap, resizedAlphaType, tile.source, request.isCancelled
+              );
           adjusted = renderF16TileReference(sourcePixels, tile, nodes, {
             cancelled: request.isCancelled()
           });
@@ -132,8 +167,22 @@ export class F16CanvasPlatformExecutor {
             adjusted, request.isCancelled
           );
         }
+        const maskCoverage = maskHandle === undefined ? undefined
+          : await F16CanvasPlatformExecutor.decodeMaskCore(
+            maskHandle,
+            geometryPlan as GeometryTilePlan,
+            tile,
+            request.isCancelled
+          );
         const encoded = renderF16CanvasOutputTileReference([
-          { pixels: adjusted, opacity: layer.opacity, blendMode: production.blendMode }
+          {
+            pixels: adjusted,
+            opacity: layer.opacity,
+            blendMode: production.blendMode,
+            maskCoverage,
+            maskInverted: layer.maskInverted === true,
+            maskDensity: layer.maskDensity === undefined ? 1 : layer.maskDensity
+          }
         ], tile.core.width, tile.core.height, 'SRGB_D65', policy, request.isCancelled);
         F16CanvasPlatformExecutor.writeOutputTile(output, production.width, tile, encoded.pixels);
         if (request.onTile !== undefined) request.onTile(index + 1, tilePlan.tiles.length, cacheHits);
@@ -151,33 +200,57 @@ export class F16CanvasPlatformExecutor {
       if (resizedPixelMap !== undefined) {
         try { await resizedPixelMap.release(); } catch (_error) {}
       }
+      if (maskHandle !== undefined) await F16MaskPlatformService.close(maskHandle);
       await F16CanvasPlatformExecutor.closeSource(handle);
     }
   }
 
-  private static async decodeExactRegion(source: image.ImageSource, tile: F16TileDescriptor,
+  private static async decodeSourceRegion(source: image.ImageSource, rect: GeometryTileRect,
     isCancelled: () => boolean): Promise<Uint16Array> {
     const decoded = await WorkingRasterImageService.decodeLinearRec2020F16(source, {
       desiredRegion: {
-        x: tile.source.x,
-        y: tile.source.y,
-        size: { width: tile.source.width, height: tile.source.height }
+        x: rect.x,
+        y: rect.y,
+        size: { width: rect.width, height: rect.height }
       },
       editable: false,
       cancelSignal: { cancelled: isCancelled() }
     });
     try {
-      if (decoded.width !== tile.source.width || decoded.height !== tile.source.height) {
+      if (decoded.width !== rect.width || decoded.height !== rect.height) {
         throw new Error('ImageKit F16 区域解码尺寸与 tile 计划不一致');
       }
       const info = await decoded.pixelMap.getImageInfo();
-      const buffer = new ArrayBuffer(tile.source.width * tile.source.height * 8);
+      const buffer = new ArrayBuffer(rect.width * rect.height * 8);
       await decoded.pixelMap.readPixelsToBuffer(buffer);
       F16CanvasPlatformExecutor.assertNotCancelled(isCancelled);
       return F16CanvasPlatformExecutor.toUnpremultiplied(new Uint16Array(buffer), info.alphaType);
     } finally {
       await decoded.pixelMap.release();
     }
+  }
+
+  private static async decodeGeometryTile(source: image.ImageSource, plan: GeometryTilePlan,
+    isCancelled: () => boolean): Promise<Uint16Array> {
+    const regional = plan.source.width === 0 || plan.source.height === 0
+      ? new Uint16Array(0)
+      : await F16CanvasPlatformExecutor.decodeSourceRegion(source, plan.source, isCancelled);
+    F16CanvasPlatformExecutor.assertNotCancelled(isCancelled);
+    return transformRgbaF16Tile(regional, plan).pixels;
+  }
+
+  private static async decodeMaskCore(handle: F16MaskPlatformHandle, geometry: GeometryTilePlan,
+    tile: F16TileDescriptor, isCancelled: () => boolean): Promise<Uint8Array> {
+    const maskPlan = planGeometryMaskTileSource(geometry, handle.width, handle.height);
+    const regional = await F16MaskPlatformService.readCoverage(handle, maskPlan.source, isCancelled);
+    const expanded = transformMaskCoverageTile(regional, maskPlan).coverage;
+    const core = new Uint8Array(tile.core.width * tile.core.height);
+    for (let y = 0; y < tile.core.height; y += 1) {
+      const source = (tile.coreOffsetY + y) * tile.source.width + tile.coreOffsetX;
+      core.set(expanded.subarray(source, source + tile.core.width), y * tile.core.width);
+    }
+    F16CanvasPlatformExecutor.assertNotCancelled(isCancelled);
+    return core;
   }
 
   private static async readPixelMapRegion(pixelMap: image.PixelMap,
@@ -247,6 +320,7 @@ export class F16CanvasPlatformExecutor {
     return createF16TileCacheBaseIdentity({
       sourceIdentity,
       sourceReadIdentity: `${production.readMode}|${production.sourceWidth}x${production.sourceHeight}`,
+      geometryIdentity: production.geometryIdentity,
       recipeIdentity: f16LayerRecipeIdentity(nodes),
       colorPipelineIdentity: `LINEAR_REC2020_F16_V2_${request.inputReference}`,
       outputProfileId: request.outputProfileId,

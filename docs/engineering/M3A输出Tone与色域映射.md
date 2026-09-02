@@ -96,7 +96,7 @@ node --test \
 
 - 日落橙红、深蓝天空、霓虹、高饱和花叶、ColorChecker 与加性超白的真实样片视觉评审尚未完成；固定数学夹具不能代替摄影样片。
 - 目标 HarmonyOS 设备的 sRGB/P3 面板、ImageKit profile、显示截图、耗时和能耗尚未取得。
-- M3B-B5 已冻结“tile/cache 边界 F16、融合节点内部 Float32”、几何动态源包围盒、像素/蒙版共用逆映射、八种显式域混合及真实持久缓存合同；单个普通图片图层的生产执行器已让 Float32 合成直接进入本模块并以 sRGB 工作 sink 交给既有 profile 编码边界，未增加中间 F16 往返。多层/组/几何/蒙版/LUT 仍 fail-closed，不得把首批能力推断为全画布生产启用。
+- M3B-B6 已冻结“tile/cache 边界 F16、融合节点内部 Float32”、几何动态源包围盒、像素/蒙版共用逆映射、八种显式域混合及真实持久缓存合同；单个普通图片图层的生产执行器已让无裁切几何/蒙版后的 Float32 合成直接进入本模块并以 sRGB 工作 sink 交给既有 profile 编码边界，未增加中间 F16 往返。多层/组/几何裁切/LUT 仍 fail-closed，不得把首批能力推断为全画布生产启用。
 - M4 必须把 glow/bloom 外观变化、旧项目显式迁移、输出 profile 和前后对照一并交给用户确认。
 - M4 还必须展示来源语义：JPEG/PNG 等 display-referred 输入保持参考白，具备可信 scene-linear 证据的 RAW 才启用肩部；未知来源不得自动归类。
 

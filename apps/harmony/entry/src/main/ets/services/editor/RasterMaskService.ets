@@ -49,8 +49,8 @@ import {
 } from './SemanticMaskMath';
 
 const MASK_DIRECTORY_NAME: string = 'lumen-masks';
-const MAXIMUM_MASK_EDGE: number = 16_384;
-const MAXIMUM_MASK_PIXELS: number = 24_000_000;
+export const MAXIMUM_MASK_EDGE: number = 16_384;
+export const MAXIMUM_MASK_PIXELS: number = 24_000_000;
 const MAXIMUM_BRUSH_POINTS: number = 20_000;
 const MAXIMUM_COLOR_DISTANCE: number = Math.sqrt(3 * 255 * 255);
 const SEMANTIC_MASK_CANCELLED_MARKER: string = 'LUMEN_SEMANTIC_MASK_CANCELLED';

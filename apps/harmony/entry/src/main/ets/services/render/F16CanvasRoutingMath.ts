@@ -11,7 +11,7 @@ export interface CanvasRendererPlan {
 }
 
 /**
- * 预览与导出共用的工作域路由。v2 进入 B5 生产能力检查；不在能力切片内的文档
+ * 预览与导出共用的工作域路由。v2 进入当前生产能力检查；不在能力切片内的文档
  * 仍整帧失败，不能静默落回旧 RGBA8 渲染器。
  */
 export function resolveCanvasRendererPlan(value?: DocumentColorPipeline): CanvasRendererPlan {

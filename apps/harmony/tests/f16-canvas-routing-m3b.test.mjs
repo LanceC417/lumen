@@ -11,7 +11,7 @@ import { resolveCanvasRendererPlan } from
   '../entry/src/main/ets/services/render/F16CanvasRoutingMath.ts';
 
 describe('M3B preview/export working-domain routing', () => {
-  test('legacy stays unchanged, v1 fails closed and v2 enters the B5 capability gate', () => {
+  test('legacy stays unchanged, v1 fails closed and v2 enters the current capability gate', () => {
     assert.deepEqual(resolveCanvasRendererPlan(), { route: 'LEGACY_SRGB_UNORM8', reason: '' });
     assert.deepEqual(resolveCanvasRendererPlan(LEGACY_SRGB_UNORM8_PIPELINE),
       { route: 'LEGACY_SRGB_UNORM8', reason: '' });

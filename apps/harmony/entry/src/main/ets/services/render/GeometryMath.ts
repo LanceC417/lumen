@@ -1,3 +1,5 @@
+import { floatToHalf, halfToFloat } from './WorkingColorSpaceMath.ts';
+
 export interface GeometryMathCropInput {
   left?: number;
   top?: number;
@@ -88,6 +90,15 @@ export interface GeometryMaskResult {
   parameters: GeometryMathParameters;
 }
 
+export interface GeometryF16MathResult {
+  pixels: Uint16Array;
+  width: number;
+  height: number;
+  parameters: GeometryMathParameters;
+  fullyTransparentPixelCount: number;
+  partiallyTransparentPixelCount: number;
+}
+
 export interface GeometryTileRect {
   x: number;
   y: number;
@@ -158,6 +169,7 @@ export type GeometryMathErrorCode =
   'PIXEL_LIMIT_EXCEEDED' |
   'COORDINATE_OUT_OF_RANGE' |
   'BUFFER_SIZE_MISMATCH' |
+  'PIXEL_VALUE_OUT_OF_RANGE' |
   'WORKING_MEMORY_LIMIT_EXCEEDED';
 
 /**
@@ -837,6 +849,195 @@ export function transformRgba8888Tile(sourcePixels: Uint8Array,
     fullyTransparentPixelCount,
     partiallyTransparentPixelCount
   };
+}
+
+function f16Component(pixels: Uint16Array, offset: number): number {
+  const stored = pixels[offset];
+  if ((stored & 0x7c00) === 0x7c00) {
+    throw new GeometryMathError('PIXEL_VALUE_OUT_OF_RANGE', 'Geometry F16 source contains Inf or NaN');
+  }
+  const value = halfToFloat(stored);
+  if (!Number.isFinite(value)) {
+    throw new GeometryMathError('PIXEL_VALUE_OUT_OF_RANGE', 'Geometry F16 source contains a non-finite value');
+  }
+  return value;
+}
+
+function f16Alpha(pixels: Uint16Array, offset: number): number {
+  const value = f16Component(pixels, offset + 3);
+  if (value < 0 || value > 1) {
+    throw new GeometryMathError('PIXEL_VALUE_OUT_OF_RANGE', 'Geometry F16 alpha must be within 0...1');
+  }
+  return value;
+}
+
+function halfFinite(value: number): number {
+  if (!Number.isFinite(value) || Math.abs(value) > 65504) {
+    throw new GeometryMathError('PIXEL_VALUE_OUT_OF_RANGE', 'Geometry F16 result is not representable');
+  }
+  return floatToHalf(value);
+}
+
+function sampleF16ChannelPremultipliedInto(pixels: Uint16Array, width: number, height: number,
+  x: number, y: number, channel: number, target: ChannelSample): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < -1 || y < -1 || x > width || y > height) {
+    target.value = 0;
+    target.alpha = 0;
+    return;
+  }
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = x0 + 1;
+  const y1 = y0 + 1;
+  const fractionX = x - x0;
+  const fractionY = y - y0;
+  let weightedAlpha = 0;
+  let weightedValue = 0;
+  for (let index = 0; index < 4; index += 1) {
+    const right = index === 1 || index === 3;
+    const bottom = index >= 2;
+    const pixelX = right ? x1 : x0;
+    const pixelY = bottom ? y1 : y0;
+    const weight = (right ? fractionX : 1 - fractionX) * (bottom ? fractionY : 1 - fractionY);
+    if (weight <= 0 || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) continue;
+    const offset = (pixelY * width + pixelX) * 4;
+    const alpha = f16Alpha(pixels, offset);
+    const alphaWeight = weight * alpha;
+    weightedAlpha += alphaWeight;
+    weightedValue += f16Component(pixels, offset + channel) * alphaWeight;
+  }
+  target.value = weightedAlpha <= DENOMINATOR_EPSILON ? 0 : weightedValue / weightedAlpha;
+  target.alpha = clamp(weightedAlpha, 0, 1);
+}
+
+function sampleF16RgbaPremultipliedInto(pixels: Uint16Array, width: number, height: number,
+  x: number, y: number, target: RgbaSample): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < -1 || y < -1 || x > width || y > height) {
+    target.red = 0;
+    target.green = 0;
+    target.blue = 0;
+    target.alpha = 0;
+    return;
+  }
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = x0 + 1;
+  const y1 = y0 + 1;
+  const fractionX = x - x0;
+  const fractionY = y - y0;
+  let weightedAlpha = 0;
+  let weightedRed = 0;
+  let weightedGreen = 0;
+  let weightedBlue = 0;
+  for (let index = 0; index < 4; index += 1) {
+    const right = index === 1 || index === 3;
+    const bottom = index >= 2;
+    const pixelX = right ? x1 : x0;
+    const pixelY = bottom ? y1 : y0;
+    const weight = (right ? fractionX : 1 - fractionX) * (bottom ? fractionY : 1 - fractionY);
+    if (weight <= 0 || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) continue;
+    const offset = (pixelY * width + pixelX) * 4;
+    const alphaWeight = weight * f16Alpha(pixels, offset);
+    weightedAlpha += alphaWeight;
+    weightedRed += f16Component(pixels, offset) * alphaWeight;
+    weightedGreen += f16Component(pixels, offset + 1) * alphaWeight;
+    weightedBlue += f16Component(pixels, offset + 2) * alphaWeight;
+  }
+  if (weightedAlpha <= DENOMINATOR_EPSILON) {
+    target.red = 0;
+    target.green = 0;
+    target.blue = 0;
+    target.alpha = 0;
+    return;
+  }
+  target.red = weightedRed / weightedAlpha;
+  target.green = weightedGreen / weightedAlpha;
+  target.blue = weightedBlue / weightedAlpha;
+  target.alpha = clamp(weightedAlpha, 0, 1);
+}
+
+/**
+ * 使用与 RGBA8/蒙版相同的整帧逆映射，把一个局部直通 Alpha F16 源块渲染成
+ * output core。颜色保持 scene-linear 负分量与超白，透明邻域仍先预乘再插值。
+ */
+export function transformRgbaF16Tile(sourcePixels: Uint16Array,
+  plan: GeometryTilePlan): GeometryF16MathResult {
+  assertGeometryTilePlan(plan);
+  if (sourcePixels.length !== plan.source.width * plan.source.height * 4) {
+    throw new GeometryMathError('BUFFER_SIZE_MISMATCH', 'Geometry tile F16 source length is invalid');
+  }
+  const output = new Uint16Array(plan.output.width * plan.output.height * 4);
+  const state = createMappingState(
+    plan.inputWidth, plan.inputHeight, plan.outputWidth, plan.outputHeight, plan.parameters
+  );
+  const coordinate = createCoordinate();
+  const red: ChannelSample = { value: 0, alpha: 0 };
+  const green: ChannelSample = { value: 0, alpha: 0 };
+  const blue: ChannelSample = { value: 0, alpha: 0 };
+  const rgba: RgbaSample = { red: 0, green: 0, blue: 0, alpha: 0 };
+  const chromatic = plan.parameters.redScale !== 1 || plan.parameters.blueScale !== 1;
+  let fullyTransparentPixelCount = 0;
+  let partiallyTransparentPixelCount = 0;
+  for (let localY = 0; localY < plan.output.height; localY += 1) {
+    for (let localX = 0; localX < plan.output.width; localX += 1) {
+      mapOutputPixelToSourceInto(plan.output.x + localX, plan.output.y + localY, state, coordinate);
+      const outputOffset = (localY * plan.output.width + localX) * 4;
+      if (!coordinate.valid) {
+        fullyTransparentPixelCount += 1;
+        continue;
+      }
+      let alpha = 0;
+      if (!chromatic) {
+        sampleF16RgbaPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.greenX - plan.source.x, coordinate.greenY - plan.source.y, rgba);
+        alpha = rgba.alpha;
+        output[outputOffset] = halfFinite(rgba.red * coordinate.vignetteGain);
+        output[outputOffset + 1] = halfFinite(rgba.green * coordinate.vignetteGain);
+        output[outputOffset + 2] = halfFinite(rgba.blue * coordinate.vignetteGain);
+      } else {
+        sampleF16ChannelPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.redX - plan.source.x, coordinate.redY - plan.source.y, 0, red);
+        sampleF16ChannelPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.greenX - plan.source.x, coordinate.greenY - plan.source.y, 1, green);
+        sampleF16ChannelPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.blueX - plan.source.x, coordinate.blueY - plan.source.y, 2, blue);
+        alpha = Math.min(red.alpha, green.alpha, blue.alpha);
+        output[outputOffset] = halfFinite(red.value * coordinate.vignetteGain);
+        output[outputOffset + 1] = halfFinite(green.value * coordinate.vignetteGain);
+        output[outputOffset + 2] = halfFinite(blue.value * coordinate.vignetteGain);
+      }
+      output[outputOffset + 3] = halfFinite(alpha);
+      if (alpha <= 0) fullyTransparentPixelCount += 1;
+      else if (alpha < 1) partiallyTransparentPixelCount += 1;
+    }
+  }
+  return {
+    pixels: output,
+    width: plan.output.width,
+    height: plan.output.height,
+    parameters: plan.parameters,
+    fullyTransparentPixelCount,
+    partiallyTransparentPixelCount
+  };
+}
+
+/** 仅供整帧等价性证据使用；生产路径必须按 output tile 调用上方函数。 */
+export function transformRgbaF16(pixels: Uint16Array, width: number, height: number,
+  input?: GeometryMathParametersInput, requestedOutputSize?: GeometryMathSize): GeometryF16MathResult {
+  assertSize(width, height, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
+  if (pixels.length !== width * height * 4) {
+    throw new GeometryMathError('BUFFER_SIZE_MISMATCH', 'F16 buffer length does not match input dimensions');
+  }
+  const parameters = normalizeGeometryMathParameters(input);
+  const outputSize = resolveGeometryOutputSize(width, height, parameters, requestedOutputSize);
+  const plan = planGeometryOutputTile(width, height, outputSize.width, outputSize.height,
+    { x: 0, y: 0, width: outputSize.width, height: outputSize.height }, input);
+  const source = new Uint16Array(plan.source.width * plan.source.height * 4);
+  for (let y = 0; y < plan.source.height; y += 1) {
+    const start = ((plan.source.y + y) * width + plan.source.x) * 4;
+    source.set(pixels.subarray(start, start + plan.source.width * 4), y * plan.source.width * 4);
+  }
+  return transformRgbaF16Tile(source, plan);
 }
 
 /** 使用与 RGBA tile 完全相同的整帧逆映射，只把 green 坐标换算到蒙版源块。 */
