@@ -3,6 +3,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { EditorDocument, EditorLayer, EditorSession } from '../../models/EditorSession';
+import { LensProfileProvenance } from '../../models/GeometryContracts';
 import {
   LUMEN_PROJECT_FILE_KIND,
   LUMEN_PROJECT_SCHEMA_VERSION,
@@ -684,10 +685,7 @@ export class ProjectRepositoryService {
     return true;
   }
 
-  private static isValidLensProfileProvenance(value: {
-    applicationVersion: string; profileId: string; profileVersion: string;
-    resolvedCoefficientsFingerprint: string; sourceMetadataFingerprint: string;
-  }): boolean {
+  private static isValidLensProfileProvenance(value: LensProfileProvenance): boolean {
     return typeof value.applicationVersion === 'string' && value.applicationVersion.trim() !== '' &&
       typeof value.profileId === 'string' && value.profileId.trim() !== '' &&
       typeof value.profileVersion === 'string' && value.profileVersion.trim() !== '' &&
