@@ -7,7 +7,7 @@ import {
   RgbCurveAdjustments,
   ToneCurvePoint
 } from '../../models/EditorSession';
-import { GeometryTransformParameters } from '../../models/GeometryContracts';
+import { GeometryTransformParameters, LensProfileProvenance } from '../../models/GeometryContracts';
 import { LayerLutSettings } from '../../models/CubeLut';
 import {
   LayerParameterSyncOptions,
@@ -316,6 +316,8 @@ export class LayerParameterSyncService {
         amount: sourceGeometry.vignette.amount,
         falloff: sourceGeometry.vignette.falloff
       };
+      nextGeometry.lensProfile = sourceGeometry?.lensProfile === undefined ? undefined :
+        JSON.parse(JSON.stringify(sourceGeometry.lensProfile)) as LensProfileProvenance;
     }
     if (selection.perspective) {
       nextGeometry.rotationDegrees = sourceGeometry?.rotationDegrees;

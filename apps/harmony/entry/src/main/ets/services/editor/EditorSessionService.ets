@@ -5,7 +5,7 @@ import {
 } from '../../models/EditorSession';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
 import { LayerMaskDescriptor } from '../../models/LayerMaskContracts';
-import { GeometryTransformParameters } from '../../models/GeometryContracts';
+import { GeometryTransformParameters, LensProfileProvenance } from '../../models/GeometryContracts';
 import { SelectionDescriptor } from '../../models/SelectionContracts';
 import { LayerLutSettings } from '../../models/CubeLut';
 import { LayerParameterSyncSelection } from '../../models/LayerParameterSyncContracts';
@@ -1408,7 +1408,6 @@ export class EditorSessionService {
     }
     return EditorSessionService.copyGeometry(session.document.layers[layerIndex].geometry as GeometryTransformParameters);
   }
-
   static setLayerGeometry(
     session: EditorSession,
     layerId: string,
@@ -2138,6 +2137,7 @@ export class EditorSessionService {
         amount: geometry.vignette.amount,
         falloff: geometry.vignette.falloff
       },
+      lensProfile: geometry.lensProfile === undefined ? undefined : JSON.parse(JSON.stringify(geometry.lensProfile)) as LensProfileProvenance,
       rotationDegrees: geometry.rotationDegrees,
       horizonDegrees: geometry.horizonDegrees,
       verticalPerspective: geometry.verticalPerspective,

@@ -678,7 +678,21 @@ export class ProjectRepositoryService {
         !ProjectRepositoryService.isOptionalFiniteNumber(geometry.crop.bottom))) {
       return false;
     }
+    if (geometry.lensProfile !== undefined && !ProjectRepositoryService.isValidLensProfileProvenance(geometry.lensProfile)) {
+      return false;
+    }
     return true;
+  }
+
+  private static isValidLensProfileProvenance(value: {
+    applicationVersion: string; profileId: string; profileVersion: string;
+    resolvedCoefficientsFingerprint: string; sourceMetadataFingerprint: string;
+  }): boolean {
+    return typeof value.applicationVersion === 'string' && value.applicationVersion.trim() !== '' &&
+      typeof value.profileId === 'string' && value.profileId.trim() !== '' &&
+      typeof value.profileVersion === 'string' && value.profileVersion.trim() !== '' &&
+      typeof value.resolvedCoefficientsFingerprint === 'string' && value.resolvedCoefficientsFingerprint.trim() !== '' &&
+      typeof value.sourceMetadataFingerprint === 'string' && value.sourceMetadataFingerprint.trim() !== '';
   }
 
   private static isOptionalFiniteNumber(value?: number): boolean {

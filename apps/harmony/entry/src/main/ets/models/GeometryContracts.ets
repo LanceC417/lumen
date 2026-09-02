@@ -33,6 +33,15 @@ export interface VignetteCorrection {
   falloff?: number;
 }
 
+/** 已解析镜头档案的非破坏来源；缺失时表示手动系数或旧项目。 */
+export interface LensProfileProvenance {
+  applicationVersion: string;
+  profileId: string;
+  profileVersion: string;
+  resolvedCoefficientsFingerprint: string;
+  sourceMetadataFingerprint: string;
+}
+
 /** 最终变换画面四边的归一化裁切比例。 */
 export interface GeometryCrop {
   left?: number;
@@ -49,6 +58,7 @@ export interface GeometryTransformParameters {
   lens?: BrownConradyCorrection;
   chromaticAberration?: LateralChromaticAberrationCorrection;
   vignette?: VignetteCorrection;
+  lensProfile?: LensProfileProvenance;
   rotationDegrees?: number;
   horizonDegrees?: number;
   verticalPerspective?: number;
