@@ -82,6 +82,10 @@ export class RawDevelopmentController {
         tint: result.adjustments.tint,
         highlightProtection: result.adjustments.highlightProtection,
         workingPrecision: result.workingPrecision,
+        workingPrimaries: result.workingPrimaries,
+        workingTransfer: result.workingTransfer,
+        workingProfileId: result.workingProfileId,
+        workingProfileVerified: result.workingProfileVerified,
         outputBitsPerChannel: result.outputBitsPerChannel
       });
       const containerBits = result.outputContainerBitsPerChannel === undefined

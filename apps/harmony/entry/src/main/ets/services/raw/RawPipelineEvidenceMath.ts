@@ -1,13 +1,16 @@
 export type ParsedRawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
 export type ParsedRawWorkingTransfer = 'SCENE_LINEAR' | 'SRGB_ENCODED';
+export type ParsedRawWorkingPrimaries = 'REC2020_D65' | 'SRGB_D65' | 'UNKNOWN';
 export type ParsedRawDecoderBackend = 'LIBRAW_SENSOR_LINEAR' | 'IMAGEKIT_RENDERED_RGB';
-export type ParsedRawProcessingDomain = 'SCENE_LINEAR_CAMERA_PROFILED_RGB' |
+export type ParsedRawProcessingDomain = 'SCENE_LINEAR_REC2020' |
   'RENDERED_RGB_UNKNOWN_TRANSFER';
 export type ParsedRawSourceSignalPrecisionStatus = 'VERIFIED' | 'UNVERIFIED';
 
 export interface RawPipelineEvidenceDescriptor {
   decoderBackend: ParsedRawDecoderBackend;
   processingDomain: ParsedRawProcessingDomain;
+  workingPrimaries: ParsedRawWorkingPrimaries;
+  workingProfileVerified: boolean;
   workingStorageBitsPerChannel: number;
   sourceSignalPrecisionStatus: ParsedRawSourceSignalPrecisionStatus;
   sensorPipelineVerified: boolean;
@@ -56,6 +59,8 @@ export function describeImageKitRawPipeline(workingPrecision: ParsedRawWorkingPr
   return {
     decoderBackend: 'IMAGEKIT_RENDERED_RGB',
     processingDomain: 'RENDERED_RGB_UNKNOWN_TRANSFER',
+    workingPrimaries: 'UNKNOWN',
+    workingProfileVerified: false,
     workingStorageBitsPerChannel: storageBits,
     sourceSignalPrecisionStatus: 'UNVERIFIED',
     sensorPipelineVerified: false,
@@ -72,7 +77,10 @@ export function describeImageKitRawPipeline(workingPrecision: ParsedRawWorkingPr
 export function describeNativeRawPipeline(workingPrecision: ParsedRawWorkingPrecision,
   sourceBitsPerSample: number, outputContainerBitsPerChannel?: number,
   workingTransfer: ParsedRawWorkingTransfer = workingPrecision === 'RGBA_F16'
-    ? 'SCENE_LINEAR' : 'SRGB_ENCODED'): RawPipelineEvidenceDescriptor {
+    ? 'SCENE_LINEAR' : 'SRGB_ENCODED',
+  workingPrimaries: ParsedRawWorkingPrimaries = workingPrecision === 'RGBA_F16'
+    ? 'REC2020_D65' : 'SRGB_D65',
+  workingProfileVerified: boolean = true): RawPipelineEvidenceDescriptor {
   if (workingPrecision !== 'RGBA_F16' && workingPrecision !== 'RGBA_8888') {
     throw new RangeError(`Unsupported RAW working precision: ${workingPrecision}`);
   }
@@ -95,16 +103,25 @@ export function describeNativeRawPipeline(workingPrecision: ParsedRawWorkingPrec
   if (workingTransfer !== 'SCENE_LINEAR') {
     warnings.push('Native 基础 TIFF 为线性，但当前工作缓冲不是已验证的 scene-linear；不能把基础文件证据冒充成工作缓冲证据。');
   }
+  if (workingPrimaries !== (workingPrecision === 'RGBA_F16' ? 'REC2020_D65' : 'SRGB_D65') ||
+    !workingProfileVerified) {
+    warnings.push('ImageKit 工作缓冲的原色/profile 没有通过目标合同复检，不能宣称 Rec.2020 输入边界已验证。');
+  }
   if (outputContainerBitsPerChannel !== undefined && outputContainerBitsPerChannel < sourceBitsPerSample) {
     warnings.push(`最终容器为 ${outputContainerBitsPerChannel} 位/通道，低于 RAW 源 ${sourceBitsPerSample} 位。`);
   }
   return {
     decoderBackend: 'LIBRAW_SENSOR_LINEAR',
-    processingDomain: 'SCENE_LINEAR_CAMERA_PROFILED_RGB',
+    processingDomain: workingPrecision === 'RGBA_F16' && workingTransfer === 'SCENE_LINEAR' &&
+      workingPrimaries === 'REC2020_D65' && workingProfileVerified
+      ? 'SCENE_LINEAR_REC2020' : 'RENDERED_RGB_UNKNOWN_TRANSFER',
+    workingPrimaries,
+    workingProfileVerified,
     workingStorageBitsPerChannel: storageBits,
     sourceSignalPrecisionStatus: 'VERIFIED',
     sensorPipelineVerified: true,
-    sceneLinearVerified: workingTransfer === 'SCENE_LINEAR',
+    sceneLinearVerified: workingTransfer === 'SCENE_LINEAR' && workingPrimaries === 'REC2020_D65' &&
+      workingProfileVerified,
     outputContainerBitsPerChannel,
     outputContainerBitDepthVerified: outputContainerBitsPerChannel !== undefined,
     outputEffectiveBitsPerChannel: outputBits,

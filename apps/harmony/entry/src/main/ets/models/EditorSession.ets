@@ -160,6 +160,10 @@ export interface EditorLayer {
   rawTint?: number;
   rawHighlightProtection?: number;
   rawWorkingPrecision?: string;
+  rawWorkingPrimaries?: string;
+  rawWorkingTransfer?: string;
+  rawWorkingProfileId?: string;
+  rawWorkingProfileVerified?: boolean;
   rawOutputBitsPerChannel?: number;
   // 局部蒙版引用不可变的沙箱 PNG；启用、反转只改文档元数据，不覆盖蒙版像素资产。
   // 旧项目没有这些可选字段时等价于“未附加蒙版”。
@@ -194,6 +198,10 @@ export interface RawDevelopmentLayerSource {
   tint: number;
   highlightProtection: number;
   workingPrecision: string;
+  workingPrimaries?: string;
+  workingTransfer?: string;
+  workingProfileId?: string;
+  workingProfileVerified?: boolean;
   outputBitsPerChannel?: number;
 }
 

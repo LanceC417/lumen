@@ -20,6 +20,7 @@ import {
   RawProbeRequest,
   RawProbeResult,
   RawWorkingPrecision,
+  RawWorkingPrimaries,
   RawWorkingTransfer
 } from './RawDevelopmentContracts';
 import { RawOutputFormat } from '../../models/RawOutputContracts';
@@ -32,6 +33,12 @@ import { describeNativeRawPipeline } from './RawPipelineEvidenceMath';
 import { NativeRawEngineService } from './NativeRawEngineService';
 import { createRawDevelopmentCapability } from './RawCapabilityFactory';
 import { NativeRawDecodeResult } from 'liblumen_raw.so';
+import { ImageColorProfileService } from '../render/ImageColorProfileService';
+import {
+  WorkingRasterDecodeOptions,
+  WorkingRasterImageService
+} from '../render/WorkingRasterImageService';
+import { IMAGEKIT_SRGB_PROFILE_ID } from '../render/WorkingRasterColorContracts';
 import {
   isRawCandidateExtension,
   RAW_DNG_MIME_TYPES,
@@ -90,6 +97,9 @@ interface DecodedPixelMap {
   pixelMap: image.PixelMap;
   precision: RawWorkingPrecision;
   transfer: RawWorkingTransfer;
+  primaries: RawWorkingPrimaries;
+  profileId: string;
+  profileVerified: boolean;
   width: number;
   height: number;
 }
@@ -324,7 +334,8 @@ export class RawDevelopmentService {
       const encodedDescriptor = await RawDevelopmentService.inspectEncodedFile(outputPath);
       const outputContainerBits = encodedDescriptor.bitsPerChannel;
       const pipelineEvidence = describeNativeRawPipeline(
-        decoded.precision, nativeResult.sourceBits, outputContainerBits, decoded.transfer
+        decoded.precision, nativeResult.sourceBits, outputContainerBits, decoded.transfer,
+        decoded.primaries, decoded.profileVerified
       );
       const workingBits = pipelineEvidence.workingStorageBitsPerChannel;
       warnings.push(...pipelineEvidence.warnings);
@@ -354,6 +365,9 @@ export class RawDevelopmentService {
         height: outputInfo.size.height,
         workingPrecision: decoded.precision,
         workingTransfer: decoded.transfer,
+        workingPrimaries: decoded.primaries,
+        workingProfileId: decoded.profileId,
+        workingProfileVerified: pipelineEvidence.workingProfileVerified,
         workingBitsPerChannel: workingBits,
         workingStorageBitsPerChannel: workingBits,
         decoderBackend: pipelineEvidence.decoderBackend,
@@ -426,7 +440,10 @@ export class RawDevelopmentService {
         openedNativeSource.source, request.uri, request.fileName, false
       );
       warnings.push(...inspection.result.warnings);
-      warnings.push('预览从 Native 半尺寸线性 TIFF 转为 RGBA_8888；最终细节以全分辨率显影为准。');
+      warnings.push(
+        '预览从 Native Rec.2020/D65 线性半尺寸 TIFF 经 ImageKit 显式转换为 sRGB RGBA_8888；' +
+        '最终细节以全分辨率显影为准。'
+      );
       const target = fitRawPreviewSize(
         nativeResult.width,
         nativeResult.height,
@@ -740,26 +757,24 @@ export class RawDevelopmentService {
     RawDevelopmentService.assertNotCancelled(cancelToken);
     const f16Bytes = expectedDimensions.width * expectedDimensions.height * 8;
     if (f16Bytes <= MAXIMUM_PIXEL_MAP_BYTES) {
-      let f16PixelMap: image.PixelMap | undefined = undefined;
       try {
-        f16PixelMap = await source.createPixelMap({
-          desiredPixelFormat: image.PixelMapFormat.RGBA_F16,
-          editable: true
-        });
-        const info = await f16PixelMap.getImageInfo();
-        if (info.pixelFormat === image.PixelMapFormat.RGBA_F16) {
-          return {
-            pixelMap: f16PixelMap,
-            precision: 'RGBA_F16',
-            transfer: 'SCENE_LINEAR',
-            width: info.size.width,
-            height: info.size.height
-          };
-        }
+        const options = new WorkingRasterDecodeOptions();
+        options.editable = true;
+        options.cancelSignal = cancelToken;
+        const working = await WorkingRasterImageService.decodeLinearRec2020F16(source, options);
+        return {
+          pixelMap: working.pixelMap,
+          precision: 'RGBA_F16',
+          transfer: working.colorIdentity.transfer,
+          primaries: working.colorIdentity.primaries,
+          profileId: working.colorIdentity.profileId,
+          profileVerified: true,
+          width: working.width,
+          height: working.height
+        };
       } catch (_error) {
-      }
-      if (f16PixelMap !== undefined) {
-        await RawDevelopmentService.releasePixelMap(f16PixelMap);
+        // ImageKit 不支持 F16/LINEAR_BT2020 时允许显式降级；取消绝不能触发第二次解码。
+        RawDevelopmentService.assertNotCancelled(cancelToken);
       }
     }
     return RawDevelopmentService.decodeRgba8888(source, expectedDimensions, cancelToken);
@@ -778,25 +793,38 @@ export class RawDevelopmentService {
         `照片需要约 ${RawDevelopmentService.formatBytes(rgbaBytes)} 像素内存，超过本机单次显影上限 ${RawDevelopmentService.formatBytes(MAXIMUM_PIXEL_MAP_BYTES)}`
       );
     }
+    let pixelMap: image.PixelMap | undefined = undefined;
     try {
-      const pixelMap = await source.createPixelMap({
+      pixelMap = await source.createPixelMap({
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        desiredColorSpace: ImageColorProfileService.workingSrgb(),
         editable: true
       });
+      RawDevelopmentService.assertNotCancelled(cancelToken);
       const info = await pixelMap.getImageInfo();
       if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888) {
-        await RawDevelopmentService.releasePixelMap(pixelMap);
         throw new RawDevelopmentError('UNSUPPORTED_RAW', '设备没有提供可编辑的 RGBA RAW 解码结果');
       }
-      return {
+      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
+      RawDevelopmentService.assertNotCancelled(cancelToken);
+      const result: DecodedPixelMap = {
         pixelMap,
         precision: 'RGBA_8888',
         transfer: 'SRGB_ENCODED',
+        primaries: 'SRGB_D65',
+        profileId: IMAGEKIT_SRGB_PROFILE_ID,
+        profileVerified: true,
         width: info.size.width,
         height: info.size.height
       };
+      pixelMap = undefined;
+      return result;
     } catch (error) {
       throw RawDevelopmentService.normalizeError(error as Error, 'UNSUPPORTED_RAW');
+    } finally {
+      if (pixelMap !== undefined) {
+        await RawDevelopmentService.releasePixelMap(pixelMap);
+      }
     }
   }
 
@@ -806,35 +834,47 @@ export class RawDevelopmentService {
     cancelToken: RawDevelopmentCancelToken
   ): Promise<DecodedPixelMap> {
     RawDevelopmentService.assertNotCancelled(cancelToken);
+    let pixelMap: image.PixelMap | undefined = undefined;
     try {
-      const pixelMap = await source.createPixelMap({
+      pixelMap = await source.createPixelMap({
         desiredSize: { width: target.rawWidth, height: target.rawHeight },
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        desiredColorSpace: ImageColorProfileService.workingSrgb(),
         editable: true
       });
+      RawDevelopmentService.assertNotCancelled(cancelToken);
       const info = await pixelMap.getImageInfo();
       const widthDelta = Math.abs(info.size.width - target.rawWidth);
       const heightDelta = Math.abs(info.size.height - target.rawHeight);
       if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888 || info.size.width <= 0 ||
         info.size.height <= 0 || Math.max(info.size.width, info.size.height) > 2048 ||
         widthDelta > 2 || heightDelta > 2) {
-        await RawDevelopmentService.releasePixelMap(pixelMap);
         throw new RawDevelopmentError(
           'DECODE_FAILED',
           `设备返回的 RAW 预览为 ${info.size.width} × ${info.size.height}，` +
           `未遵守 ${target.rawWidth} × ${target.rawHeight} 的低分辨率解码请求（允许 2 像素取整误差）`
         );
       }
+      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
       RawDevelopmentService.assertNotCancelled(cancelToken);
-      return {
+      const result: DecodedPixelMap = {
         pixelMap,
         precision: 'RGBA_8888',
         transfer: 'SRGB_ENCODED',
+        primaries: 'SRGB_D65',
+        profileId: IMAGEKIT_SRGB_PROFILE_ID,
+        profileVerified: true,
         width: info.size.width,
         height: info.size.height
       };
+      pixelMap = undefined;
+      return result;
     } catch (error) {
       throw RawDevelopmentService.normalizeError(error as Error, 'UNSUPPORTED_RAW');
+    } finally {
+      if (pixelMap !== undefined) {
+        await RawDevelopmentService.releasePixelMap(pixelMap);
+      }
     }
   }
 

@@ -1,14 +1,16 @@
 import { common } from '@kit.AbilityKit';
 import { RawOutputFormat } from '../../models/RawOutputContracts';
+import { WorkingRasterCancelSignal } from '../render/WorkingRasterColorContracts';
 
 export type RawWorkingPrecision = 'RGBA_F16' | 'RGBA_8888';
 /** ImageKit 解码后像素缓冲的传递函数；不能仅凭存储位宽推断。 */
 export type RawWorkingTransfer = 'SCENE_LINEAR' | 'SRGB_ENCODED';
+export type RawWorkingPrimaries = 'REC2020_D65' | 'SRGB_D65' | 'UNKNOWN';
 
 /** 区分 Native 传感器显影链路和仅用于元数据/兼容探测的系统 RGB 解码链路。 */
 export type RawDecoderBackend = 'LIBRAW_SENSOR_LINEAR' | 'IMAGEKIT_RENDERED_RGB';
 
-export type RawProcessingDomain = 'SCENE_LINEAR_CAMERA_PROFILED_RGB' | 'RENDERED_RGB_UNKNOWN_TRANSFER';
+export type RawProcessingDomain = 'SCENE_LINEAR_REC2020' | 'RENDERED_RGB_UNKNOWN_TRANSFER';
 
 export type RawSourceSignalPrecisionStatus = 'VERIFIED' | 'UNVERIFIED';
 
@@ -67,6 +69,9 @@ export interface RawDevelopmentCapability {
   supportsPngOutput: boolean;
   supportsTiffOutput: boolean;
   preferredWorkingPrecision: RawWorkingPrecision;
+  preferredWorkingPrimaries: RawWorkingPrimaries;
+  preferredWorkingTransfer: RawWorkingTransfer;
+  workingProfileId: string;
   decoderBackend: RawDecoderBackend;
   processingDomain: RawProcessingDomain;
   /** Native LibRaw 解包后可以访问 CFA、黑白电平与相机色彩信息。 */
@@ -129,9 +134,7 @@ export interface RawDevelopmentAdjustments {
   highlightProtection: number;
 }
 
-export interface RawDevelopmentCancelToken {
-  cancelled: boolean;
-}
+export interface RawDevelopmentCancelToken extends WorkingRasterCancelSignal {}
 
 export interface RawDevelopmentRequest {
   context: common.Context;
@@ -167,6 +170,11 @@ export interface RawDevelopmentResult {
   workingPrecision: RawWorkingPrecision;
   /** 显影阶段实际消费的像素传递函数，用于审计 F16 与 8 位回退路径的一致性。 */
   workingTransfer: RawWorkingTransfer;
+  /** 像素矩阵实际所在的原色集合，不能由文件扩展名或位宽推断。 */
+  workingPrimaries: RawWorkingPrimaries;
+  /** 可复核的解码/转换 profile 版本，参与缓存身份。 */
+  workingProfileId: string;
+  workingProfileVerified: boolean;
   /** PixelMap 存储元素宽度，不代表 RAW 来源的有效位数。 */
   workingBitsPerChannel: number;
   /** 与 workingBitsPerChannel 同义的无歧义字段，新调用方优先使用。 */

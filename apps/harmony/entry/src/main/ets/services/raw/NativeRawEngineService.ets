@@ -11,6 +11,7 @@ import {
   NATIVE_RAW_MAXIMUM_EXPECTED_OUTPUT_BYTES,
   NATIVE_RAW_MAXIMUM_CONCURRENT_OUTPUTS
 } from './NativeRawCacheMath';
+import { LIBRAW_REC2020_LINEAR_PROFILE_ID } from '../render/WorkingRasterColorContracts';
 
 const NATIVE_RAW_DIRECTORY_NAME: string = 'lumen-native-raw';
 
@@ -48,11 +49,27 @@ export class NativeRawEngineService {
           if (cancelToken.cancelled) lumenNativeRaw.cancelDecode(requestId);
         }, 25);
       }
-      return await lumenNativeRaw.decodeToLinearTiff(sourcePath, outputPath, options);
+      const result = await lumenNativeRaw.decodeToLinearTiff(sourcePath, outputPath, options);
+      if (cancelToken !== undefined && cancelToken.cancelled) {
+        throw new RawDevelopmentError('CANCELLED', '已取消 RAW 显影');
+      }
+      NativeRawEngineService.assertLinearRec2020Contract(result);
+      return result;
     } catch (error) {
       throw NativeRawEngineService.normalizeNativeError(error as Error);
     } finally {
       if (cancellationTimer >= 0) clearInterval(cancellationTimer);
+    }
+  }
+
+  private static assertLinearRec2020Contract(result: NativeRawDecodeResult): void {
+    if (result.outputBits !== 16 || result.outputColor !== 8 || result.outputPrimaries !== 'REC2020_D65' ||
+      result.outputTransfer !== 'SCENE_LINEAR' || result.outputProfileId !== LIBRAW_REC2020_LINEAR_PROFILE_ID) {
+      throw new RawDevelopmentError(
+        'DECODE_FAILED',
+        `Native RAW 输出合同不一致：${result.outputBits}bit / output_color=${result.outputColor} / ` +
+        `${result.outputPrimaries} / ${result.outputTransfer} / ${result.outputProfileId}`
+      );
     }
   }
 
@@ -66,6 +83,7 @@ export class NativeRawEngineService {
   }
 
   private static normalizeNativeError(error: Error): RawDevelopmentError {
+    if (error instanceof RawDevelopmentError) return error;
     const code = (error as NativeRawThrownError).code ?? '';
     const detail = error.message.trim();
     if (code === 'RAW_CANCELLED') return new RawDevelopmentError('CANCELLED', '已取消 RAW 显影');

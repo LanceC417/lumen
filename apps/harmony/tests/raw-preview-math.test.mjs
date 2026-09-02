@@ -104,5 +104,16 @@ test('raw preview math 模块行为保持稳定', () => {
   assert.deepEqual(baseDecode, baseDecodeDuplicate);
   assert.notEqual(baseDecode.canonicalKey, baseDecodeChangedSize.canonicalKey);
   assert.match(baseDecode.fileKey, /^[0-9a-f]{16}$/);
+  const priorPipelineBase = createRawPreviewBaseIdentity(
+    '/cache', 'uri|100|1', 'A.CR3', 1500, 'legacy-srgb-v1'
+  );
+  const priorPipelineRender = createRawPreviewCacheIdentity('/cache', 'uri|100|1', 'A.CR3', {
+    exposureEv: 1,
+    temperatureKelvin: 7200,
+    tint: 5,
+    highlightProtection: 0.4
+  }, 1500, 'legacy-srgb-v1');
+  assert.notEqual(baseDecode.canonicalKey, priorPipelineBase.canonicalKey);
+  assert.notEqual(base.canonicalKey, priorPipelineRender.canonicalKey);
 });
 });

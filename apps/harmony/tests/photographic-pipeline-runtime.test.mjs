@@ -151,7 +151,9 @@ describe('production photographic pipeline versioning and composed pixels', () =
       const result = Editor.upsertRawDevelopmentLayer(session, {
         rawSourceUri: 'original.dng', asset: fixtureAsset(), exposureEv: 0.6,
         temperatureKelvin: 5800, tint: 7, highlightProtection: 40,
-        workingPrecision: '16-bit-linear', outputBitsPerChannel: 16
+        workingPrecision: 'RGBA_F16', workingPrimaries: 'REC2020_D65',
+        workingTransfer: 'SCENE_LINEAR', workingProfileId: 'LIBRAW_REC2020_D65_GAMMA1_V1',
+        workingProfileVerified: true, outputBitsPerChannel: 16
       });
       const target = result.document.layers[0];
       assert.equal(result.document.layers.length, 1, 'redevelopment must replace, not append');
@@ -163,7 +165,15 @@ describe('production photographic pipeline versioning and composed pixels', () =
       assert.equal(target.glow, 0);
       assert.equal(target.rawExposureEv, 0.6);
       assert.equal(target.rawTemperatureKelvin, 5800);
+      assert.equal(target.rawWorkingPrecision, 'RGBA_F16');
+      assert.equal(target.rawWorkingPrimaries, 'REC2020_D65');
+      assert.equal(target.rawWorkingTransfer, 'SCENE_LINEAR');
+      assert.equal(target.rawWorkingProfileId, 'LIBRAW_REC2020_D65_GAMMA1_V1');
+      assert.equal(target.rawWorkingProfileVerified, true);
       assert.equal(target.rawOutputBitsPerChannel, 16);
+      const copiedTarget = Editor.cloneSession(result).document.layers[0];
+      assert.equal(copiedTarget.rawWorkingProfileId, 'LIBRAW_REC2020_D65_GAMMA1_V1');
+      assert.equal(copiedTarget.rawWorkingProfileVerified, true);
       assert.deepEqual(plain(session), before, 'RAW upsert must preserve previous history appearance');
     }
   });

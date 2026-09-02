@@ -16,6 +16,8 @@ export interface NativeRawDecodeResult {
   rawHeight: number;
   sourceBits: number;
   outputBits: number;
+  /** 固定 LibRaw out_rgb[] 序号；8 = Rec.2020，6 = ACES。 */
+  outputColor: number;
   colors: number;
   orientation: number;
   blackLevel: number;
@@ -26,6 +28,9 @@ export interface NativeRawDecodeResult {
   normalizedMake: string;
   normalizedModel: string;
   decoder: string;
+  outputPrimaries: 'REC2020_D65';
+  outputTransfer: 'SCENE_LINEAR';
+  outputProfileId: 'LIBRAW_REC2020_D65_GAMMA1_V1';
   cameraWhiteBalance: number[];
   cameraToXyz: number[];
 }

@@ -38,6 +38,26 @@ export class ImageColorProfileService {
     return ImageColorProfileService.manager('sRGB');
   }
 
+  /** M2 唯一合法的宽色域工作 PixelMap profile：Rec.2020 / D65 / scene-linear。 */
+  static workingLinearRec2020(): colorSpaceManager.ColorSpaceManager {
+    try {
+      return colorSpaceManager.create(colorSpaceManager.ColorSpace.LINEAR_BT2020);
+    } catch (error) {
+      throw new Error(`系统无法创建 LINEAR_BT2020 工作 profile：${(error as Error).message}`);
+    }
+  }
+
+  static assertLinearRec2020PixelMap(pixelMap: image.PixelMap): void {
+    try {
+      const actual = pixelMap.getColorSpace().getColorSpaceName();
+      if (actual !== colorSpaceManager.ColorSpace.LINEAR_BT2020) {
+        throw new Error(`PixelMap 工作色彩空间复检失败：请求 LINEAR_BT2020，系统返回 ${actual}`);
+      }
+    } catch (error) {
+      throw new Error(`PixelMap LINEAR_BT2020 profile 复检失败：${(error as Error).message}`);
+    }
+  }
+
   /**
    * 当前 ArkTS 合成缓冲是以 sRGB 数值空间计算的。先显式设置“源为 sRGB”，再调用
    * applyColorSpace 改写像素；setColorSpace(target) 单独使用只会换标签，因此禁止这样做。

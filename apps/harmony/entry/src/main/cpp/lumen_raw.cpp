@@ -15,6 +15,11 @@ namespace {
 
 constexpr double kMinimumExposureEv = -8.0;
 constexpr double kMaximumExposureEv = 8.0;
+// LibRaw 0.22.2 out_rgb[] 的第 8 项固定为 Rec.2020；第 6 项是 ACES。
+constexpr int32_t kLibRawOutputColorRec2020 = 8;
+constexpr const char *kOutputPrimariesRec2020D65 = "REC2020_D65";
+constexpr const char *kOutputTransferSceneLinear = "SCENE_LINEAR";
+constexpr const char *kOutputProfileId = "LIBRAW_REC2020_D65_GAMMA1_V1";
 
 struct RawDecodeResult {
     int32_t width = 0;
@@ -23,6 +28,7 @@ struct RawDecodeResult {
     int32_t rawHeight = 0;
     int32_t sourceBits = 0;
     int32_t outputBits = 16;
+    int32_t outputColor = kLibRawOutputColorRec2020;
     int32_t colors = 0;
     int32_t orientation = 1;
     uint32_t blackLevel = 0;
@@ -33,6 +39,9 @@ struct RawDecodeResult {
     std::string normalizedMake;
     std::string normalizedModel;
     std::string decoder;
+    std::string outputPrimaries = kOutputPrimariesRec2020D65;
+    std::string outputTransfer = kOutputTransferSceneLinear;
+    std::string outputProfileId = kOutputProfileId;
     float cameraWhiteBalance[4] = {0.0F, 0.0F, 0.0F, 0.0F};
     float cameraToXyz[12] = {0.0F};
 };
@@ -198,11 +207,11 @@ bool DecodeRaw(RawDecodeWork &work)
         return false;
     }
 
-    // 这里明确要求 16-bit、线性 gamma、关闭自动提亮。LibRaw 负责格式解包、黑场扣除、
-    // 相机白平衡、去马赛克、相机矩阵和高光重建；后续 Lumen 调色继续在线性 TIFF 上进行。
+    // 这里明确要求 16-bit、Rec.2020、线性 gamma并关闭自动提亮。LibRaw 负责格式解包、
+    // 黑场扣除、相机白平衡、去马赛克、相机矩阵和高光重建；生成的 ICC 随 TIFF 写入。
     processor.imgdata.params.output_bps = 16;
     processor.imgdata.params.output_tiff = 1;
-    processor.imgdata.params.output_color = 1;
+    processor.imgdata.params.output_color = kLibRawOutputColorRec2020;
     processor.imgdata.params.use_camera_wb = 1;
     processor.imgdata.params.use_auto_wb = 0;
     processor.imgdata.params.use_camera_matrix = 1;
@@ -293,6 +302,7 @@ napi_value CreateDecodeResult(napi_env env, const RawDecodeResult &result)
     SetInt32(env, object, "rawHeight", result.rawHeight);
     SetInt32(env, object, "sourceBits", result.sourceBits);
     SetInt32(env, object, "outputBits", result.outputBits);
+    SetInt32(env, object, "outputColor", result.outputColor);
     SetInt32(env, object, "colors", result.colors);
     SetInt32(env, object, "orientation", result.orientation);
     SetUint32(env, object, "blackLevel", result.blackLevel);
@@ -305,6 +315,9 @@ napi_value CreateDecodeResult(napi_env env, const RawDecodeResult &result)
     napi_set_named_property(env, object, "normalizedMake", StringValue(env, result.normalizedMake));
     napi_set_named_property(env, object, "normalizedModel", StringValue(env, result.normalizedModel));
     napi_set_named_property(env, object, "decoder", StringValue(env, result.decoder));
+    napi_set_named_property(env, object, "outputPrimaries", StringValue(env, result.outputPrimaries));
+    napi_set_named_property(env, object, "outputTransfer", StringValue(env, result.outputTransfer));
+    napi_set_named_property(env, object, "outputProfileId", StringValue(env, result.outputProfileId));
     napi_set_named_property(env, object, "cameraWhiteBalance", FloatArray(env, result.cameraWhiteBalance, 4));
     napi_set_named_property(env, object, "cameraToXyz", FloatArray(env, result.cameraToXyz, 12));
     return object;

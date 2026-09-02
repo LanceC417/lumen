@@ -1,3 +1,5 @@
+import { RAW_PREVIEW_COLOR_PIPELINE_ID } from '../render/WorkingRasterColorContracts.ts';
+
 export interface RawPreviewAdjustmentValues {
   exposureEv: number;
   temperatureKelvin: number;
@@ -27,14 +29,16 @@ export function createRawPreviewBaseIdentity(
   contextCacheDirectory: string,
   sourceRevision: string,
   fileName: string,
-  maximumLongEdge: number
+  maximumLongEdge: number,
+  colorPipelineId: string = RAW_PREVIEW_COLOR_PIPELINE_ID
 ): RawPreviewCacheIdentity {
   const canonicalKey = [
-    'raw-preview-base-v1',
+    'raw-preview-base-v2',
     contextCacheDirectory,
     sourceRevision,
     fileName.trim(),
-    maximumLongEdge.toString()
+    maximumLongEdge.toString(),
+    colorPipelineId
   ].join('|');
   return {
     canonicalKey,
@@ -138,11 +142,12 @@ export function createRawPreviewCacheIdentity(
   sourceRevision: string,
   fileName: string,
   adjustments: RawPreviewAdjustmentValues,
-  maximumLongEdge: number
+  maximumLongEdge: number,
+  colorPipelineId: string = RAW_PREVIEW_COLOR_PIPELINE_ID
 ): RawPreviewCacheIdentity {
   const normalized = normalizeRawPreviewAdjustments(adjustments);
   const canonicalKey = [
-    'raw-preview-v1',
+    'raw-preview-v2',
     contextCacheDirectory,
     sourceRevision,
     fileName.trim(),
@@ -150,7 +155,8 @@ export function createRawPreviewCacheIdentity(
     normalized.exposureEv.toFixed(4),
     normalized.temperatureKelvin.toFixed(2),
     normalized.tint.toFixed(3),
-    normalized.highlightProtection.toFixed(4)
+    normalized.highlightProtection.toFixed(4),
+    colorPipelineId
   ].join('|');
   return {
     canonicalKey,

@@ -1992,14 +1992,16 @@ export class EditorSessionService {
     layer.rawTint = source.tint;
     layer.rawHighlightProtection = source.highlightProtection;
     layer.rawWorkingPrecision = source.workingPrecision;
+    layer.rawWorkingPrimaries = source.workingPrimaries;
+    layer.rawWorkingTransfer = source.workingTransfer;
+    layer.rawWorkingProfileId = source.workingProfileId;
+    layer.rawWorkingProfileVerified = source.workingProfileVerified;
     layer.rawOutputBitsPerChannel = source.outputBitsPerChannel;
     EditorSessionService.applyLayerAdjustments(layer, AdjustmentPipelineService.neutralAdjustmentsForLayer(layer));
     layer.brightness = 0;
     layer.glow = 0;
   }
-
-  private static resolveRawSourceFileName(source: RawDevelopmentLayerSource,
-    existingName?: string): string {
+  private static resolveRawSourceFileName(source: RawDevelopmentLayerSource, existingName?: string): string {
     if (source.rawSourceFileName !== undefined && source.rawSourceFileName.trim() !== '') {
       return source.rawSourceFileName.trim();
     }
@@ -2008,7 +2010,6 @@ export class EditorSessionService {
     }
     return source.asset.fileName.trim() === '' ? 'RAW 原片' : source.asset.fileName.trim();
   }
-
   private static applyLayerAdjustments(layer: EditorLayer, input: LayerAdjustments): void {
     const normalized = AdjustmentPipelineService.normalizeAdjustments(input);
     layer.adjustments = normalized;
@@ -2081,6 +2082,10 @@ export class EditorSessionService {
       rawTint: layer.rawTint,
       rawHighlightProtection: layer.rawHighlightProtection,
       rawWorkingPrecision: layer.rawWorkingPrecision,
+      rawWorkingPrimaries: layer.rawWorkingPrimaries,
+      rawWorkingTransfer: layer.rawWorkingTransfer,
+      rawWorkingProfileId: layer.rawWorkingProfileId,
+      rawWorkingProfileVerified: layer.rawWorkingProfileVerified,
       rawOutputBitsPerChannel: layer.rawOutputBitsPerChannel,
       maskUri: layer.maskUri,
       maskEnabled: layer.maskUri === undefined || layer.maskUri.trim() === ''
