@@ -9,7 +9,10 @@ import {
 import {
   isValidDocumentColorPipeline,
   LEGACY_SRGB_UNORM8_PIPELINE,
+  LINEAR_REC2020_F16_DISPLAY_PIPELINE,
   LINEAR_REC2020_F16_PIPELINE,
+  LINEAR_REC2020_F16_SCENE_PIPELINE,
+  resolveDocumentInputReference,
   resolveDocumentColorPipeline
 } from '../entry/src/main/ets/models/DocumentColorPipeline.ts';
 import { Editor, projectStorage, session } from './helpers/data-safety-production.mjs';
@@ -23,6 +26,15 @@ describe('版本化项目工作色彩空间合同', () => {
     assert.deepEqual(resolveDocumentColorPipeline(undefined), LEGACY_SRGB_UNORM8_PIPELINE);
     assert.equal(isValidDocumentColorPipeline(LEGACY_SRGB_UNORM8_PIPELINE), true);
     assert.equal(isValidDocumentColorPipeline(LINEAR_REC2020_F16_PIPELINE), true);
+    assert.equal(isValidDocumentColorPipeline(LINEAR_REC2020_F16_DISPLAY_PIPELINE), true);
+    assert.equal(isValidDocumentColorPipeline(LINEAR_REC2020_F16_SCENE_PIPELINE), true);
+    assert.equal(resolveDocumentInputReference(undefined), 'DISPLAY_REFERRED');
+    assert.equal(resolveDocumentInputReference(LINEAR_REC2020_F16_DISPLAY_PIPELINE),
+      'DISPLAY_REFERRED');
+    assert.equal(resolveDocumentInputReference(LINEAR_REC2020_F16_SCENE_PIPELINE),
+      'SCENE_REFERRED');
+    assert.throws(() => resolveDocumentInputReference(LINEAR_REC2020_F16_PIPELINE),
+      /来源语义/);
   });
 
   test('拒绝标签和真实 transfer/sample 不一致的伪合同', () => {
@@ -34,20 +46,28 @@ describe('版本化项目工作色彩空间合同', () => {
       ...LEGACY_SRGB_UNORM8_PIPELINE,
       primaries: 'REC2020'
     }), /合同无效/);
+    assert.equal(isValidDocumentColorPipeline({
+      ...LINEAR_REC2020_F16_SCENE_PIPELINE,
+      inputReference: undefined
+    }), false);
+    assert.equal(isValidDocumentColorPipeline({
+      ...LINEAR_REC2020_F16_SCENE_PIPELINE,
+      inputReference: 'AUTO_FROM_IMAGE_MAXIMUM'
+    }), false);
   });
 
   test('F16 合同深拷贝、保存和重开均保留，调用方后续修改不污染快照', () => {
     const original = session('color-pipeline');
-    original.document.colorPipeline = { ...LINEAR_REC2020_F16_PIPELINE };
+    original.document.colorPipeline = { ...LINEAR_REC2020_F16_SCENE_PIPELINE };
     const detached = Editor.cloneSession(original);
     original.document.colorPipeline.sampleType = 'UNORM8';
-    assert.deepEqual(detached.document.colorPipeline, LINEAR_REC2020_F16_PIPELINE);
+    assert.deepEqual(detached.document.colorPipeline, LINEAR_REC2020_F16_SCENE_PIPELINE);
 
     const storage = projectStorage();
     storage.Repository.saveProject(storage.context, detached);
     const restored = storage.Repository.loadProject(storage.context, detached.document.projectId);
     assert.ok(restored !== undefined);
-    assert.deepEqual(restored.document.colorPipeline, LINEAR_REC2020_F16_PIPELINE);
+    assert.deepEqual(restored.document.colorPipeline, LINEAR_REC2020_F16_SCENE_PIPELINE);
     assert.notEqual(restored.document.colorPipeline, detached.document.colorPipeline);
   });
 });

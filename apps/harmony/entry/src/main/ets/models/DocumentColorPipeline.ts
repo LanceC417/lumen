@@ -9,6 +9,7 @@ export type WorkingColorPrimaries = 'SRGB' | 'REC2020';
 export type WorkingColorTransfer = 'SRGB_ENCODED' | 'SCENE_LINEAR';
 export type WorkingColorSampleType = 'UNORM8' | 'F16';
 export type WorkingAlphaType = 'UNPREMULTIPLIED';
+export type DocumentColorInputReference = 'DISPLAY_REFERRED' | 'SCENE_REFERRED';
 
 export interface DocumentColorPipeline {
   version: number;
@@ -17,6 +18,7 @@ export interface DocumentColorPipeline {
   transfer: WorkingColorTransfer;
   sampleType: WorkingColorSampleType;
   alphaType: WorkingAlphaType;
+  inputReference?: DocumentColorInputReference;
 }
 
 export const LEGACY_SRGB_UNORM8_PIPELINE: DocumentColorPipeline = {
@@ -37,9 +39,34 @@ export const LINEAR_REC2020_F16_PIPELINE: DocumentColorPipeline = {
   alphaType: 'UNPREMULTIPLIED'
 };
 
+/** M3B 之后的新合同必须明确来源语义；v1 仅保留给已存在的 M0 工程快照。 */
+export const LINEAR_REC2020_F16_DISPLAY_PIPELINE: DocumentColorPipeline = {
+  version: 2,
+  mode: 'LINEAR_REC2020_F16',
+  primaries: 'REC2020',
+  transfer: 'SCENE_LINEAR',
+  sampleType: 'F16',
+  alphaType: 'UNPREMULTIPLIED',
+  inputReference: 'DISPLAY_REFERRED'
+};
+
+export const LINEAR_REC2020_F16_SCENE_PIPELINE: DocumentColorPipeline = {
+  version: 2,
+  mode: 'LINEAR_REC2020_F16',
+  primaries: 'REC2020',
+  transfer: 'SCENE_LINEAR',
+  sampleType: 'F16',
+  alphaType: 'UNPREMULTIPLIED',
+  inputReference: 'SCENE_REFERRED'
+};
+
 export function isValidDocumentColorPipeline(value?: DocumentColorPipeline): boolean {
   if (value === undefined) return true;
-  if (value.version !== 1 || value.alphaType !== 'UNPREMULTIPLIED') return false;
+  if ((value.version !== 1 && value.version !== 2) || value.alphaType !== 'UNPREMULTIPLIED') return false;
+  if (value.version === 1 && value.inputReference !== undefined) return false;
+  if (value.version === 2 && value.mode !== 'LINEAR_REC2020_F16') return false;
+  if (value.version === 2 && value.inputReference !== 'DISPLAY_REFERRED' &&
+    value.inputReference !== 'SCENE_REFERRED') return false;
   if (value.mode === 'LEGACY_SRGB_UNORM8') {
     return value.primaries === 'SRGB' && value.transfer === 'SRGB_ENCODED' && value.sampleType === 'UNORM8';
   }
@@ -57,7 +84,7 @@ export function resolveDocumentColorPipeline(value?: DocumentColorPipeline): Doc
 }
 
 export function copyDocumentColorPipeline(value: DocumentColorPipeline): DocumentColorPipeline {
-  return {
+  const copied: DocumentColorPipeline = {
     version: value.version,
     mode: value.mode,
     primaries: value.primaries,
@@ -65,4 +92,17 @@ export function copyDocumentColorPipeline(value: DocumentColorPipeline): Documen
     sampleType: value.sampleType,
     alphaType: value.alphaType
   };
+  if (value.inputReference !== undefined) copied.inputReference = value.inputReference;
+  return copied;
+}
+
+/**
+ * 旧版/缺失工作域明确是 display-referred；v1 F16 没有足够证据，禁止猜测。
+ * 只有 v2 F16 合同可进入 M3A/M3B 输出映射。
+ */
+export function resolveDocumentInputReference(value?: DocumentColorPipeline): DocumentColorInputReference {
+  const resolved = resolveDocumentColorPipeline(value);
+  if (resolved.mode === 'LEGACY_SRGB_UNORM8') return 'DISPLAY_REFERRED';
+  if (resolved.version === 2 && resolved.inputReference !== undefined) return resolved.inputReference;
+  throw new Error('F16 项目未声明 display-referred / scene-referred 来源语义');
 }

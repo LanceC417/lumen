@@ -7,7 +7,7 @@
 
 ## 1. 决策与边界
 
-M3A 为 scene-linear Rec.2020 工作图冻结独立的有限输出映射 `OKLAB_CHROMA_SHOULDER_V1`，目标覆盖 sRGB/D65 与 Display P3/D65。顺序固定为：统一亮度 tone mapping、目标原色转换、OKLab 单色相轴色度压缩、目标 transfer 编码，最后才允许处理浮点边界噪声。逐通道钳制不是色域映射。
+M3A 为 scene-linear Rec.2020 工作图冻结独立的有限输出映射 `OKLAB_CHROMA_SHOULDER_V2`，目标覆盖 sRGB/D65 与 Display P3/D65。V2 在 M3B 接线前补齐输入参考语义：`SCENE_REFERRED` 使用高光肩部，`DISPLAY_REFERRED` 保持 1.0 参考白。V1 尚未进入生产，现由 V2 取代。顺序固定为：按已声明来源做亮度映射、目标原色转换、OKLab 单色相轴色度压缩、目标 transfer 编码，最后才允许处理浮点边界噪声。逐通道钳制不是色域映射。
 
 实现位于 [OutputGamutMappingMath.ts](../../apps/harmony/entry/src/main/ets/services/render/OutputGamutMappingMath.ts)，原色矩阵事实来源仍是 [WorkingColorSpaceMath.ts](../../apps/harmony/entry/src/main/ets/services/render/WorkingColorSpaceMath.ts)，M1/M3A 共用的感知矩阵集中在 [OklabD65Math.ts](../../apps/harmony/entry/src/main/ets/services/render/OklabD65Math.ts)，自动证据位于 [output-gamut-mapping-m3a.test.mjs](../../apps/harmony/tests/output-gamut-mapping-m3a.test.mjs)。
 
@@ -15,14 +15,20 @@ M3A 为 scene-linear Rec.2020 工作图冻结独立的有限输出映射 `OKLAB_
 
 ## 2. 亮度映射
 
-先按 Rec.2020/D65 的标准 Y 权重计算亮度。`Y ≤ 0.6` 保持线性；高于 knee 后使用：
+先按 Rec.2020/D65 的标准 Y 权重计算亮度。来源语义不得从单张图的最大值、直方图、裁剪、tile 或缩放代理猜测，必须来自解码证据和版本化项目合同。
+
+`SCENE_REFERRED` 在 `Y ≤ 0.6` 时保持线性；高于 knee 后使用：
 
 ```text
 x = Y - 0.6
 Yout = 0.6 + 0.4 × x / (x + 0.4)
 ```
 
-该曲线在 knee 两侧值与一阶导数连续，有限输入严格小于 1，超白渐近白点。RGB 只乘同一个 `Yout / Y`，不逐通道 tone map，因此 scene-linear 加性柔光与高光扩散不会发生 screen 公式曾出现的符号反转，也不会在输出边界突然削成三个不同色相的平顶。
+该曲线在 knee 两侧值与一阶导数连续，有限输入严格小于 1，超白渐近白点。`Y=1` 映射为 `0.8`，sRGB 编码为 231；这是 scene-referred 高光余量，不允许套到普通 JPEG/PNG 的 display-referred 白点上。
+
+`DISPLAY_REFERRED` 对 `0...1` 保持恒等，`Y=1` 输出 255；调整后大于 1 的值在有限显示边界饱和。选择这种显式来源分流，而不使用“图像没有超白时关闭肩部”的内容自适应策略，因为后者会让相同像素随裁剪、邻近 tile、局部蒙版、预览分辨率或导出范围改变。未知来源和旧 v1 F16 合同必须拒绝接入，不得猜测；缺失 `colorPipeline` 的旧项目继续走原有 8-bit sRGB 链。
+
+两种语义都只按共同亮度标量处理 RGB，不逐通道 tone map，因此 scene-linear 加性柔光与高光扩散不会发生 screen 公式曾出现的符号反转，也不会在输出边界突然削成三个不同色相的平顶。
 
 `SOFT_GLOW strength=100` 与 `HIGHLIGHT_BLOOM strength=100` 的真实 M1 F16 算子会以 0.5、1、2、4、8、32 平场进入本映射：柔光在全部样本保持正增益，bloom 在阈值下保持原值、阈值上保持正增益；两者输出均单调、非黑且不提前等于 1。
 
@@ -45,6 +51,7 @@ Yout = 0.6 + 0.4 × x / (x + 0.4)
 自动门禁冻结以下事实：
 
 - 8193 级 0...32 中性梯度严格中性、单调；0...0.6 保持线性，knee 左右斜率差不超过 `1e-6`；
+- display-referred 的 0、0.18、0.5、1.0 逐值保持，1.0 编码为 255；同一像素放入不同最大值和邻域的缓冲后逐位相同，禁止内容自适应白点；
 - 四个 OKLab 色相方向各扫描 1025 个色度点，色度不得反向，未进入肩部的样本不得改变色度；当色度大于 0.01 时色相角偏移小于 `0.001°`；
 - 色域进入处任一线性 RGB 相邻步长小于 `0.004`、transfer 后相邻步长小于 `0.01`，避免逐通道裁切产生跳变、色带或平铺死块；
 - sRGB 与 Display P3 输出均有限有界，P3 对其独有颜色保留更多感知色度；
@@ -65,7 +72,7 @@ node --test \
 
 固定对照在 macOS ColorSync 上使用本仓库 LibRaw 风格 Rec.2020/gamma1 矩阵 ICC，向 Apple `sRGB Profile.icc` 请求 perceptual intent。四个输入与输出 RGBA8 为：
 
-| scene-linear Rec.2020 | ICC/CMM 对照 | M3A v1 |
+| scene-linear Rec.2020 | ICC/CMM 对照 | M3A v2 scene-referred |
 | --- | --- | --- |
 | `0.55, 0.20, 0.03` | `230, 111, 11` | `227, 113, 30` |
 | `0.03, 0.08, 0.55` | `0, 81, 204` | `0, 90, 163` |
@@ -78,7 +85,8 @@ node --test \
 
 - 日落橙红、深蓝天空、霓虹、高饱和花叶、ColorChecker 与加性超白的真实样片视觉评审尚未完成；固定数学夹具不能代替摄影样片。
 - 目标 HarmonyOS 设备的 sRGB/P3 面板、ImageKit profile、显示截图、耗时和能耗尚未取得。
-- M3B 尚未把几何、蒙版、混合、缓存、预览与导出按 tile 接到本模块；不得从 CPU 参考推断生产已启用。
+- M3B-B1 已冻结“tile/cache 边界 F16、融合节点内部 Float32”的参考执行合同，但几何、蒙版、混合、持久缓存、预览与导出尚未接到本模块；不得从参考计划推断生产已启用。
 - M4 必须把 glow/bloom 外观变化、旧项目显式迁移、输出 profile 和前后对照一并交给用户确认。
+- M4 还必须展示来源语义：JPEG/PNG 等 display-referred 输入保持参考白，具备可信 scene-linear 证据的 RAW 才启用肩部；未知来源不得自动归类。
 
 在这些证据完成前，对外只能表述为“M3A tone/gamut mapping CPU 参考与自动门禁完成”，不能表述为“宽色域输出已上线”。

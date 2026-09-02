@@ -31,9 +31,9 @@ function close(actual, expected, tolerance = 1e-10, message = '') {
     `${message} expected ${expected}, received ${actual}`);
 }
 
-function map(rgb, target = 'SRGB_D65', evidence) {
+function map(rgb, target = 'SRGB_D65', evidence, reference = 'SCENE_REFERRED') {
   const output = [0, 0, 0];
-  mapLinearRec2020ToFiniteOutput(...rgb, target, output, evidence);
+  mapLinearRec2020ToFiniteOutput(...rgb, target, reference, output, evidence);
   return output;
 }
 
@@ -66,7 +66,7 @@ function decodeSrgbByte(byte) {
 
 describe('M3A finite output tone and gamut mapping', () => {
   test('versioned target matrices retain D65 neutral and P3 contains the sRGB primaries', () => {
-    assert.equal(OUTPUT_GAMUT_MAPPING_VERSION, 'OKLAB_CHROMA_SHOULDER_V1');
+    assert.equal(OUTPUT_GAMUT_MAPPING_VERSION, 'OKLAB_CHROMA_SHOULDER_V2');
     for (const value of [0, 0.18, 0.6, 1, 4]) {
       const p3 = linearRec2020ToLinearDisplayP3(value, value, value);
       p3.forEach(channel => close(channel, value, 3e-15, 'Rec.2020→P3 neutral'));
@@ -90,11 +90,12 @@ describe('M3A finite output tone and gamut mapping', () => {
       if (value <= OUTPUT_TONE_KNEE) close(output[0], value, 1e-15);
       previous = output[0];
     }
-    close(toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7), OUTPUT_TONE_KNEE - 1e-7, 1e-15);
-    const leftSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE) -
-      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7)) / 1e-7;
-    const rightSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE + 1e-7) -
-      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE)) / 1e-7;
+    close(toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7, 'SCENE_REFERRED'),
+      OUTPUT_TONE_KNEE - 1e-7, 1e-15);
+    const leftSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE, 'SCENE_REFERRED') -
+      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7, 'SCENE_REFERRED')) / 1e-7;
+    const rightSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE + 1e-7, 'SCENE_REFERRED') -
+      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE, 'SCENE_REFERRED')) / 1e-7;
     close(leftSlope, rightSlope, 1e-6, 'tone shoulder must be C1 at the knee');
 
     for (const value of [0.5, 1, 2, 4, 8, 32]) {
@@ -113,6 +114,29 @@ describe('M3A finite output tone and gamut mapping', () => {
       assert.ok(base > 0 && glow < 1 && bloom < 1,
         `actual scene-linear light effect became black or clipped at ${value}`);
     }
+  });
+
+  test('display-referred white stays white and mapping never depends on image maxima or tile neighbors', () => {
+    for (const value of [0, 0.18, 0.5, 1]) {
+      const output = map([value, value, value], 'SRGB_D65', undefined, 'DISPLAY_REFERRED');
+      output.forEach(channel => close(channel, value, 1e-15));
+    }
+    assert.deepEqual(encodedBytes(map(
+      [1, 1, 1], 'SRGB_D65', undefined, 'DISPLAY_REFERRED'
+    )), [255, 255, 255]);
+    assert.deepEqual(encodedBytes(map([1, 1, 1])), [231, 231, 231]);
+
+    const sharedPixel = [0.72, 0.31, 0.08, 1];
+    const darkNeighbors = new Float32Array([0.01, 0.01, 0.01, 1, ...sharedPixel, 0.2, 0.2, 0.2, 1]);
+    const brightNeighbors = new Float32Array([32, 32, 32, 1, ...sharedPixel, 8, 1, -1, 1]);
+    const darkResult = mapLinearRec2020RgbaToFiniteOutput(
+      darkNeighbors, 3, 1, 'SRGB_D65', 'DISPLAY_REFERRED'
+    );
+    const brightResult = mapLinearRec2020RgbaToFiniteOutput(
+      brightNeighbors, 3, 1, 'SRGB_D65', 'DISPLAY_REFERRED'
+    );
+    assert.deepEqual(Array.from(darkResult.slice(4, 8)), Array.from(brightResult.slice(4, 8)),
+      'the same pixel must not change with crop, tile, neighbors or image maximum');
   });
 
   test('OKLab single-axis compression preserves perceptual hue and produces a monotone saturation curve', () => {
@@ -223,17 +247,25 @@ describe('M3A finite output tone and gamut mapping', () => {
       0.55, 0.20, 0.03, 0,
       4, 2, 1, 0.37109375
     ]);
-    const output = mapLinearRec2020RgbaToFiniteOutput(source, 2, 1, 'SRGB_D65');
+    const output = mapLinearRec2020RgbaToFiniteOutput(
+      source, 2, 1, 'SRGB_D65', 'SCENE_REFERRED'
+    );
     assert.equal(output[3], source[3]);
     assert.equal(output[7], source[7]);
     assert.ok(Array.from(output.slice(0, 3)).every(Number.isFinite));
-    assert.throws(() => mapLinearRec2020RgbaToFiniteOutput(source, 3, 1, 'SRGB_D65'), /尺寸无效/);
+    assert.throws(() => mapLinearRec2020RgbaToFiniteOutput(
+      source, 3, 1, 'SRGB_D65', 'SCENE_REFERRED'
+    ), /尺寸无效/);
     const badAlpha = source.slice();
     badAlpha[3] = 1.1;
-    assert.throws(() => mapLinearRec2020RgbaToFiniteOutput(badAlpha, 2, 1, 'SRGB_D65'), /alpha/);
+    assert.throws(() => mapLinearRec2020RgbaToFiniteOutput(
+      badAlpha, 2, 1, 'SRGB_D65', 'SCENE_REFERRED'
+    ), /alpha/);
     assert.throws(() => map([NaN, 0, 0]), /有限 RGB/);
     assert.throws(() => mapLinearRec2020ToFiniteOutput(0.1, 0.2, 0.3,
-      'ADOBE_RGB_D65', [0, 0, 0]), /目标 profile/);
+      'ADOBE_RGB_D65', 'SCENE_REFERRED', [0, 0, 0]), /目标 profile/);
+    assert.throws(() => mapLinearRec2020ToFiniteOutput(0.1, 0.2, 0.3,
+      'SRGB_D65', 'AUTO_FROM_IMAGE_MAXIMUM', [0, 0, 0]), /来源语义/);
 
     const working = readFileSync(new URL(
       '../entry/src/main/ets/services/render/WorkingColorSpaceMath.ts', import.meta.url

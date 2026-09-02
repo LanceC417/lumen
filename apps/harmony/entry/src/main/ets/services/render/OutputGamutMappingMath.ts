@@ -6,9 +6,10 @@ import {
 import { linearSrgbToOklabD65, oklabD65ToLinearSrgb } from './OklabD65Math.ts';
 
 export type FiniteOutputColorSpace = 'SRGB_D65' | 'DISPLAY_P3_D65';
+export type FiniteOutputReference = 'DISPLAY_REFERRED' | 'SCENE_REFERRED';
 
 /** 修改曲线、感知域或搜索边界时必须升级；缓存和 M4 迁移将依赖该身份。 */
-export const OUTPUT_GAMUT_MAPPING_VERSION: string = 'OKLAB_CHROMA_SHOULDER_V1';
+export const OUTPUT_GAMUT_MAPPING_VERSION: string = 'OKLAB_CHROMA_SHOULDER_V2';
 export const OUTPUT_TONE_KNEE: number = 0.6;
 export const OUTPUT_GAMUT_SOFTNESS: number = 0.15;
 
@@ -23,6 +24,7 @@ const MAXIMUM_REFERENCE_PIXELS = 4_194_304;
 
 export class FiniteOutputMappingEvidence {
   target: FiniteOutputColorSpace = 'SRGB_D65';
+  reference: FiniteOutputReference = 'SCENE_REFERRED';
   mappingVersion: string = OUTPUT_GAMUT_MAPPING_VERSION;
   sourceLuminance: number = 0;
   toneMappedLuminance: number = 0;
@@ -32,11 +34,14 @@ export class FiniteOutputMappingEvidence {
 }
 
 /**
- * 0...0.6 保持线性；之后使用在 knee 处一阶连续、趋近 1 的亮度肩部。
- * 它只处理亮度，不逐通道压高光，因此加性 glow/bloom 的超白不会反相或改色。
+ * scene-referred：0...0.6 保持线性，之后使用一阶连续、趋近 1 的亮度肩部。
+ * display-referred：0...1 保持参考白语义，超白在有限输出边界截断。来源必须由
+ * 项目/解码证据显式给出，禁止从图像最大值、裁剪或 tile 内容猜测。
  */
-export function toneMapFiniteOutputLuminance(value: number): number {
+export function toneMapFiniteOutputLuminance(value: number, reference: FiniteOutputReference): number {
+  assertReference(reference);
   const safe = Math.max(0, finite(value));
+  if (reference === 'DISPLAY_REFERRED') return Math.min(1, safe);
   if (safe <= OUTPUT_TONE_KNEE) return safe;
   const width = 1 - OUTPUT_TONE_KNEE;
   const excess = safe - OUTPUT_TONE_KNEE;
@@ -49,20 +54,21 @@ export function toneMapFiniteOutputLuminance(value: number): number {
  * 充当 gamut mapping。result 至少提供 3 个槽位。
  */
 export function mapLinearRec2020ToFiniteOutput(red: number, green: number, blue: number,
-  target: FiniteOutputColorSpace, result: number[],
+  target: FiniteOutputColorSpace, reference: FiniteOutputReference, result: number[],
   evidence?: FiniteOutputMappingEvidence): void {
   assertTarget(target);
+  assertReference(reference);
   assertFinite(red, green, blue);
   const sourceY = rec2020Luminance(red, green, blue);
-  const targetY = toneMapFiniteOutputLuminance(sourceY);
+  const targetY = toneMapFiniteOutputLuminance(sourceY, reference);
   if (sourceY <= 0) {
     writeResult(result, 0, 0, 0);
-    writeEvidence(evidence, target, sourceY, targetY, 0, 0, false);
+    writeEvidence(evidence, target, reference, sourceY, targetY, 0, 0, false);
     return;
   }
   if (Math.max(red, green, blue) - Math.min(red, green, blue) <= NEUTRAL_EPSILON) {
     writeResult(result, targetY, targetY, targetY);
-    writeEvidence(evidence, target, sourceY, targetY, 0, 0, false);
+    writeEvidence(evidence, target, reference, sourceY, targetY, 0, 0, false);
     return;
   }
 
@@ -78,7 +84,7 @@ export function mapLinearRec2020ToFiniteOutput(red: number, green: number, blue:
   if (sourceChroma <= NEUTRAL_EPSILON) {
     const neutral = oklabToTargetLinear(lightness, 0, 0, target);
     writeBoundedResult(result, neutral);
-    writeEvidence(evidence, target, sourceY, targetY, sourceChroma, 0, true);
+    writeEvidence(evidence, target, reference, sourceY, targetY, sourceChroma, 0, true);
     return;
   }
   const directionA = lab[1] / sourceChroma;
@@ -87,7 +93,7 @@ export function mapLinearRec2020ToFiniteOutput(red: number, green: number, blue:
   const knee = boundary * (1 - OUTPUT_GAMUT_SOFTNESS);
   if (sourceChroma <= knee && lightness === lab[0] && isInGamut(direct)) {
     writeResult(result, direct[0], direct[1], direct[2]);
-    writeEvidence(evidence, target, sourceY, targetY, sourceChroma, sourceChroma, false);
+    writeEvidence(evidence, target, reference, sourceY, targetY, sourceChroma, sourceChroma, false);
     return;
   }
   let mappedChroma = Math.min(sourceChroma, boundary);
@@ -101,7 +107,7 @@ export function mapLinearRec2020ToFiniteOutput(red: number, green: number, blue:
     lightness, directionA * mappedChroma, directionB * mappedChroma, target
   );
   writeBoundedResult(result, mapped);
-  writeEvidence(evidence, target, sourceY, targetY, sourceChroma, mappedChroma,
+  writeEvidence(evidence, target, reference, sourceY, targetY, sourceChroma, mappedChroma,
     sourceChroma > knee || lightness !== lab[0] || !isInGamut(direct));
 }
 
@@ -111,18 +117,22 @@ export function encodeFiniteOutputComponent(value: number): number {
   return linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
 }
 
-/** M3A CPU 参考批处理；不接入旧画布，alpha 逐值保留。 */
+/** M3A CPU 参考批处理；不接入旧画布，alpha 逐值保留，来源语义必须显式。 */
 export function mapLinearRec2020RgbaToFiniteOutput(source: Float32Array, width: number,
-  height: number, target: FiniteOutputColorSpace): Float32Array {
+  height: number, target: FiniteOutputColorSpace,
+  reference: FiniteOutputReference): Float32Array {
   assertDimensions(source.length, width, height);
   assertTarget(target);
+  assertReference(reference);
   const output = new Float32Array(source.length);
   const mapped: number[] = [0, 0, 0];
   for (let offset = 0; offset < source.length; offset += 4) {
     if (!Number.isFinite(source[offset + 3]) || source[offset + 3] < 0 || source[offset + 3] > 1) {
       throw new Error('M3A 参考输出只接受 0...1 的未预乘 alpha');
     }
-    mapLinearRec2020ToFiniteOutput(source[offset], source[offset + 1], source[offset + 2], target, mapped);
+    mapLinearRec2020ToFiniteOutput(
+      source[offset], source[offset + 1], source[offset + 2], target, reference, mapped
+    );
     output[offset] = encodeFiniteOutputComponent(mapped[0]);
     output[offset + 1] = encodeFiniteOutputComponent(mapped[1]);
     output[offset + 2] = encodeFiniteOutputComponent(mapped[2]);
@@ -189,10 +199,12 @@ function writeBoundedResult(result: number[], rgb: number[]): void {
 }
 
 function writeEvidence(evidence: FiniteOutputMappingEvidence | undefined,
-  target: FiniteOutputColorSpace, sourceY: number, mappedY: number,
+  target: FiniteOutputColorSpace, reference: FiniteOutputReference,
+  sourceY: number, mappedY: number,
   sourceChroma: number, mappedChroma: number, compressed: boolean): void {
   if (evidence === undefined) return;
   evidence.target = target;
+  evidence.reference = reference;
   evidence.mappingVersion = OUTPUT_GAMUT_MAPPING_VERSION;
   evidence.sourceLuminance = sourceY;
   evidence.toneMappedLuminance = mappedY;
@@ -218,6 +230,12 @@ function assertFinite(red: number, green: number, blue: number): void {
 function assertTarget(target: FiniteOutputColorSpace): void {
   if (target !== 'SRGB_D65' && target !== 'DISPLAY_P3_D65') {
     throw new Error('M3A 色彩映射目标 profile 无效');
+  }
+}
+
+function assertReference(reference: FiniteOutputReference): void {
+  if (reference !== 'DISPLAY_REFERRED' && reference !== 'SCENE_REFERRED') {
+    throw new Error('M3A 色彩映射来源语义无效');
   }
 }
 

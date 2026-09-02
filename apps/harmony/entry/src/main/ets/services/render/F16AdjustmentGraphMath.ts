@@ -140,6 +140,13 @@ export type F16AdjustmentNode = F16ExposureNode | F16WhiteBalanceNode | F16Basic
   F16SaturationNode | F16VignetteNode | F16SpatialDetailNode | F16CubeLutNode |
   F16LandscapeEffectNode;
 
+export interface F16RenderFrameContext {
+  originX: number;
+  originY: number;
+  frameWidth: number;
+  frameHeight: number;
+}
+
 const WORKING_MODE: string = 'LINEAR_REC2020_F16';
 const MAXIMUM_REFERENCE_PIXELS: number = 4_000_000;
 const HALF_MAXIMUM: number = 65504;
@@ -208,10 +215,11 @@ export class F16AdjustmentGraphMath {
 
   /** 每个节点结束后量化一次，模拟真实 F16 Render Graph 边界。 */
   static renderF16(source: Uint16Array, width: number, height: number,
-    nodes: F16AdjustmentNode[]): Uint16Array {
+    nodes: F16AdjustmentNode[], context?: F16RenderFrameContext): Uint16Array {
     const pixels = F16AdjustmentGraphMath.decodeSource(source, width, height);
+    const frame = F16AdjustmentGraphMath.resolveFrameContext(width, height, context);
     for (let index = 0; index < nodes.length; index += 1) {
-      F16AdjustmentGraphMath.applyNode(pixels, width, height, nodes[index]);
+      F16AdjustmentGraphMath.applyNode(pixels, width, height, nodes[index], frame);
       F16AdjustmentGraphMath.quantizeInPlace(pixels, nodes[index].kind);
     }
     return F16AdjustmentGraphMath.encodeResult(pixels);
@@ -219,10 +227,11 @@ export class F16AdjustmentGraphMath {
 
   /** 只解码输入 F16，节点之间保持 Float32；用于衡量累计边界量化误差。 */
   static renderFloat32(source: Uint16Array, width: number, height: number,
-    nodes: F16AdjustmentNode[]): Float32Array {
+    nodes: F16AdjustmentNode[], context?: F16RenderFrameContext): Float32Array {
     const pixels = F16AdjustmentGraphMath.decodeSource(source, width, height);
+    const frame = F16AdjustmentGraphMath.resolveFrameContext(width, height, context);
     for (let index = 0; index < nodes.length; index += 1) {
-      F16AdjustmentGraphMath.applyNode(pixels, width, height, nodes[index]);
+      F16AdjustmentGraphMath.applyNode(pixels, width, height, nodes[index], frame);
       F16AdjustmentGraphMath.assertRepresentable(pixels, nodes[index].kind);
     }
     return pixels;
@@ -297,8 +306,26 @@ export class F16AdjustmentGraphMath {
     }
   }
 
+  private static resolveFrameContext(width: number, height: number,
+    context?: F16RenderFrameContext): F16RenderFrameContext {
+    const resolved: F16RenderFrameContext = context === undefined ? {
+      originX: 0,
+      originY: 0,
+      frameWidth: width,
+      frameHeight: height
+    } : context;
+    if (!Number.isInteger(resolved.originX) || !Number.isInteger(resolved.originY) ||
+      !Number.isInteger(resolved.frameWidth) || !Number.isInteger(resolved.frameHeight) ||
+      resolved.originX < 0 || resolved.originY < 0 || resolved.frameWidth < width ||
+      resolved.frameHeight < height || resolved.originX + width > resolved.frameWidth ||
+      resolved.originY + height > resolved.frameHeight) {
+      throw new Error('F16 调整图全局坐标上下文无效');
+    }
+    return resolved;
+  }
+
   private static applyNode(pixels: Float32Array, width: number, height: number,
-    node: F16AdjustmentNode): void {
+    node: F16AdjustmentNode, context: F16RenderFrameContext): void {
     switch (node.kind) {
       case 'EXPOSURE':
         F16AdjustmentGraphMath.applyExposure(pixels, node);
@@ -325,7 +352,7 @@ export class F16AdjustmentGraphMath {
         F16AdjustmentGraphMath.applySaturation(pixels, node);
         return;
       case 'VIGNETTE':
-        F16AdjustmentGraphMath.applyVignette(pixels, width, height, node);
+        F16AdjustmentGraphMath.applyVignette(pixels, width, height, node, context);
         return;
       case 'SPATIAL_DETAIL':
         F16AdjustmentGraphMath.applySpatialDetail(pixels, width, height, node);
@@ -554,7 +581,7 @@ export class F16AdjustmentGraphMath {
   }
 
   private static applyVignette(pixels: Float32Array, width: number, height: number,
-    node: F16VignetteNode): void {
+    node: F16VignetteNode, context: F16RenderFrameContext): void {
     const amount = F16AdjustmentGraphMath.bounded(node.amount, -100, 100, '暗角') / 100;
     const midpoint = F16AdjustmentGraphMath.bounded(node.midpoint, 0, 100, '暗角中点') / 100;
     const roundness = F16AdjustmentGraphMath.bounded(node.roundness, -100, 100, '暗角圆度') / 100;
@@ -562,11 +589,15 @@ export class F16AdjustmentGraphMath {
     const exponent = 1.4 + midpoint * 2.2;
     const yScale = Math.pow(2, roundness * 0.5);
     for (let y = 0; y < height; y += 1) {
-      const normalizedY = height <= 1 ? 0 : (y / (height - 1) - 0.5) * 2 * yScale;
+      const frameY = context.originY + y;
+      const normalizedY = context.frameHeight <= 1 ? 0 :
+        (frameY / (context.frameHeight - 1) - 0.5) * 2 * yScale;
       for (let x = 0; x < width; x += 1) {
         const offset = (y * width + x) * 4;
         if (pixels[offset + 3] <= 0) continue;
-        const normalizedX = width <= 1 ? 0 : (x / (width - 1) - 0.5) * 2 / yScale;
+        const frameX = context.originX + x;
+        const normalizedX = context.frameWidth <= 1 ? 0 :
+          (frameX / (context.frameWidth - 1) - 0.5) * 2 / yScale;
         const radius = Math.min(1, Math.sqrt(normalizedX * normalizedX + normalizedY * normalizedY));
         const gain = Math.max(0.05, 1 + amount * Math.pow(radius, exponent) * 0.78);
         pixels[offset] *= gain;
