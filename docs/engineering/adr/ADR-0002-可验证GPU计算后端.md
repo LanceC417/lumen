@@ -1,6 +1,6 @@
 # ADR-0002：可验证 GPU 计算后端
 
-> 状态：已接受架构边界；G1 合同与 CPU-only 隔离已完成，G2-G4 待实施
+> 状态：已接受架构边界；G1-G3 代码侧合同与隔离已完成，G4 待实施，目标设备证据待取
 > Owner：图像引擎 / Harmony 性能
 > 决策日期：2026-09-02
 
@@ -41,6 +41,19 @@ shader 的有效尾数位、指数范围、是否可强制 `highp`、FP16 arithm
 答案比较；alpha 逐位一致，颜色误差不得超过声明精度推导的阈值。探测失败、精度自检失败、超时或故障注入
 都会在本进程熔断并返回 CPU 参考，不能发布半成品或旧帧冒充 GPU 结果。后续 shader/常量版本及完整设备
 精度事实参与后端身份，避免缓存误命中。
+
+## G2/G3 代码侧结果
+
+`GpuRenderBackendMath.ts` 将首个候选固定为 `EXPOSURE` 全局节点（G2），空间扩展固定为
+`SPATIAL_DETAIL` tile 节点（G3）。两者都通过显式 executor 边界接收 GPU 输出，再与
+`F16AdjustmentGraphMath.renderFloat32Source` 的 CPU 参考逐通道比较；默认门禁为有限输出、
+最大/p99 绝对误差不超过 `0.002`，alpha 必须逐位一致。GPU executor 不得修改输入缓冲区，
+输出尺寸或非有限值会立即失败。
+
+G3 只能消费 `F16TilePipelineMath` 生成的带 halo 源块，`SPATIAL_DETAIL` 强制至少 2 像素
+halo，并且只返回 core。取消与超时在执行前后都检查，任何失败都不发布部分 tile；进程熔断
+仍由 G1 服务统一维护。当前 executor 只是一层可替换合同，尚未接入现有生产预览/导出，也
+没有把主机模拟当作 MatePad GPU 证据。G4 才评审真实驱动、长任务稳定性、热/能耗与导出放行。
 
 ## 不接受的方案
 
