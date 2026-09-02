@@ -1,6 +1,6 @@
 # ADR-0002：可验证 GPU 计算后端
 
-> 状态：已接受架构边界；实现待开始
+> 状态：已接受架构边界；G1 合同与 CPU-only 隔离已完成，G2-G4 待实施
 > Owner：图像引擎 / Harmony 性能
 > 决策日期：2026-09-02
 
@@ -29,6 +29,18 @@
 2. G2：单个全局节点的 GPU 实现、像素差与运行时熔断。
 3. G3：加入空间节点和 tile halo；仅用于有界预览。
 4. G4：评审导出与混合；必须证明精度、内存、热稳定和取消。
+
+## G1 代码侧结果
+
+`GpuBackendMath.ts` 已冻结 `GPU_BACKEND_CONTRACT_V1`：能力快照分别记录 vertex/fragment/compute
+shader 的有效尾数位、指数范围、是否可强制 `highp`、FP16 arithmetic/storage、采样与写回格式及扩展，
+缺失任一必要事实即失败关闭。`snapshotFromGpuProbe` 不根据设备型号猜测精度；`GpuBackendService` 只提供
+进程级熔断状态，默认 `GPU_COMPUTE_DEFAULT_ENABLED = false`，不接管当前 CPU/F16 生产渲染。
+
+`GPU_KNOWN_ANSWER_V1` 使用带 alpha、含负分量和超白的无邻域仿射夹具。实际 GPU 首次启用前必须与 CPU
+答案比较；alpha 逐位一致，颜色误差不得超过声明精度推导的阈值。探测失败、精度自检失败、超时或故障注入
+都会在本进程熔断并返回 CPU 参考，不能发布半成品或旧帧冒充 GPU 结果。后续 shader/常量版本及完整设备
+精度事实参与后端身份，避免缓存误命中。
 
 ## 不接受的方案
 
