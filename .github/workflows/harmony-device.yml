@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       smoke_case:
-        description: Debug 原生自检用例；默认只验证调整像素路径
+        description: Debug 原生自检用例；默认验证调整像素与 Rec.2020 转换路径
         required: true
         default: adjustment-preview
   push:

@@ -2,8 +2,11 @@ import { image } from '@kit.ImageKit';
 import { ImageColorProfileService } from './ImageColorProfileService';
 import {
   LINEAR_REC2020_WORKING_IDENTITY,
+  SRGB_WORKING_IDENTITY,
   WorkingRasterCancelSignal,
-  WorkingRasterColorIdentity
+  WorkingRasterColorIdentity,
+  WorkingRasterConversionError,
+  WorkingRasterConversionFailureStage
 } from './WorkingRasterColorContracts';
 
 export interface WorkingRasterDecodeSize {
@@ -35,45 +38,105 @@ export class WorkingRasterImageService {
     options: WorkingRasterDecodeOptions): Promise<WorkingRasterDecodeResult> {
     WorkingRasterImageService.assertNotCancelled(options.cancelSignal);
     let pixelMap: image.PixelMap | undefined = undefined;
+    let stage: WorkingRasterConversionFailureStage = 'TARGET_PROFILE';
     try {
+      const targetProfile = ImageColorProfileService.workingLinearRec2020();
+      stage = 'DECODE';
       pixelMap = await source.createPixelMap({
         desiredSize: options.desiredSize,
         desiredPixelFormat: image.PixelMapFormat.RGBA_F16,
-        desiredColorSpace: ImageColorProfileService.workingLinearRec2020(),
+        desiredColorSpace: targetProfile,
         editable: options.editable
       });
       WorkingRasterImageService.assertNotCancelled(options.cancelSignal);
+      stage = 'IMAGE_INFO';
       const info = await pixelMap.getImageInfo();
       if (info.pixelFormat !== image.PixelMapFormat.RGBA_F16 || info.size.width <= 0 || info.size.height <= 0) {
-        throw new Error('ImageKit 没有返回有效的 RGBA_F16 工作图');
+        throw new WorkingRasterConversionError('PIXEL_FORMAT',
+          'ImageKit 没有返回有效的 RGBA_F16 工作图');
       }
+      stage = 'PROFILE_VERIFICATION';
       ImageColorProfileService.assertLinearRec2020PixelMap(pixelMap);
       WorkingRasterImageService.assertNotCancelled(options.cancelSignal);
-      const result: WorkingRasterDecodeResult = {
-        pixelMap,
-        width: info.size.width,
-        height: info.size.height,
-        colorIdentity: {
-          primaries: LINEAR_REC2020_WORKING_IDENTITY.primaries,
-          transfer: LINEAR_REC2020_WORKING_IDENTITY.transfer,
-          profileId: LINEAR_REC2020_WORKING_IDENTITY.profileId
-        }
-      };
+      const result = WorkingRasterImageService.result(pixelMap, info.size.width, info.size.height,
+        LINEAR_REC2020_WORKING_IDENTITY);
       pixelMap = undefined;
       return result;
+    } catch (error) {
+      throw WorkingRasterImageService.conversionError(error as Error, stage);
     } finally {
-      if (pixelMap !== undefined) {
-        try {
-          await pixelMap.release();
-        } catch (_error) {
-        }
+      await WorkingRasterImageService.release(pixelMap);
+    }
+  }
+
+  /** RAW 兼容回退、RAW 预览和设备自检共用的真实像素转换边界。 */
+  static async decodeSrgbRgba8888(source: image.ImageSource,
+    options: WorkingRasterDecodeOptions): Promise<WorkingRasterDecodeResult> {
+    WorkingRasterImageService.assertNotCancelled(options.cancelSignal);
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let stage: WorkingRasterConversionFailureStage = 'TARGET_PROFILE';
+    try {
+      const targetProfile = ImageColorProfileService.workingSrgb();
+      stage = 'DECODE';
+      pixelMap = await source.createPixelMap({
+        desiredSize: options.desiredSize,
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        desiredColorSpace: targetProfile,
+        editable: options.editable
+      });
+      WorkingRasterImageService.assertNotCancelled(options.cancelSignal);
+      stage = 'IMAGE_INFO';
+      const info = await pixelMap.getImageInfo();
+      if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888 || info.size.width <= 0 || info.size.height <= 0) {
+        throw new WorkingRasterConversionError('PIXEL_FORMAT',
+          'ImageKit 没有返回有效的 RGBA_8888 sRGB 工作图');
       }
+      stage = 'PROFILE_VERIFICATION';
+      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
+      WorkingRasterImageService.assertNotCancelled(options.cancelSignal);
+      const result = WorkingRasterImageService.result(pixelMap, info.size.width, info.size.height,
+        SRGB_WORKING_IDENTITY);
+      pixelMap = undefined;
+      return result;
+    } catch (error) {
+      throw WorkingRasterImageService.conversionError(error as Error, stage);
+    } finally {
+      await WorkingRasterImageService.release(pixelMap);
     }
   }
 
   private static assertNotCancelled(signal: WorkingRasterCancelSignal | undefined): void {
     if (signal !== undefined && signal.cancelled) {
-      throw new Error('WORKING_RASTER_CONVERSION_CANCELLED');
+      throw new WorkingRasterConversionError('CANCELLED', 'WORKING_RASTER_CONVERSION_CANCELLED');
+    }
+  }
+
+  private static result(pixelMap: image.PixelMap, width: number, height: number,
+    identity: WorkingRasterColorIdentity): WorkingRasterDecodeResult {
+    return {
+      pixelMap,
+      width,
+      height,
+      colorIdentity: {
+        primaries: identity.primaries,
+        transfer: identity.transfer,
+        profileId: identity.profileId
+      }
+    };
+  }
+
+  private static conversionError(error: Error,
+    stage: WorkingRasterConversionFailureStage): WorkingRasterConversionError {
+    if (error instanceof WorkingRasterConversionError) return error;
+    const detail = error.message.trim() === '' ? '平台未返回详细原因' : error.message.trim();
+    return new WorkingRasterConversionError(stage, detail);
+  }
+
+  private static async release(pixelMap: image.PixelMap | undefined): Promise<void> {
+    if (pixelMap === undefined) return;
+    try {
+      await pixelMap.release();
+    } catch (_error) {
     }
   }
 }

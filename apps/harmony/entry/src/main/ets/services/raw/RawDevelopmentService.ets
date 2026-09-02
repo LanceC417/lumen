@@ -33,12 +33,12 @@ import { describeNativeRawPipeline } from './RawPipelineEvidenceMath';
 import { NativeRawEngineService } from './NativeRawEngineService';
 import { createRawDevelopmentCapability } from './RawCapabilityFactory';
 import { NativeRawDecodeResult } from 'liblumen_raw.so';
-import { ImageColorProfileService } from '../render/ImageColorProfileService';
 import {
   WorkingRasterDecodeOptions,
+  WorkingRasterDecodeResult,
   WorkingRasterImageService
 } from '../render/WorkingRasterImageService';
-import { IMAGEKIT_SRGB_PROFILE_ID } from '../render/WorkingRasterColorContracts';
+import { WorkingRasterConversionError } from '../render/WorkingRasterColorContracts';
 import {
   isRawCandidateExtension,
   RAW_DNG_MIME_TYPES,
@@ -100,6 +100,7 @@ interface DecodedPixelMap {
   primaries: RawWorkingPrimaries;
   profileId: string;
   profileVerified: boolean;
+  f16FallbackReason?: string;
   width: number;
   height: number;
 }
@@ -246,7 +247,10 @@ export class RawDevelopmentService {
       );
       RawDevelopmentService.verifyDecodedDimensions(decoded, nativeDimensions);
       if (decoded.precision === 'RGBA_8888') {
-        warnings.push('当前设备或内存预算未提供 F16 全尺寸工作图，本次显影工作精度为 8 位/通道。');
+        warnings.push(
+          '当前设备或内存预算未提供 F16 全尺寸工作图，本次显影工作精度为 8 位/通道。原因：' +
+          `${decoded.f16FallbackReason ?? '平台未返回可审计原因'}。`
+        );
       }
       RawDevelopmentService.emitProgress(onProgress, {
         stage: '解码', completed: 1, total: 1,
@@ -680,7 +684,10 @@ export class RawDevelopmentService {
         RawDevelopmentService.verifyDecodedDimensions(decoded, expectedDimensions);
         verifiedPrecision = decoded.precision;
         if (decoded.precision === 'RGBA_8888') {
-          warnings.push('系统兼容探测只能提供 8 位/通道全尺寸 RGB；该结果不代表 Native RAW 有效精度。');
+          warnings.push(
+            '系统兼容探测只能提供 8 位/通道全尺寸 RGB；该结果不代表 Native RAW 有效精度。' +
+            `F16 未采用原因：${decoded.f16FallbackReason ?? '平台未返回可审计原因'}。`
+          );
         }
       } finally {
         await RawDevelopmentService.releasePixelMap(decoded.pixelMap);
@@ -772,12 +779,19 @@ export class RawDevelopmentService {
           width: working.width,
           height: working.height
         };
-      } catch (_error) {
+      } catch (error) {
         // ImageKit 不支持 F16/LINEAR_BT2020 时允许显式降级；取消绝不能触发第二次解码。
         RawDevelopmentService.assertNotCancelled(cancelToken);
+        const fallback = await RawDevelopmentService.decodeRgba8888(source, expectedDimensions, cancelToken);
+        fallback.f16FallbackReason = RawDevelopmentService.describeF16Fallback(error as Error);
+        return fallback;
       }
     }
-    return RawDevelopmentService.decodeRgba8888(source, expectedDimensions, cancelToken);
+    const fallback = await RawDevelopmentService.decodeRgba8888(source, expectedDimensions, cancelToken);
+    fallback.f16FallbackReason =
+      `MEMORY_BUDGET：F16 需要 ${RawDevelopmentService.formatBytes(f16Bytes)}，` +
+      `超过 ${RawDevelopmentService.formatBytes(MAXIMUM_PIXEL_MAP_BYTES)} 单图预算`;
+    return fallback;
   }
 
   private static async decodeRgba8888(
@@ -793,38 +807,16 @@ export class RawDevelopmentService {
         `照片需要约 ${RawDevelopmentService.formatBytes(rgbaBytes)} 像素内存，超过本机单次显影上限 ${RawDevelopmentService.formatBytes(MAXIMUM_PIXEL_MAP_BYTES)}`
       );
     }
-    let pixelMap: image.PixelMap | undefined = undefined;
     try {
-      pixelMap = await source.createPixelMap({
-        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-        desiredColorSpace: ImageColorProfileService.workingSrgb(),
-        editable: true
-      });
-      RawDevelopmentService.assertNotCancelled(cancelToken);
-      const info = await pixelMap.getImageInfo();
-      if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888) {
-        throw new RawDevelopmentError('UNSUPPORTED_RAW', '设备没有提供可编辑的 RGBA RAW 解码结果');
-      }
-      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
-      RawDevelopmentService.assertNotCancelled(cancelToken);
-      const result: DecodedPixelMap = {
-        pixelMap,
-        precision: 'RGBA_8888',
-        transfer: 'SRGB_ENCODED',
-        primaries: 'SRGB_D65',
-        profileId: IMAGEKIT_SRGB_PROFILE_ID,
-        profileVerified: true,
-        width: info.size.width,
-        height: info.size.height
-      };
-      pixelMap = undefined;
-      return result;
+      const options = new WorkingRasterDecodeOptions();
+      options.editable = true;
+      options.cancelSignal = cancelToken;
+      return RawDevelopmentService.srgbDecoded(
+        await WorkingRasterImageService.decodeSrgbRgba8888(source, options)
+      );
     } catch (error) {
+      RawDevelopmentService.assertNotCancelled(cancelToken);
       throw RawDevelopmentService.normalizeError(error as Error, 'UNSUPPORTED_RAW');
-    } finally {
-      if (pixelMap !== undefined) {
-        await RawDevelopmentService.releasePixelMap(pixelMap);
-      }
     }
   }
 
@@ -834,48 +826,56 @@ export class RawDevelopmentService {
     cancelToken: RawDevelopmentCancelToken
   ): Promise<DecodedPixelMap> {
     RawDevelopmentService.assertNotCancelled(cancelToken);
-    let pixelMap: image.PixelMap | undefined = undefined;
+    let decoded: DecodedPixelMap | undefined = undefined;
     try {
-      pixelMap = await source.createPixelMap({
-        desiredSize: { width: target.rawWidth, height: target.rawHeight },
-        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-        desiredColorSpace: ImageColorProfileService.workingSrgb(),
-        editable: true
-      });
-      RawDevelopmentService.assertNotCancelled(cancelToken);
-      const info = await pixelMap.getImageInfo();
-      const widthDelta = Math.abs(info.size.width - target.rawWidth);
-      const heightDelta = Math.abs(info.size.height - target.rawHeight);
-      if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888 || info.size.width <= 0 ||
-        info.size.height <= 0 || Math.max(info.size.width, info.size.height) > 2048 ||
+      const options = new WorkingRasterDecodeOptions();
+      options.desiredSize = { width: target.rawWidth, height: target.rawHeight };
+      options.editable = true;
+      options.cancelSignal = cancelToken;
+      decoded = RawDevelopmentService.srgbDecoded(
+        await WorkingRasterImageService.decodeSrgbRgba8888(source, options)
+      );
+      const widthDelta = Math.abs(decoded.width - target.rawWidth);
+      const heightDelta = Math.abs(decoded.height - target.rawHeight);
+      if (Math.max(decoded.width, decoded.height) > 2048 ||
         widthDelta > 2 || heightDelta > 2) {
         throw new RawDevelopmentError(
           'DECODE_FAILED',
-          `设备返回的 RAW 预览为 ${info.size.width} × ${info.size.height}，` +
+          `设备返回的 RAW 预览为 ${decoded.width} × ${decoded.height}，` +
           `未遵守 ${target.rawWidth} × ${target.rawHeight} 的低分辨率解码请求（允许 2 像素取整误差）`
         );
       }
-      ImageColorProfileService.assertPixelMapProfile(pixelMap, 'sRGB');
-      RawDevelopmentService.assertNotCancelled(cancelToken);
-      const result: DecodedPixelMap = {
-        pixelMap,
-        precision: 'RGBA_8888',
-        transfer: 'SRGB_ENCODED',
-        primaries: 'SRGB_D65',
-        profileId: IMAGEKIT_SRGB_PROFILE_ID,
-        profileVerified: true,
-        width: info.size.width,
-        height: info.size.height
-      };
-      pixelMap = undefined;
+      const result = decoded;
+      decoded = undefined;
       return result;
     } catch (error) {
+      RawDevelopmentService.assertNotCancelled(cancelToken);
       throw RawDevelopmentService.normalizeError(error as Error, 'UNSUPPORTED_RAW');
     } finally {
-      if (pixelMap !== undefined) {
-        await RawDevelopmentService.releasePixelMap(pixelMap);
+      if (decoded !== undefined) {
+        await RawDevelopmentService.releasePixelMap(decoded.pixelMap);
       }
     }
+  }
+
+  private static srgbDecoded(working: WorkingRasterDecodeResult): DecodedPixelMap {
+    return {
+      pixelMap: working.pixelMap,
+      precision: 'RGBA_8888',
+      transfer: 'SRGB_ENCODED',
+      primaries: 'SRGB_D65',
+      profileId: working.colorIdentity.profileId,
+      profileVerified: true,
+      width: working.width,
+      height: working.height
+    };
+  }
+
+  private static describeF16Fallback(error: Error): string {
+    if (error instanceof WorkingRasterConversionError) {
+      return `${error.stage}：${error.message}`;
+    }
+    return `UNKNOWN：${error.message.trim() === '' ? '平台未返回详细原因' : error.message.trim()}`;
   }
 
   private static async readPreviewPixels(

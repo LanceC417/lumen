@@ -22,6 +22,8 @@ import { resolveAdjustmentRenderProfile } from '../render/AdjustmentRenderPolicy
 import { ImageColorProfileService } from '../render/ImageColorProfileService';
 import { WorkflowExecutionRuntimeService } from '../workflow/WorkflowExecutionRuntimeService';
 import { WorkflowPngService } from '../workflow/WorkflowPngService';
+import { WorkingRasterColorDeviceSmokeService } from './WorkingRasterColorDeviceSmokeService';
+import { WorkingRasterColorDeviceEvidence } from './WorkingRasterColorDeviceFixtureMath';
 
 const LOG_DOMAIN: number = 0x0001;
 const LOG_TAG: string = 'LumenAdjustmentSmoke';
@@ -65,6 +67,7 @@ interface PreviewSmokeSummary {
   toneMath: ToneMathEvidence[];
   curveResults: CurveParityEvidence[];
   detailResults: DetailParityEvidence[];
+  colorConversion?: WorkingRasterColorDeviceEvidence;
 }
 
 interface DetailParityEvidence {
@@ -130,8 +133,8 @@ export class AdjustmentPreviewNativeSmokeService {
     const directory = `${root}/${runId}`;
     fileIo.mkdirSync(directory);
     const summary: PreviewSmokeSummary = {
-      runId, scope: 'native-photographic-v2/legacy-v1-math, contrast/master-curve, spatial-v2/HSL-v2 synthetic-320x240 preview/export; not camera quality, UI gesture or compositor flash validation',
-      colorProfile: 'sRGB',
+      runId, scope: 'native adjustments plus deterministic LibRaw-style Rec.2020/gamma1 TIFF to sRGB pixel conversion; not camera quality, UI gesture or compositor flash validation',
+      colorProfile: 'sRGB output; Rec.2020/D65 scene-linear conversion fixture',
       status: 'failed', error: '', sourceWidth: WIDTH, sourceHeight: HEIGHT,
       sourceUnchanged: false, results: [], toneMath: [], curveResults: [], detailResults: []
     };
@@ -160,6 +163,8 @@ export class AdjustmentPreviewNativeSmokeService {
       }
       summary.curveResults = await AdjustmentPreviewNativeSmokeService.verifyCurveFrames(context, testLayer, originalFrame);
       summary.detailResults = await AdjustmentPreviewNativeSmokeService.verifyDetailFrames(context, directory);
+      summary.colorConversion = await WorkingRasterColorDeviceSmokeService.run(directory);
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'COLOR_CONVERSION %{public}s', JSON.stringify(summary.colorConversion));
       const afterBytes = WorkflowExecutionRuntimeService.readExactBytes(path, 0, fileIo.statSync(path).size);
       summary.sourceUnchanged = AdjustmentPreviewNativeSmokeService.equalBytes(originalBytes, afterBytes) &&
         JSON.stringify(session) === sessionBefore;
