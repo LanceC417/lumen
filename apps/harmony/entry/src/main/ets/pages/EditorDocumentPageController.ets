@@ -191,7 +191,7 @@ export class EditorDocumentPageController {
     if (recordHistory) this.pushHistory(bridge, nextSession);
     this.updateHistoryState(bridge);
     if (nextSession.dirty && !bridge.autoSaveSuppressed()) this.scheduleAutoSave(bridge);
-    if (this.hasStructuredLayers(nextSession)) {
+    if (this.requiresCompositeCanvas(nextSession)) {
       this.requestCanvasPreview(bridge, nextSession);
     } else {
       this.previewCoordinator.cancelCanvas(this.previewBridge(bridge));
@@ -290,8 +290,11 @@ export class EditorDocumentPageController {
       // 颜色和局部曲线。画布 Image 节点使用稳定 key 后，更新 PixelMap 不再卸载整棵
       // 子树，因此可以恢复全参数真实草稿而不会出现空白帧。交互档最长边覆盖 Pad 的
       // 实际画布像素，既不肉眼降质，也不会让每个 Moving 样本排队。
-      if (rasterDraft) this.requestInteractivePreview(bridge);
-      if (this.hasStructuredLayers(session)) this.requestCanvasPreview(bridge, session);
+      if (this.requiresCompositeCanvas(session)) {
+        this.requestCanvasPreview(bridge, session);
+      } else if (rasterDraft) {
+        this.requestInteractivePreview(bridge);
+      }
     }
   }
 
@@ -301,13 +304,16 @@ export class EditorDocumentPageController {
     const layerId = bridge.preview.interactiveAdjustmentLayerId;
     this.previewCoordinator.cancelAdjustment(layerId);
     // 整画布旧文件可能已在发布草稿时被回收；不能保留已取消的成片并等待一次可能失败的恢复。
-    if (this.interactiveDraftSession !== undefined && this.hasStructuredLayers(bridge.getSession())) {
+    if (this.interactiveDraftSession !== undefined && this.requiresCompositeCanvas(bridge.getSession())) {
       bridge.preview.canvasCompositePreviewUri = '';
     }
     this.clearInteractiveAdjustment(bridge);
     this.publishAdjustmentPreviewRemoval(bridge, layerId, false);
-    this.requestAdjustmentPreview(bridge, 0);
-    this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
+    if (this.requiresCompositeCanvas(bridge.getSession())) {
+      this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
+    } else {
+      this.requestAdjustmentPreview(bridge, 0);
+    }
   }
 
   /** 松手后保留最后完整帧，直到同一像素管线的新帧就绪，避免闪回原图或切换色调算法。 */
@@ -341,10 +347,10 @@ export class EditorDocumentPageController {
         bridge.preview.interactiveAdjustmentSettling) {
         // 当前输入事件结束后 @State 会话才稳定可见；此时再释放交互草稿并启动最终帧。
         this.interactiveDraftSession = undefined;
-        if (this.hasStructuredLayers(bridge.getSession())) {
+        const compositeRequired = this.requiresCompositeCanvas(bridge.getSession());
+        if (compositeRequired) {
           this.requestCanvasPreview(bridge, bridge.getSession(), 0, true);
-        }
-        if (needsRasterFrame) {
+        } else if (needsRasterFrame) {
           // 任意像素调整松手后都先发布一张正式管线的可见分辨率帧，再后台精确化。
           // GPU 代理只覆盖触点到这张帧之间的几十毫秒，不能让用户等待 2K PNG 才看到真实结果。
           this.previewCoordinator.requestFastThenFinalAdjustment(this.previewBridge(bridge));
@@ -507,8 +513,8 @@ export class EditorDocumentPageController {
     return EditorPreviewCoordinator.documentSignature(session);
   }
 
-  hasStructuredLayers(session: EditorSession): boolean {
-    return EditorPreviewCoordinator.hasStructuredLayers(session);
+  requiresCompositeCanvas(session: EditorSession): boolean {
+    return EditorPreviewCoordinator.requiresCompositeCanvas(session);
   }
 
   layerNeedsRasterPreview(layer: EditorLayer): boolean {

@@ -41,6 +41,8 @@ function fixture() {
     })
   };
   const Subject = runInNewContext(runtime, {
+    GROUP_LAYER_TYPE: '图层组',
+    ADJUSTMENT_LAYER_TYPE: '调整图层',
     PREVIEW_LOG_DOMAIN: 0x57C1,
     PREVIEW_LOG_TAG: 'test',
     hilog: { info() {}, warn() {}, error() {} },

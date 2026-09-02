@@ -12,6 +12,7 @@ function fixture() {
   current = saved.session;
   class PreviewPlatform {
     static hasStructuredLayers() { return true; }
+    static requiresCompositeCanvas() { return true; }
     static selectedDisplayLayer() { return undefined; }
     cancelAllAdjustments() {} cancelCanvas() {} requestCanvas() {} requestFinalAdjustment() {} dispose() {}
   }

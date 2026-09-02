@@ -59,7 +59,8 @@ export interface EditorPreviewCoordinatorBridge {
 /**
  * 编辑器交互预览调度器。
  *
- * - 全画布合成只处理组、调整图层和剪贴结构；普通单图层由 ArkUI 常驻 Image 代理。
+ * - 旧工作域只有组、调整图层和剪贴结构使用全画布；F16 项目无论层数都必须走
+ *   与导出相同的完整画布执行器，不能让单图层预览回退到旧 RGBA8 调整服务。
  * - 调整预览同一图层始终只有一个任务在途，拖动期间按交互策略折叠成最新请求。
  * - 松手后的 Pad 最终帧使用 2048px：与实际编辑画布像素密度匹配，同时避免 6MP
  *   逐像素任务长时间占用 TaskPool；原图和导出始终保持原始分辨率。
@@ -125,6 +126,7 @@ export class EditorPreviewCoordinator {
       width: session.document.width,
       height: session.document.height,
       colorProfile: session.document.colorProfile,
+      colorPipeline: session.document.colorPipeline,
       layers: session.document.layers
     });
   }
@@ -137,6 +139,11 @@ export class EditorPreviewCoordinator {
       }
     }
     return false;
+  }
+
+  static requiresCompositeCanvas(session: EditorSession): boolean {
+    return EditorPreviewCoordinator.hasStructuredLayers(session) ||
+      session.document.colorPipeline?.mode === 'LINEAR_REC2020_F16';
   }
 
   static needsRasterPreview(layer: EditorLayer): boolean {
@@ -177,7 +184,7 @@ export class EditorPreviewCoordinator {
     delay: number = 160,
     force: boolean = false
   ): void {
-    if (!EditorPreviewCoordinator.hasStructuredLayers(session)) {
+    if (!EditorPreviewCoordinator.requiresCompositeCanvas(session)) {
       this.cancelCanvas(bridge);
       return;
     }
@@ -209,6 +216,15 @@ export class EditorPreviewCoordinator {
       this.geometryTimer = -1;
     }
     const session = bridge.getSession();
+    if (EditorPreviewCoordinator.requiresCompositeCanvas(session)) {
+      const selected = EditorPreviewCoordinator.selectedLayer(session);
+      if (selected !== undefined) {
+        this.cancelAdjustment(selected.id);
+        bridge.onAdjustmentRemoved(selected.id, false);
+      }
+      this.requestCanvas(session, bridge, delay, true);
+      return;
+    }
     const selectedLayer = EditorPreviewCoordinator.selectedLayer(session);
     hilog.info(PREVIEW_LOG_DOMAIN, PREVIEW_LOG_TAG, 'final request layer=%{public}s exposure=%{public}s',
       selectedLayer === undefined ? 'none' : selectedLayer.id,
@@ -388,7 +404,7 @@ export class EditorPreviewCoordinator {
       const previewError = error as CanvasCompositePreviewError;
       if (this.canvasToken === token) this.canvasSignature = '';
       if (previewError.code === 'CANCELLED' || previewError.code === 'STALE_REQUEST') return;
-      if (EditorPreviewCoordinator.hasStructuredLayers(snapshot) && this.canvasToken === token) {
+      if (EditorPreviewCoordinator.requiresCompositeCanvas(snapshot) && this.canvasToken === token) {
         const message = EditorPreviewCoordinator.canvasFailureMessage(previewError.message);
         bridge.onCanvasStateChanged('failed', message);
         bridge.onStatusMessage(`画布预览暂不可用：${message}`);

@@ -111,8 +111,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     /if \(needsRasterFrame\)[\s\S]{0,420}requestFastThenFinalAdjustment/,
     'releasing every pixel slider must publish one truthful fast frame before settled refinement');
   assert.match(documentController,
-    /gpuProxy = supportsEditorRealtimeGpuProxy[\s\S]{0,3000}if \(rasterDraft\) this\.requestInteractivePreview\(bridge\)/,
-    'common controls must combine immediate GPU feedback with a coalesced truthful frame');
+    /gpuProxy = supportsEditorRealtimeGpuProxy[\s\S]{0,3200}else if \(rasterDraft\) \{\s*this\.requestInteractivePreview\(bridge\)/,
+    'legacy controls combine GPU feedback with one coalesced per-layer frame; F16 uses the full canvas only');
   assert.match(previewCoordinator, /requestFastThenFinalAdjustment/,
     'group reset must publish a fast truthful frame before the settled frame when other edits remain');
   const cancelAdjustment = methodBody(previewCoordinator, 'cancelAdjustment', 'private async renderCanvas');
@@ -126,8 +126,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     'requestCanvas',
     'requestFinalAdjustment'
   );
-  assert.match(compositeRequest, /!EditorPreviewCoordinator\.hasStructuredLayers\(session\)/,
-    'undo and restore must not render an unused full-canvas preview for ordinary image layers');
+  assert.match(compositeRequest, /!EditorPreviewCoordinator\.requiresCompositeCanvas\(session\)/,
+    'ordinary legacy image layers skip full-canvas work while every F16 document uses the export-equivalent route');
   assert.match(compositeRequest, /bridge\.getDeviceType\(\) === 'pad' \? Math\.max\(520, delay\)/,
     'Pad structured-layer commits must be coalesced before composite work starts');
 
@@ -243,8 +243,8 @@ test('pad input responsiveness policy 模块行为保持稳定', async () => {
     /if \(draftSession !== undefined\) this\.interactiveDraftSession = draftSession;/,
     'each raster-control sample must replace the previous transient draft');
   assert.match(documentController,
-    /if \(draftSession !== undefined\) \{[\s\S]{0,900}if \(rasterDraft\) this\.requestInteractivePreview\(bridge\);/,
-    'all pixel controls must calibrate immediate GPU feedback with coalesced bounded frames');
+    /if \(draftSession !== undefined\) \{[\s\S]{0,1000}else if \(rasterDraft\) \{\s*this\.requestInteractivePreview\(bridge\)/,
+    'pixel controls use one coalesced truthful path: complete canvas for F16, bounded layer frame for legacy');
   assert.match(documentController,
     /interactiveAdjustmentBaseValue = renderedValue/,
     'publishing a completed draft must rebase the GPU delta on the value actually rendered');
@@ -514,7 +514,8 @@ test('a gesture-managed commit records history once and leaves the only preview 
     '../entry/src/main/ets/pages/EditorDocumentPageController.ets', import.meta.url), 'utf8');
   const commitMethod = adjustment.slice(adjustment.indexOf('  commit('), adjustment.indexOf('  requestInteractive('));
   const canEditMethod = adjustment.slice(adjustment.indexOf('  private canEdit('), adjustment.indexOf('  private setBasic('));
-  const structuredMethod = document.slice(document.indexOf('  hasStructuredLayers('), document.indexOf('  layerNeedsRasterPreview('));
+  const compositeMethod = document.slice(document.indexOf('  requiresCompositeCanvas('),
+    document.indexOf('  layerNeedsRasterPreview('));
   const settleMethod = document.slice(document.indexOf('  settleInteractiveAdjustment('),
     document.indexOf('  private scheduleInteractiveHistogram('));
   const timers = [];
@@ -530,11 +531,11 @@ test('a gesture-managed commit records history once and leaves the only preview 
     EditorPreviewCoordinator: {
       selectedDisplayLayer: (session) => session.document.layers[0],
       needsRasterPreview: (layer) => layer.contrast !== 0,
-      hasStructuredLayers: () => false
+      requiresCompositeCanvas: () => false
     }
   };
   const Commit = runInNewContext(stripTypeScriptTypes(`class Commit {\n${commitMethod}\n${canEditMethod}\n}\nCommit;`), dependencies);
-  const Settle = runInNewContext(stripTypeScriptTypes(`class Settle {\n${settleMethod}\n${structuredMethod}\n}\nSettle;`), dependencies);
+  const Settle = runInNewContext(stripTypeScriptTypes(`class Settle {\n${settleMethod}\n${compositeMethod}\n}\nSettle;`), dependencies);
   const committed = { selectedLayerId: 'galaxy-primary', document: { layers: [{ id: 'galaxy-primary', contrast: 50 }] } };
   const bridge = {
     getSession: () => committed,

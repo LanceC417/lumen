@@ -298,6 +298,8 @@ function histogramFixture() {
   class Coordinator {
     static selectedDisplayLayer(session) { return session.document.layers[0]; }
     static hasStructuredLayers(session) { return session.document.layers.some((layer) => layer.type === 'group'); }
+    static requiresCompositeCanvas(session) { return Coordinator.hasStructuredLayers(session) ||
+      session.document.colorPipeline?.mode === 'LINEAR_REC2020_F16'; }
     cancelAllAdjustments() {} cancelCanvas() {} requestCanvas() {}
   }
   const Subject = load('pages/EditorDocumentPageController.ets', 'EditorDocumentPageController', {

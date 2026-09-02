@@ -236,7 +236,7 @@ export class EditorCanvasPageViewModel {
     preview: EditorPreviewPageState, fitScale: number, centerOffsetX: number, centerOffsetY: number,
     hasWorkflowRecipe: boolean, canManualTakeover: boolean = false,
     mask?: LayerMaskPageState): LumenEditorCanvasSurfaceState {
-    const structured = EditorPreviewCoordinator.hasStructuredLayers(session);
+    const compositeRequired = EditorPreviewCoordinator.requiresCompositeCanvas(session);
     const maskEditing = mask !== undefined && mask.showLayerMaskDialog;
     const maskLayer = maskEditing ? EditorPageQuery.selectedMaskLayer(session) : undefined;
     const presentations = EditorCanvasPageViewModel.presentations(session, preview);
@@ -265,12 +265,13 @@ export class EditorCanvasPageViewModel {
         !(maskEditing && maskLayer !== undefined && maskLayer.assetUri.trim() !== '') &&
         preview.canvasCompositePreviewUri !== '' &&
         !preview.previewUnadjustedColor &&
-        (!preview.canvasCompositePreviewStale || structured),
+        (!preview.canvasCompositePreviewStale || compositeRequired),
       compositePreviewStale: preview.canvasCompositePreviewStale,
-      requiresCompositePreview: structured,
+      requiresCompositePreview: compositeRequired,
       previewPhase: preview.canvasPreviewPhase,
       previewMessage: preview.canvasPreviewMessage,
-      awaitingCompositePreview: chrome.editorDockGroup !== 'crop' && structured && !preview.previewUnadjustedColor &&
+      awaitingCompositePreview: chrome.editorDockGroup !== 'crop' && compositeRequired &&
+        !preview.previewUnadjustedColor &&
         (preview.canvasPreviewPhase === 'resolvingSource' || preview.canvasPreviewPhase === 'renderingPreview'),
       awaitingAdjustmentPreview,
       hasImportedAsset: session.document.hasImportedAsset,
@@ -337,7 +338,7 @@ export class EditorCanvasPageViewModel {
     if (!preview.canvasCompositePreviewStale && preview.canvasCompositePreviewUri.trim() !== '') {
       return preview.canvasCompositePreviewUri;
     }
-    if (EditorPreviewCoordinator.hasStructuredLayers(session)) return '';
+    if (EditorPreviewCoordinator.requiresCompositeCanvas(session)) return '';
     const selected = EditorPageQuery.layer(session, session.selectedLayerId);
     if (selected !== undefined && selected.visible && selected.assetUri !== '' && selected.type !== 'RAW') {
       return selected.assetUri;

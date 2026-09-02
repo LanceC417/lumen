@@ -38,6 +38,7 @@ function fixture() {
   };
   class PreviewBoundary {
     static hasStructuredLayers() { return true; }
+    static requiresCompositeCanvas() { return true; }
     static selectedDisplayLayer() { return undefined; }
     cancelAllAdjustments() {} cancelCanvas() {} requestCanvas() {} requestFinalAdjustment() {} dispose() {}
   }

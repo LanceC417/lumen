@@ -1,6 +1,6 @@
 # M3A 输出 Tone 与色域映射
 
-> 状态：CPU 参考核心与自动证据完成；生产输出接线、目标设备和真实样片待验
+> 状态：CPU 参考核心与完整 F16 生产输出接线完成；目标设备和真实样片待验
 > Owner：图像引擎 / Harmony 客户端 / QA
 > 最后核验：2026-09-02
 > 代码基线：本文与实现、测试位于同一提交
@@ -11,7 +11,7 @@ M3A 为 scene-linear Rec.2020 工作图冻结独立的有限输出映射 `OKLAB_
 
 实现位于 [OutputGamutMappingMath.ts](../../apps/harmony/entry/src/main/ets/services/render/OutputGamutMappingMath.ts)，原色矩阵事实来源仍是 [WorkingColorSpaceMath.ts](../../apps/harmony/entry/src/main/ets/services/render/WorkingColorSpaceMath.ts)，M1/M3A 共用的感知矩阵集中在 [OklabD65Math.ts](../../apps/harmony/entry/src/main/ets/services/render/OklabD65Math.ts)，自动证据位于 [output-gamut-mapping-m3a.test.mjs](../../apps/harmony/tests/output-gamut-mapping-m3a.test.mjs)。
 
-当前模块是 M3A CPU 正确性参考，不替换旧 sRGB RGBA8888 预览、合成或导出。M3B 完成分块 F16 贯通前，生产链没有安全的输入缓冲和内存边界；M4 评审前也不能改变旧项目外观。
+当前模块既是 M3A CPU 正确性参考，也是 M3B 显式 v2 F16 生产执行器的最终输出边界。它仍不替换旧 sRGB RGBA8888 项目；M4A 的迁移核心要求明确确认并可撤销，默认启用仍由设备与样片门禁关闭。
 
 ## 2. 亮度映射
 
@@ -96,8 +96,7 @@ node --test \
 
 - 日落橙红、深蓝天空、霓虹、高饱和花叶、ColorChecker 与加性超白的真实样片视觉评审尚未完成；固定数学夹具不能代替摄影样片。
 - 目标 HarmonyOS 设备的 sRGB/P3 面板、ImageKit profile、显示截图、耗时和能耗尚未取得。
-- M3B-B6 已冻结“tile/cache 边界 F16、融合节点内部 Float32”、几何动态源包围盒、像素/蒙版共用逆映射、八种显式域混合及真实持久缓存合同；单个普通图片图层的生产执行器已让无裁切几何/蒙版后的 Float32 合成直接进入本模块并以 sRGB 工作 sink 交给既有 profile 编码边界，未增加中间 F16 往返。多层/组/几何裁切/LUT 仍 fail-closed，不得把首批能力推断为全画布生产启用。
-- M4 必须把 glow/bloom 外观变化、旧项目显式迁移、输出 profile 和前后对照一并交给用户确认。
-- M4 还必须展示来源语义：JPEG/PNG 等 display-referred 输入保持参考白，具备可信 scene-linear 证据的 RAW 才启用肩部；未知来源不得自动归类。
+- M3B 已让完整图层树、几何裁切、蒙版、LUT 和八种混合的 Float32 合成直接进入本模块，再交给既有 profile 编码边界；合成与输出映射之间没有中间 F16 往返。
+- M4A 已把 glow/bloom、创意混合、旧配方和可撤销历史列为固定披露，并对来源证据失败关闭；M4B 仍须把披露、来源选择、输出 profile 和前后对照接到用户确认入口。
 
-在这些证据完成前，对外只能表述为“M3A tone/gamut mapping CPU 参考与自动门禁完成”，不能表述为“宽色域输出已上线”。
+在这些证据完成前，对外只能表述为“M3A 输出映射已接入显式 F16 项目”，不能表述为“宽色域默认上线”或“目标设备已验收”。
