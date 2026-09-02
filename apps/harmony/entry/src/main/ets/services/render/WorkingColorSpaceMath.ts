@@ -98,7 +98,7 @@ function clamp01(value: number): number {
 
 // 保持该纯模块可被 Node 覆盖率入口直接加载；算法与 RAW 边界同为 IEEE 754 binary16
 // nearest-even，但这里允许工作色彩空间保留负分量。
-function halfToFloat(value: number): number {
+export function halfToFloat(value: number): number {
   const sign = (value & 0x8000) === 0 ? 1 : -1;
   const exponent = (value >> 10) & 0x1f;
   const fraction = value & 0x03ff;
@@ -107,7 +107,7 @@ function halfToFloat(value: number): number {
   return sign * Math.pow(2, exponent - 15) * (1 + fraction / 1024);
 }
 
-function floatToHalf(value: number): number {
+export function floatToHalf(value: number): number {
   const finite = Number.isFinite(value) ? value : 0;
   const signBit = finite < 0 || 1 / finite === -Infinity ? 0x8000 : 0;
   const absolute = Math.min(65504, Math.abs(finite));
