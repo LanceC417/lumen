@@ -11,7 +11,10 @@ import * as landscape from '../entry/src/main/ets/services/render/LandscapeEffec
 import * as layout from '../entry/src/main/ets/services/editor/LayerLayoutMath.ts';
 import * as structure from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
 import { copyLayerMaskGradientEdit } from '../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
-import { isValidDocumentColorPipeline } from '../entry/src/main/ets/models/DocumentColorPipeline.ts';
+import {
+  copyDocumentColorPipeline,
+  isValidDocumentColorPipeline
+} from '../entry/src/main/ets/models/DocumentColorPipeline.ts';
 import { LUMEN_EDITOR_TRANSLATIONS } from '../entry/src/main/ets/constants/LumenEditorTranslations.ts';
 
 const read = path => readFileSync(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
@@ -25,7 +28,8 @@ const Pipeline = production('services/render/AdjustmentPipelineService.ets', 'Ad
 });
 const Editor = production('services/editor/EditorSessionService.ets', 'EditorSessionService', {
   ...layout, ...structure, AdjustmentPipelineService: Pipeline,
-  CubeLutRepositoryService: { copyLayerSettings: structuredClone }, copyLayerMaskGradientEdit
+  CubeLutRepositoryService: { copyLayerSettings: structuredClone }, copyDocumentColorPipeline,
+  copyLayerMaskGradientEdit
 });
 const Query = production('pages/EditorPageQuery.ets', 'EditorPageQuery', { ...structure, EditorSessionService: Editor });
 const History = production('services/editor/EditorHistoryController.ets', 'EditorHistoryController', { EditorSessionService: Editor });

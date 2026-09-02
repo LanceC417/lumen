@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import * as landscapeEffectMath from '../../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
+import { copyDocumentColorPipeline } from '../../entry/src/main/ets/models/DocumentColorPipeline.ts';
 import { copyLayerMaskGradientEdit } from '../../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
 
 // 只替换鸿蒙平台边界；测试实际执行生产服务及其数学依赖，不维护算法副本。
@@ -10,7 +11,9 @@ export function loadRenderProduction(path, name, dependencies = {}) {
     .replace(/^export \{[\s\S]*?\} from .*;\n/gm, '').replace(/export /g, '')
     // Node 不识别 ArkTS 的线程注解；只移除声明，工作函数体保持原样执行。
     .replace(/^@Concurrent\s*\n/gm, '');
-  const runtimeDependencies = { ...landscapeEffectMath, copyLayerMaskGradientEdit, ...dependencies };
+  const runtimeDependencies = {
+    ...landscapeEffectMath, copyDocumentColorPipeline, copyLayerMaskGradientEdit, ...dependencies
+  };
   return new Function(...Object.keys(runtimeDependencies), `${stripTypeScriptTypes(body)}; return ${name};`)
     (...Object.values(runtimeDependencies));
 }

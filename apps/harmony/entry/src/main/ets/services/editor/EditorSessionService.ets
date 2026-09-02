@@ -10,6 +10,7 @@ import { SelectionDescriptor } from '../../models/SelectionContracts';
 import { LayerLutSettings } from '../../models/CubeLut';
 import { LayerParameterSyncSelection } from '../../models/LayerParameterSyncContracts';
 import { copyLayerMaskGradientEdit, LayerMaskGradientEdit } from '../../models/LayerMaskGradientEditMath';
+import { copyDocumentColorPipeline } from '../../models/DocumentColorPipeline';
 import { WorkflowEditableResultMetadata } from '../../models/WorkflowEditableResult';
 import { canEditLayerRasterAsset, canReplaceLayerRasterAsset } from './EditorSessionAssetMath';
 import { repairSinglePhotoCanvasPresentation, singlePhotoCanvasRepairLayerId } from './CanvasPresentationRepairMath';
@@ -2156,14 +2157,8 @@ export class EditorSessionService {
       colorProfile: document.colorProfile,
       hasImportedAsset: document.hasImportedAsset,
       importedAsset: EditorSessionService.copyImportedAsset(document.importedAsset),
-      colorPipeline: document.colorPipeline === undefined ? undefined : {
-        version: document.colorPipeline.version,
-        mode: document.colorPipeline.mode,
-        primaries: document.colorPipeline.primaries,
-        transfer: document.colorPipeline.transfer,
-        sampleType: document.colorPipeline.sampleType,
-        alphaType: document.colorPipeline.alphaType
-      },
+      colorPipeline: document.colorPipeline === undefined
+        ? undefined : copyDocumentColorPipeline(document.colorPipeline),
       layers: document.layers,
       selection: document.selection === undefined ? undefined : copySelectionDescriptor(document.selection),
       lastParameterSyncSelection: document.lastParameterSyncSelection === undefined

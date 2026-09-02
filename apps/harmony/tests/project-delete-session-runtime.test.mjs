@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { describe, test } from 'node:test';
 import { normalizeLayerSelection } from '../entry/src/main/ets/services/editor/LayerLayoutMath.ts';
+import { copyDocumentColorPipeline } from '../entry/src/main/ets/models/DocumentColorPipeline.ts';
 import { copyLayerMaskGradientEdit } from '../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
 
 function production(path, name, dependencies = {}) {
@@ -13,7 +14,7 @@ function production(path, name, dependencies = {}) {
 }
 const Pipeline = production('services/render/AdjustmentPipelineService.ets', 'AdjustmentPipelineService');
 const Editor = production('services/editor/EditorSessionService.ets', 'EditorSessionService', {
-  AdjustmentPipelineService: Pipeline, normalizeLayerSelection, copyLayerMaskGradientEdit
+  AdjustmentPipelineService: Pipeline, normalizeLayerSelection, copyDocumentColorPipeline, copyLayerMaskGradientEdit
 });
 const ProjectWorkflowDeletionError = production('services/project/ProjectWorkflowLifecycleService.ets',
   'ProjectWorkflowDeletionError');

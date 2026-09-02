@@ -11,6 +11,7 @@ import * as spatialMath from '../entry/src/main/ets/services/render/AdjustmentSp
 import * as landscapeMath from '../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
 import * as layoutMath from '../entry/src/main/ets/services/editor/LayerLayoutMath.ts';
 import * as structureMath from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
+import { copyDocumentColorPipeline } from '../entry/src/main/ets/models/DocumentColorPipeline.ts';
 import { copyLayerMaskGradientEdit } from '../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
 
 const source = readFileSync(new URL('../entry/src/main/ets/services/render/AdjustmentPipelineService.ets', import.meta.url), 'utf8');
@@ -37,7 +38,7 @@ function sessionRuntime(Pipeline) {
   // LUT repository boundary is replaced by a value clone; no recipe logic is mocked.
   return runInNewContext(stripTypeScriptTypes(`${body}\nEditorSessionService;`), {
     AdjustmentPipelineService: Pipeline, ...layoutMath, ...structureMath,
-    copyLayerMaskGradientEdit,
+    copyDocumentColorPipeline, copyLayerMaskGradientEdit,
     CubeLutRepositoryService: { copyLayerSettings: structuredClone }
   });
 }

@@ -30,6 +30,12 @@ describe('编辑会话复制与尺寸完整性', () => {
     assert.match(body, /copySelectedLayerIds/);
   });
 
+  test('项目工作域只通过领域 helper 复制，新增字段不能在会话服务静默漏拷', () => {
+    const body = methodBody('private static copyDocument(', 'private static copyParameterSyncSelection(');
+    assert.match(body, /copyDocumentColorPipeline\(document\.colorPipeline\)/);
+    assert.doesNotMatch(body, /sampleType:\s*document\.colorPipeline\.sampleType/);
+  });
+
   test('RAW 替换不能留下零尺寸文档', () => {
     const body = methodBody('static upsertRawDevelopmentLayer(', '// 新建透明像素图层');
     assert.match(body, /source\.asset\.pixelWidth === undefined \|\| source\.asset\.pixelWidth <= 0/);
