@@ -1,4 +1,5 @@
 import type { AdjustmentGlobalToneInput } from './AdjustmentColorMath';
+import { applyRecipeToneShoulder, recipeToneShoulderKnee } from './ToneShoulderMath.ts';
 
 /** Original, display-referred photographic tone operator. Input/output are linear sRGB. */
 export interface PhotographicToneKernel {
@@ -61,10 +62,7 @@ function mapLuminance(value: number, kernel: PhotographicToneKernel): number {
   if (kernel.toneIdentity) return value;
   let exposed = value * kernel.exposureGain;
   if (exposed > kernel.shoulderKnee) {
-    const width = 1 - kernel.shoulderKnee;
-    exposed = width > 0
-      ? kernel.shoulderKnee + width * (1 - Math.exp(-(exposed - kernel.shoulderKnee) / width))
-      : Math.min(exposed, 1);
+    exposed = applyRecipeToneShoulder(exposed, kernel.shoulderKnee);
   }
   if (exposed >= 1) return 1;
   let position = Math.log(exposed / (1 - exposed));
@@ -117,7 +115,7 @@ export function createPhotographicToneKernel(input: AdjustmentGlobalToneInput): 
     whiteShift: whites / 100 * 2 * LOG_TWO,
     // Exposure is exactly 2^EV below this C1 shoulder. The knee tends to 1 as
     // gain tends to 1, so tiny exposure changes cannot suddenly activate a look.
-    shoulderKnee: 1 - 0.2 * (1 - 1 / peakGain),
+    shoulderKnee: recipeToneShoulderKnee(peakGain),
     saturationGain: 1 + saturation / 100,
     vibrance: vibrance / 100,
     // Keep Y=1 an exact LUT endpoint. Extending to an individual WB channel gain

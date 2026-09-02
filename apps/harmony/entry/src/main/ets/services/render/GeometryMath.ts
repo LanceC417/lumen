@@ -88,6 +88,32 @@ export interface GeometryMaskResult {
   parameters: GeometryMathParameters;
 }
 
+export interface GeometryTileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface GeometryTilePlan {
+  version: string;
+  inputWidth: number;
+  inputHeight: number;
+  outputWidth: number;
+  outputHeight: number;
+  output: GeometryTileRect;
+  source: GeometryTileRect;
+  parameters: GeometryMathParameters;
+  validMappedPixelCount: number;
+}
+
+export interface GeometryMaskTilePlan {
+  geometry: GeometryTilePlan;
+  maskWidth: number;
+  maskHeight: number;
+  source: GeometryTileRect;
+}
+
 interface ChannelSample {
   value: number;
   alpha: number;
@@ -124,6 +150,7 @@ export const GEOMETRY_MAXIMUM_INPUT_PIXELS = 32_000_000;
 export const GEOMETRY_MAXIMUM_OUTPUT_PIXELS = 32_000_000;
 export const GEOMETRY_MAXIMUM_WORKING_BYTES = 512 * 1024 * 1024;
 export const GEOMETRY_MAXIMUM_EDGE_LENGTH = 32_768;
+export const GEOMETRY_TILE_MAPPING_VERSION = 'GEOMETRY_EXACT_INVERSE_BOUNDS_V1';
 
 export type GeometryMathErrorCode =
   'INVALID_DIMENSIONS' |
@@ -440,6 +467,134 @@ export function mapOutputPixelToSource(
   return coordinate;
 }
 
+/**
+ * 对 output tile 的每个像素执行与真实渲染相同的逆映射，得到包含 RGB 色差坐标和
+ * 双线性相邻样本的精确源包围盒。仅看四角无法覆盖 Brown-Conrady 曲边与透视奇点。
+ */
+export function planGeometryOutputTile(
+  inputWidth: number,
+  inputHeight: number,
+  outputWidth: number,
+  outputHeight: number,
+  output: GeometryTileRect,
+  input?: GeometryMathParametersInput
+): GeometryTilePlan {
+  assertSize(inputWidth, inputHeight, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
+  assertSize(outputWidth, outputHeight, 'Output', GEOMETRY_MAXIMUM_OUTPUT_PIXELS);
+  assertTileRect(output, outputWidth, outputHeight, false);
+  const parameters = normalizeGeometryMathParameters(input);
+  const state = createMappingState(inputWidth, inputHeight, outputWidth, outputHeight, parameters);
+  const coordinate = createCoordinate();
+  const bounds: number[] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  let validMappedPixelCount = 0;
+  for (let localY = 0; localY < output.height; localY += 1) {
+    const outputY = output.y + localY;
+    for (let localX = 0; localX < output.width; localX += 1) {
+      const outputX = output.x + localX;
+      mapOutputPixelToSourceInto(outputX, outputY, state, coordinate);
+      if (!coordinate.valid) continue;
+      validMappedPixelCount += 1;
+      includeCoordinateBounds(bounds, coordinate.redX, coordinate.redY);
+      includeCoordinateBounds(bounds, coordinate.greenX, coordinate.greenY);
+      includeCoordinateBounds(bounds, coordinate.blueX, coordinate.blueY);
+    }
+  }
+  return {
+    version: GEOMETRY_TILE_MAPPING_VERSION,
+    inputWidth,
+    inputHeight,
+    outputWidth,
+    outputHeight,
+    output: copyTileRect(output),
+    source: bilinearSourceRect(bounds, inputWidth, inputHeight),
+    parameters,
+    validMappedPixelCount
+  };
+}
+
+/** 蒙版继续使用同一逆映射的 green 坐标，只把源图坐标等比换算到蒙版栅格。 */
+export function planGeometryMaskTileSource(geometry: GeometryTilePlan,
+  maskWidth: number, maskHeight: number): GeometryMaskTilePlan {
+  assertGeometryTilePlan(geometry);
+  if (!Number.isInteger(maskWidth) || !Number.isInteger(maskHeight) || maskWidth <= 0 || maskHeight <= 0) {
+    throw new GeometryMathError('INVALID_DIMENSIONS', 'Mask dimensions must be positive integers');
+  }
+  const state = createMappingState(
+    geometry.inputWidth, geometry.inputHeight, geometry.outputWidth, geometry.outputHeight,
+    geometry.parameters
+  );
+  const coordinate = createCoordinate();
+  const bounds: number[] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  for (let localY = 0; localY < geometry.output.height; localY += 1) {
+    for (let localX = 0; localX < geometry.output.width; localX += 1) {
+      mapOutputPixelToSourceInto(
+        geometry.output.x + localX, geometry.output.y + localY, state, coordinate
+      );
+      if (!coordinate.valid) continue;
+      const maskX = geometry.inputWidth <= 1 ? (maskWidth - 1) * 0.5 :
+        coordinate.greenX / (geometry.inputWidth - 1) * (maskWidth - 1);
+      const maskY = geometry.inputHeight <= 1 ? (maskHeight - 1) * 0.5 :
+        coordinate.greenY / (geometry.inputHeight - 1) * (maskHeight - 1);
+      includeCoordinateBounds(bounds, maskX, maskY);
+    }
+  }
+  return {
+    geometry,
+    maskWidth,
+    maskHeight,
+    source: bilinearSourceRect(bounds, maskWidth, maskHeight)
+  };
+}
+
+function includeCoordinateBounds(bounds: number[], x: number, y: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  bounds[0] = Math.min(bounds[0], x);
+  bounds[1] = Math.min(bounds[1], y);
+  bounds[2] = Math.max(bounds[2], x);
+  bounds[3] = Math.max(bounds[3], y);
+}
+
+function bilinearSourceRect(bounds: number[], width: number, height: number): GeometryTileRect {
+  if (!Number.isFinite(bounds[0])) return { x: 0, y: 0, width: 0, height: 0 };
+  const left = clamp(Math.floor(bounds[0]), 0, width);
+  const top = clamp(Math.floor(bounds[1]), 0, height);
+  const right = clamp(Math.floor(bounds[2]) + 2, 0, width);
+  const bottom = clamp(Math.floor(bounds[3]) + 2, 0, height);
+  return {
+    x: left,
+    y: top,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top)
+  };
+}
+
+function copyTileRect(rect: GeometryTileRect): GeometryTileRect {
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+function assertTileRect(rect: GeometryTileRect, width: number, height: number,
+  allowEmpty: boolean): void {
+  const minimum = allowEmpty ? 0 : 1;
+  if (!Number.isInteger(rect.x) || !Number.isInteger(rect.y) ||
+    !Number.isInteger(rect.width) || !Number.isInteger(rect.height) ||
+    rect.x < 0 || rect.y < 0 || rect.width < minimum || rect.height < minimum ||
+    rect.x + rect.width > width || rect.y + rect.height > height) {
+    throw new GeometryMathError('COORDINATE_OUT_OF_RANGE', 'Geometry tile rectangle is outside its raster');
+  }
+}
+
+function assertGeometryTilePlan(plan: GeometryTilePlan): void {
+  if (plan.version !== GEOMETRY_TILE_MAPPING_VERSION) {
+    throw new GeometryMathError('COORDINATE_OUT_OF_RANGE', 'Geometry tile mapping version is unsupported');
+  }
+  assertSize(plan.inputWidth, plan.inputHeight, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
+  assertSize(plan.outputWidth, plan.outputHeight, 'Output', GEOMETRY_MAXIMUM_OUTPUT_PIXELS);
+  assertTileRect(plan.output, plan.outputWidth, plan.outputHeight, false);
+  assertTileRect(plan.source, plan.inputWidth, plan.inputHeight, true);
+}
+
 function sampleCoverageTransparent(
   coverage: Uint8Array,
   width: number,
@@ -613,6 +768,114 @@ function sampleRgbaPremultipliedInto(
 
 function byteValue(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+/**
+ * 使用 plan.source 的局部 RGBA 缓冲渲染 output core；坐标仍由整帧逆映射产生。
+ * 调用方不能自行重算 bbox，否则像素与蒙版可能使用不同几何语义。
+ */
+export function transformRgba8888Tile(sourcePixels: Uint8Array,
+  plan: GeometryTilePlan): GeometryMathResult {
+  assertGeometryTilePlan(plan);
+  if (sourcePixels.byteLength !== plan.source.width * plan.source.height * 4) {
+    throw new GeometryMathError('BUFFER_SIZE_MISMATCH', 'Geometry tile RGBA source length is invalid');
+  }
+  const output = new Uint8Array(plan.output.width * plan.output.height * 4);
+  const state = createMappingState(
+    plan.inputWidth, plan.inputHeight, plan.outputWidth, plan.outputHeight, plan.parameters
+  );
+  const coordinate = createCoordinate();
+  const red: ChannelSample = { value: 0, alpha: 0 };
+  const green: ChannelSample = { value: 0, alpha: 0 };
+  const blue: ChannelSample = { value: 0, alpha: 0 };
+  const rgba: RgbaSample = { red: 0, green: 0, blue: 0, alpha: 0 };
+  const hasChromaticOffset = plan.parameters.redScale !== 1 || plan.parameters.blueScale !== 1;
+  let fullyTransparentPixelCount = 0;
+  let partiallyTransparentPixelCount = 0;
+  for (let localY = 0; localY < plan.output.height; localY += 1) {
+    for (let localX = 0; localX < plan.output.width; localX += 1) {
+      mapOutputPixelToSourceInto(
+        plan.output.x + localX, plan.output.y + localY, state, coordinate
+      );
+      const outputOffset = (localY * plan.output.width + localX) * 4;
+      if (!coordinate.valid) {
+        fullyTransparentPixelCount += 1;
+        continue;
+      }
+      let alpha = 0;
+      if (!hasChromaticOffset) {
+        sampleRgbaPremultipliedInto(
+          sourcePixels, plan.source.width, plan.source.height,
+          coordinate.greenX - plan.source.x, coordinate.greenY - plan.source.y, rgba
+        );
+        alpha = byteValue(rgba.alpha);
+        output[outputOffset] = byteValue(rgba.red * coordinate.vignetteGain);
+        output[outputOffset + 1] = byteValue(rgba.green * coordinate.vignetteGain);
+        output[outputOffset + 2] = byteValue(rgba.blue * coordinate.vignetteGain);
+      } else {
+        sampleChannelPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.redX - plan.source.x, coordinate.redY - plan.source.y, 0, red);
+        sampleChannelPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.greenX - plan.source.x, coordinate.greenY - plan.source.y, 1, green);
+        sampleChannelPremultipliedInto(sourcePixels, plan.source.width, plan.source.height,
+          coordinate.blueX - plan.source.x, coordinate.blueY - plan.source.y, 2, blue);
+        alpha = byteValue(Math.min(red.alpha, green.alpha, blue.alpha));
+        output[outputOffset] = byteValue(red.value * coordinate.vignetteGain);
+        output[outputOffset + 1] = byteValue(green.value * coordinate.vignetteGain);
+        output[outputOffset + 2] = byteValue(blue.value * coordinate.vignetteGain);
+      }
+      output[outputOffset + 3] = alpha;
+      if (alpha === 0) fullyTransparentPixelCount += 1;
+      else if (alpha < 255) partiallyTransparentPixelCount += 1;
+    }
+  }
+  return {
+    pixels: output,
+    width: plan.output.width,
+    height: plan.output.height,
+    parameters: plan.parameters,
+    fullyTransparentPixelCount,
+    partiallyTransparentPixelCount
+  };
+}
+
+/** 使用与 RGBA tile 完全相同的整帧逆映射，只把 green 坐标换算到蒙版源块。 */
+export function transformMaskCoverageTile(sourceCoverage: Uint8Array,
+  plan: GeometryMaskTilePlan): GeometryMaskResult {
+  assertGeometryTilePlan(plan.geometry);
+  assertTileRect(plan.source, plan.maskWidth, plan.maskHeight, true);
+  if (sourceCoverage.byteLength !== plan.source.width * plan.source.height) {
+    throw new GeometryMathError('BUFFER_SIZE_MISMATCH', 'Geometry tile mask source length is invalid');
+  }
+  const geometry = plan.geometry;
+  const output = new Uint8Array(geometry.output.width * geometry.output.height);
+  const state = createMappingState(
+    geometry.inputWidth, geometry.inputHeight, geometry.outputWidth, geometry.outputHeight,
+    geometry.parameters
+  );
+  const coordinate = createCoordinate();
+  for (let localY = 0; localY < geometry.output.height; localY += 1) {
+    for (let localX = 0; localX < geometry.output.width; localX += 1) {
+      mapOutputPixelToSourceInto(
+        geometry.output.x + localX, geometry.output.y + localY, state, coordinate
+      );
+      if (!coordinate.valid) continue;
+      const maskX = geometry.inputWidth <= 1 ? (plan.maskWidth - 1) * 0.5 :
+        coordinate.greenX / (geometry.inputWidth - 1) * (plan.maskWidth - 1);
+      const maskY = geometry.inputHeight <= 1 ? (plan.maskHeight - 1) * 0.5 :
+        coordinate.greenY / (geometry.inputHeight - 1) * (plan.maskHeight - 1);
+      output[localY * geometry.output.width + localX] = byteValue(sampleCoverageTransparent(
+        sourceCoverage, plan.source.width, plan.source.height,
+        maskX - plan.source.x, maskY - plan.source.y
+      ));
+    }
+  }
+  return {
+    coverage: output,
+    width: geometry.output.width,
+    height: geometry.output.height,
+    parameters: geometry.parameters
+  };
 }
 
 /** 平台无关的 RGBA_8888 几何变换；输出边缘使用透明像素而不是拉伸或复制边缘。 */

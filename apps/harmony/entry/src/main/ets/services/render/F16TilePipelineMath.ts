@@ -13,6 +13,7 @@ export const M3B_MAXIMUM_FRAME_EDGE: number = 32_768;
 export const M3B_F16_RGBA_BYTES_PER_PIXEL: number = 8;
 export const M3B_FLOAT32_RGBA_BYTES_PER_PIXEL: number = 16;
 export const M3B_MAXIMUM_ACTIVE_FLOAT32_RASTERS: number = 4;
+export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V1';
 
 export interface F16TileRect {
   x: number;
@@ -49,8 +50,20 @@ export interface F16TileCancelSignal {
   cancelled: boolean;
 }
 
+export interface F16TileCacheBaseInput {
+  sourceIdentity: string;
+  recipeIdentity: string;
+  colorPipelineIdentity: string;
+  outputProfileId: string;
+  outputMappingVersion: string;
+  geometryMappingVersion: string;
+  tileSize: number;
+  haloPixels: number;
+  recipePeakGain: number;
+}
+
 /**
- * M3B-B1 分块合同：F16 只在 tile/cache 存储边界出现，节点序列内部保持 Float32。
+ * M3B-B1/B2 分块合同：F16 只在 tile/cache 存储边界出现，节点序列内部保持 Float32。
  * 邻域节点的 halo 必须累加；只取最大半径会在连续空间算子之间产生块缝。
  */
 export function createF16TilePlan(width: number, height: number, nodes: F16AdjustmentNode[],
@@ -150,6 +163,47 @@ export function renderF16TileReference(sourcePixels: Uint16Array, tile: F16TileD
   return F16AdjustmentGraphMath.quantizeFloat32(core);
 }
 
+/** tile 尺寸、halo 与全部像素算法身份都进入持久缓存基键。 */
+export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): string {
+  assertIdentityPart(input.sourceIdentity, 'source');
+  assertIdentityPart(input.recipeIdentity, 'recipe');
+  assertIdentityPart(input.colorPipelineIdentity, 'color pipeline');
+  assertIdentityPart(input.outputProfileId, 'output profile');
+  assertIdentityPart(input.outputMappingVersion, 'output mapping');
+  assertIdentityPart(input.geometryMappingVersion, 'geometry mapping');
+  assertTileSize(input.tileSize);
+  if (!Number.isInteger(input.haloPixels) || input.haloPixels < 0 || input.haloPixels > 4096) {
+    throw new Error('F16 tile 缓存 halo 无效');
+  }
+  if (!Number.isFinite(input.recipePeakGain) || input.recipePeakGain < 1 ||
+    input.recipePeakGain > 65504) {
+    throw new Error('F16 tile 缓存配方峰值增益无效');
+  }
+  return [
+    F16_TILE_CACHE_IDENTITY_VERSION,
+    identityPart(input.sourceIdentity),
+    identityPart(input.recipeIdentity),
+    identityPart(input.colorPipelineIdentity),
+    identityPart(input.outputProfileId),
+    identityPart(input.outputMappingVersion),
+    identityPart(input.geometryMappingVersion),
+    `${input.tileSize}`,
+    `${input.haloPixels}`,
+    `${input.recipePeakGain}`
+  ].join('|');
+}
+
+export function createF16TileCacheEntryIdentity(baseIdentity: string,
+  core: F16TileRect): string {
+  assertIdentityPart(baseIdentity, 'base');
+  if (!Number.isInteger(core.x) || !Number.isInteger(core.y) ||
+    !Number.isInteger(core.width) || !Number.isInteger(core.height) ||
+    core.x < 0 || core.y < 0 || core.width <= 0 || core.height <= 0) {
+    throw new Error('F16 tile 缓存 core 无效');
+  }
+  return `${identityPart(baseIdentity)}|${core.x},${core.y},${core.width},${core.height}`;
+}
+
 function findCapability(capabilities: F16AdjustmentNodeCapability[],
   kind: string): F16AdjustmentNodeCapability | undefined {
   for (let index = 0; index < capabilities.length; index += 1) {
@@ -192,4 +246,12 @@ function assertNotCancelled(cancelSignal?: F16TileCancelSignal): void {
   if (cancelSignal !== undefined && cancelSignal.cancelled) {
     throw new Error('M3B tile 渲染已取消');
   }
+}
+
+function assertIdentityPart(value: string, label: string): void {
+  if (value.length === 0) throw new Error(`F16 tile 缓存 ${label} 身份为空`);
+}
+
+function identityPart(value: string): string {
+  return `${value.length}:${value}`;
 }

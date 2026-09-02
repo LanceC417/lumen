@@ -5,6 +5,8 @@ import { F16AdjustmentGraphMath as Graph } from
   '../entry/src/main/ets/services/render/F16AdjustmentGraphMath.ts';
 import {
   M3B_F16_RGBA_BYTES_PER_PIXEL,
+  createF16TileCacheBaseIdentity,
+  createF16TileCacheEntryIdentity,
   createF16TilePlan,
   renderF16TileReference,
   requiredF16TileHalo
@@ -113,5 +115,31 @@ describe('M3B F16 tile/storage boundary foundation', () => {
     assert.match(source, /renderFloat32/);
     assert.match(source, /quantizeFloat32\(core\)/);
     assert.doesNotMatch(source, /\.renderF16\(/);
+  });
+
+  test('persistent cache identity changes with tile, halo, gain and pixel algorithm versions', () => {
+    const input = {
+      sourceIdentity: 'asset|42',
+      recipeIdentity: 'recipe|7',
+      colorPipelineIdentity: 'LINEAR_REC2020_F16|2|DISPLAY_REFERRED',
+      outputProfileId: 'sRGB',
+      outputMappingVersion: 'OKLAB_CHROMA_SHOULDER_V3',
+      geometryMappingVersion: 'GEOMETRY_EXACT_INVERSE_BOUNDS_V1',
+      tileSize: 256,
+      haloPixels: 10,
+      recipePeakGain: 2
+    };
+    const base = createF16TileCacheBaseIdentity(input);
+    for (const changed of [
+      { tileSize: 128 }, { haloPixels: 9 }, { recipePeakGain: 2.1 },
+      { outputMappingVersion: 'OKLAB_CHROMA_SHOULDER_V4' },
+      { geometryMappingVersion: 'GEOMETRY_EXACT_INVERSE_BOUNDS_V2' }
+    ]) {
+      assert.notEqual(createF16TileCacheBaseIdentity({ ...input, ...changed }), base);
+    }
+    assert.notEqual(
+      createF16TileCacheEntryIdentity(base, { x: 0, y: 0, width: 256, height: 256 }),
+      createF16TileCacheEntryIdentity(base, { x: 256, y: 0, width: 256, height: 256 })
+    );
   });
 });

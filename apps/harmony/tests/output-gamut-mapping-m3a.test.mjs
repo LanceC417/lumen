@@ -6,6 +6,7 @@ import {
   OUTPUT_GAMUT_SOFTNESS,
   OUTPUT_TONE_KNEE,
   FiniteOutputMappingEvidence,
+  displayToneShoulderKnee,
   encodeFiniteOutputComponent,
   linearSrgbToOklab,
   mapLinearRec2020RgbaToFiniteOutput,
@@ -13,6 +14,8 @@ import {
   oklabToLinearSrgb,
   toneMapFiniteOutputLuminance
 } from '../entry/src/main/ets/services/render/OutputGamutMappingMath.ts';
+import { compileF16OutputTonePolicy } from
+  '../entry/src/main/ets/services/render/F16OutputTonePolicyMath.ts';
 import {
   linearRec2020ToLinearDisplayP3,
   linearRec2020ToLinearSrgb,
@@ -31,9 +34,13 @@ function close(actual, expected, tolerance = 1e-10, message = '') {
     `${message} expected ${expected}, received ${actual}`);
 }
 
-function map(rgb, target = 'SRGB_D65', evidence, reference = 'SCENE_REFERRED') {
+function policy(reference = 'SCENE_REFERRED', recipePeakGain = 1) {
+  return { reference, recipePeakGain };
+}
+
+function map(rgb, target = 'SRGB_D65', evidence, reference = 'SCENE_REFERRED', recipePeakGain = 1) {
   const output = [0, 0, 0];
-  mapLinearRec2020ToFiniteOutput(...rgb, target, reference, output, evidence);
+  mapLinearRec2020ToFiniteOutput(...rgb, target, policy(reference, recipePeakGain), output, evidence);
   return output;
 }
 
@@ -66,7 +73,7 @@ function decodeSrgbByte(byte) {
 
 describe('M3A finite output tone and gamut mapping', () => {
   test('versioned target matrices retain D65 neutral and P3 contains the sRGB primaries', () => {
-    assert.equal(OUTPUT_GAMUT_MAPPING_VERSION, 'OKLAB_CHROMA_SHOULDER_V2');
+    assert.equal(OUTPUT_GAMUT_MAPPING_VERSION, 'OKLAB_CHROMA_SHOULDER_V3');
     for (const value of [0, 0.18, 0.6, 1, 4]) {
       const p3 = linearRec2020ToLinearDisplayP3(value, value, value);
       p3.forEach(channel => close(channel, value, 3e-15, 'Rec.2020→P3 neutral'));
@@ -90,12 +97,12 @@ describe('M3A finite output tone and gamut mapping', () => {
       if (value <= OUTPUT_TONE_KNEE) close(output[0], value, 1e-15);
       previous = output[0];
     }
-    close(toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7, 'SCENE_REFERRED'),
+    close(toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7, policy()),
       OUTPUT_TONE_KNEE - 1e-7, 1e-15);
-    const leftSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE, 'SCENE_REFERRED') -
-      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7, 'SCENE_REFERRED')) / 1e-7;
-    const rightSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE + 1e-7, 'SCENE_REFERRED') -
-      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE, 'SCENE_REFERRED')) / 1e-7;
+    const leftSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE, policy()) -
+      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE - 1e-7, policy())) / 1e-7;
+    const rightSlope = (toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE + 1e-7, policy()) -
+      toneMapFiniteOutputLuminance(OUTPUT_TONE_KNEE, policy())) / 1e-7;
     close(leftSlope, rightSlope, 1e-6, 'tone shoulder must be C1 at the knee');
 
     for (const value of [0.5, 1, 2, 4, 8, 32]) {
@@ -130,13 +137,44 @@ describe('M3A finite output tone and gamut mapping', () => {
     const darkNeighbors = new Float32Array([0.01, 0.01, 0.01, 1, ...sharedPixel, 0.2, 0.2, 0.2, 1]);
     const brightNeighbors = new Float32Array([32, 32, 32, 1, ...sharedPixel, 8, 1, -1, 1]);
     const darkResult = mapLinearRec2020RgbaToFiniteOutput(
-      darkNeighbors, 3, 1, 'SRGB_D65', 'DISPLAY_REFERRED'
+      darkNeighbors, 3, 1, 'SRGB_D65', policy('DISPLAY_REFERRED')
     );
     const brightResult = mapLinearRec2020RgbaToFiniteOutput(
-      brightNeighbors, 3, 1, 'SRGB_D65', 'DISPLAY_REFERRED'
+      brightNeighbors, 3, 1, 'SRGB_D65', policy('DISPLAY_REFERRED')
     );
     assert.deepEqual(Array.from(darkResult.slice(4, 8)), Array.from(brightResult.slice(4, 8)),
       'the same pixel must not change with crop, tile, neighbors or image maximum');
+  });
+
+  test('display-referred superwhite uses a recipe-only shoulder and identity recipes keep exact white', () => {
+    const identity = compileF16OutputTonePolicy('DISPLAY_REFERRED', []);
+    assert.deepEqual(identity, policy('DISPLAY_REFERRED', 1));
+    assert.equal(toneMapFiniteOutputLuminance(1, identity), 1);
+    assert.equal(toneMapFiniteOutputLuminance(8, identity), 1);
+
+    const exposure = compileF16OutputTonePolicy('DISPLAY_REFERRED', [
+      { kind: 'EXPOSURE', exposureEv: 1 }
+    ]);
+    close(exposure.recipePeakGain, 2, 1e-12);
+    close(displayToneShoulderKnee(exposure.recipePeakGain), 0.9, 1e-12);
+    const mapped = [0.9, 1, 1.2, 2].map(value =>
+      toneMapFiniteOutputLuminance(value, exposure));
+    assert.equal(mapped[0], 0.9);
+    assert.ok(mapped[1] > mapped[0] && mapped[2] > mapped[1] && mapped[3] > mapped[2]);
+    assert.ok(mapped.every(value => value <= 1));
+    assert.deepEqual(encodedBytes(map(
+      [1, 1, 1], 'SRGB_D65', undefined, 'DISPLAY_REFERRED', exposure.recipePeakGain
+    )), [251, 251, 251]);
+
+    const glow = compileF16OutputTonePolicy('DISPLAY_REFERRED', [
+      { kind: 'SOFT_GLOW', strength: 100 }
+    ]);
+    const combined = compileF16OutputTonePolicy('DISPLAY_REFERRED', [
+      { kind: 'EXPOSURE', exposureEv: 1 },
+      { kind: 'SOFT_GLOW', strength: 100 }
+    ]);
+    assert.ok(glow.recipePeakGain > 1.4 && glow.recipePeakGain < 1.43);
+    assert.ok(combined.recipePeakGain > exposure.recipePeakGain);
   });
 
   test('OKLab single-axis compression preserves perceptual hue and produces a monotone saturation curve', () => {
@@ -248,24 +286,26 @@ describe('M3A finite output tone and gamut mapping', () => {
       4, 2, 1, 0.37109375
     ]);
     const output = mapLinearRec2020RgbaToFiniteOutput(
-      source, 2, 1, 'SRGB_D65', 'SCENE_REFERRED'
+      source, 2, 1, 'SRGB_D65', policy()
     );
     assert.equal(output[3], source[3]);
     assert.equal(output[7], source[7]);
     assert.ok(Array.from(output.slice(0, 3)).every(Number.isFinite));
     assert.throws(() => mapLinearRec2020RgbaToFiniteOutput(
-      source, 3, 1, 'SRGB_D65', 'SCENE_REFERRED'
+      source, 3, 1, 'SRGB_D65', policy()
     ), /尺寸无效/);
     const badAlpha = source.slice();
     badAlpha[3] = 1.1;
     assert.throws(() => mapLinearRec2020RgbaToFiniteOutput(
-      badAlpha, 2, 1, 'SRGB_D65', 'SCENE_REFERRED'
+      badAlpha, 2, 1, 'SRGB_D65', policy()
     ), /alpha/);
     assert.throws(() => map([NaN, 0, 0]), /有限 RGB/);
     assert.throws(() => mapLinearRec2020ToFiniteOutput(0.1, 0.2, 0.3,
-      'ADOBE_RGB_D65', 'SCENE_REFERRED', [0, 0, 0]), /目标 profile/);
+      'ADOBE_RGB_D65', policy(), [0, 0, 0]), /目标 profile/);
     assert.throws(() => mapLinearRec2020ToFiniteOutput(0.1, 0.2, 0.3,
-      'SRGB_D65', 'AUTO_FROM_IMAGE_MAXIMUM', [0, 0, 0]), /来源语义/);
+      'SRGB_D65', policy('AUTO_FROM_IMAGE_MAXIMUM'), [0, 0, 0]), /来源语义/);
+    assert.throws(() => mapLinearRec2020ToFiniteOutput(0.1, 0.2, 0.3,
+      'SRGB_D65', policy('DISPLAY_REFERRED', 0.9), [0, 0, 0]), /峰值增益/);
 
     const working = readFileSync(new URL(
       '../entry/src/main/ets/services/render/WorkingColorSpaceMath.ts', import.meta.url
@@ -276,9 +316,21 @@ describe('M3A finite output tone and gamut mapping', () => {
     const f16 = readFileSync(new URL(
       '../entry/src/main/ets/services/render/F16AdjustmentGraphMath.ts', import.meta.url
     ), 'utf8');
+    const photographicTone = readFileSync(new URL(
+      '../entry/src/main/ets/services/render/PhotographicToneMath.ts', import.meta.url
+    ), 'utf8');
+    const outputMapping = readFileSync(new URL(
+      '../entry/src/main/ets/services/render/OutputGamutMappingMath.ts', import.meta.url
+    ), 'utf8');
     assert.doesNotMatch(working, /OutputGamutMappingMath/);
     assert.doesNotMatch(production, /OutputGamutMappingMath/);
     assert.match(f16, /OklabD65Math/,
       'M1 and M3A must not maintain separate OKLab matrix constants');
+    assert.match(photographicTone, /ToneShoulderMath/);
+    assert.match(outputMapping, /ToneShoulderMath/,
+      'current SDR and M3A output mapping must share the same recipe shoulder primitive');
+    assert.doesNotMatch(photographicTone, /1\s*-\s*0\.2\s*\*/);
+    assert.doesNotMatch(outputMapping, /1\s*-\s*0\.2\s*\*/,
+      'recipe shoulder formula must remain single-source');
   });
 });
