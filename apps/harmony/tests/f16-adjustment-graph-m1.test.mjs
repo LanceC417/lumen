@@ -48,7 +48,7 @@ function pattern(width = 5, height = 5) {
     for (let x = 0; x < width; x += 1) {
       const center = x === Math.floor(width / 2) && y === Math.floor(height / 2);
       values.push(
-        center ? 1.35 : -0.04 + x / Math.max(1, width - 1) * 0.92,
+        center ? 4 : -0.04 + x / Math.max(1, width - 1) * 0.92,
         0.05 + y / Math.max(1, height - 1) * 0.75,
         0.08 + ((x * 3 + y * 5) % 7) / 7 * 0.82,
         x === 1 && y === 1 ? 0 : (x === 3 && y === 2 ? 0.5 : 1)
@@ -100,6 +100,7 @@ describe('M1 F16 调整图合同与隔离边界', () => {
       assert.equal(item.inputMode, 'LINEAR_REC2020_F16');
       assert.equal(item.outputMode, 'LINEAR_REC2020_F16');
       assert.equal(item.implementation, 'CPU_FLOAT32_REFERENCE_WITH_F16_BOUNDARIES');
+      assert.ok(item.composition.length > 0);
       assert.equal(item.preservesNegative, true);
       assert.equal(item.preservesSuperwhite, true);
       assert.equal(item.legacyRecipePolicy, 'EXPLICIT_MIGRATION_ONLY');
@@ -107,6 +108,8 @@ describe('M1 F16 调整图合同与隔离边界', () => {
     }
     assert.equal(capabilities.find(item => item.kind === 'SPATIAL_DETAIL').haloPixels, 2);
     assert.equal(capabilities.find(item => item.kind === 'SOFT_GLOW').haloPixels, 3);
+    assert.equal(capabilities.find(item => item.kind === 'SOFT_GLOW').composition, 'LINEAR_ADDITIVE');
+    assert.equal(capabilities.find(item => item.kind === 'HIGHLIGHT_BLOOM').composition, 'LINEAR_ADDITIVE');
     capabilities[0].inputMode = 'mutated';
     assert.equal(Graph.nodeCapabilities()[0].inputMode, 'LINEAR_REC2020_F16');
   });
@@ -210,10 +213,66 @@ describe('M1 F16 逐节点 CPU 参考实现', () => {
       kind: 'CUBE_LUT', data: { ...cubeData(), colorSpaceHint: 'DisplayP3' }, strength: 1
     }]), /sRGB/);
   });
+
+  test('scene-linear 柔光与高光扩散对超白使用线性加性贡献，不反转或二次发散', context => {
+    const diagnostics = {};
+    for (const kind of ['SOFT_GLOW', 'HIGHLIGHT_BLOOM']) {
+      const outputs = [];
+      for (const value of [0.5, 1, 2, 4, 8, 32, 200]) {
+        const output = decode(Graph.renderF16(
+          encode([value, value, value, 1]), 1, 1, [{ kind, strength: 100 }]
+        ))[0];
+        assert.ok(Number.isFinite(output), `${kind} ${value}`);
+        assert.ok(output >= value, `${kind} ${value} -> ${output}`);
+        assert.ok(outputs.length === 0 || output >= outputs.at(-1), `${kind} ${outputs.at(-1)} -> ${output}`);
+        outputs.push(output);
+      }
+      const negative = decode(Graph.renderF16(
+        encode([-4, -4, -4, 1]), 1, 1, [{ kind, strength: 100 }]
+      ))[0];
+      assert.ok(negative <= 0, `${kind} negative -> ${negative}`);
+      diagnostics[kind] = outputs;
+    }
+    context.diagnostic(JSON.stringify(diagnostics));
+  });
+
+  test('96×48 对抗输入串联全部 14 类极值节点仍有限，并逐位保持 alpha', () => {
+    const width = 96, height = 48;
+    const samples = [
+      [8, 8, 8, 1], [8, -0.25, 0.1, 1], [-0.1, 8, 0.2, 0.5],
+      [0.2, -0.1, 8, 1], [-0.25, 0.2, 0.8, 1], [4, 2, -0.2, 0.5],
+      [32, -32, 8, 0], [0.5, 0.5, 0.5, 1]
+    ];
+    const values = [];
+    for (let index = 0; index < width * height; index += 1) values.push(...samples[index % samples.length]);
+    const source = encode(values);
+    const nodes = [
+      { kind: 'EXPOSURE', exposureEv: 5 },
+      { kind: 'WHITE_BALANCE', temperature: 100, tint: 100 },
+      { kind: 'BASIC_TONE', brightness: 100, contrast: 100, highlights: 100, shadows: 100,
+        whites: 100, blacks: 100, dehaze: 100 },
+      { kind: 'MASTER_CURVE', points: identityCurve() },
+      { kind: 'HSL', channels: hslChannels({ hue: 180, saturation: 100, lightness: 100 }) },
+      { kind: 'COLOR_GRADING', shadows: { hue: 360, saturation: 100, lightness: 100 },
+        midtones: { hue: 180, saturation: 100, lightness: 100 },
+        highlights: { hue: 60, saturation: 100, lightness: 100 }, balance: 100, blending: 100 },
+      { kind: 'RGB_CURVES', red: identityCurve(), green: identityCurve(), blue: identityCurve() },
+      { kind: 'SATURATION', saturation: 100, vibrance: 100 },
+      { kind: 'VIGNETTE', amount: 100, midpoint: 100, roundness: 100 },
+      { kind: 'SPATIAL_DETAIL', texture: 100, clarity: 100, sharpening: 100, noiseReduction: 100 },
+      { kind: 'CUBE_LUT', data: cubeData(true), strength: 1 },
+      { kind: 'GRADIENT_SMOOTHING', strength: 100 },
+      { kind: 'SOFT_GLOW', strength: 100 },
+      { kind: 'HIGHLIGHT_BLOOM', strength: 100 }
+    ];
+    const output = Graph.renderF16(source, width, height, nodes);
+    assert.deepEqual(alphaBits(output), alphaBits(source));
+    assert.ok(decode(output).every(Number.isFinite));
+  });
 });
 
 describe('M1 连续节点 F16 累计量化门禁', () => {
-  test('九个真实节点边界相对末端单次量化参考保持冻结误差，并覆盖负值与超白', context => {
+  test('全部十四类节点边界相对末端单次量化参考保持冻结误差，并覆盖负值与 4× 超白', context => {
     const source = pattern(32, 4);
     const nodes = [
       { kind: 'EXPOSURE', exposureEv: 0.18 },
@@ -229,9 +288,15 @@ describe('M1 连续节点 F16 累计量化门禁', () => {
       { kind: 'RGB_CURVES', red: [{ input: 0, output: 0 }, { input: 0.5, output: 0.515 }, { input: 1, output: 1 }],
         green: identityCurve(), blue: [{ input: 0, output: 0 }, { input: 0.5, output: 0.49 }, { input: 1, output: 1 }] },
       { kind: 'SATURATION', saturation: 5, vibrance: 8 },
-      { kind: 'VIGNETTE', amount: -8, midpoint: 52, roundness: 5 }
+      { kind: 'VIGNETTE', amount: -8, midpoint: 52, roundness: 5 },
+      { kind: 'SPATIAL_DETAIL', texture: 8, clarity: 6, sharpening: 7, noiseReduction: 5 },
+      { kind: 'CUBE_LUT', data: cubeData(true), strength: 0.03 },
+      { kind: 'GRADIENT_SMOOTHING', strength: 8 },
+      { kind: 'SOFT_GLOW', strength: 6 },
+      { kind: 'HIGHLIGHT_BLOOM', strength: 6 }
     ];
-    assert.ok(nodes.length >= 8);
+    const expectedKinds = Graph.nodeCapabilities().map(item => item.kind).sort();
+    assert.deepEqual(nodes.map(item => item.kind).sort(), expectedKinds);
     const f16 = decode(Graph.renderF16(source, 32, 4, nodes));
     const float32Once = decode(Graph.quantizeFloat32(Graph.renderFloat32(source, 32, 4, nodes)));
     const errors = [];
@@ -246,8 +311,9 @@ describe('M1 连续节点 F16 累计量化门禁', () => {
     const maximum = errors.at(-1);
     const p99 = errors[Math.floor((errors.length - 1) * 0.99)];
     context.diagnostic(JSON.stringify({ boundaries: nodes.length, maximum, p99 }));
-    assert.ok(maximum <= 0.012, `maximum ${maximum}`);
-    assert.ok(p99 <= 0.004, `p99 ${p99}`);
+    // 冻结当前 14 类节点 + 4× 超白夹具的实测值；算法或夹具变化必须带新证据显式评审。
+    assert.ok(maximum <= 0.0078125, `maximum ${maximum}`);
+    assert.ok(p99 <= 0.001953125, `p99 ${p99}`);
     assert.ok(f16.some((value, index) => index % 4 !== 3 && value < 0));
     assert.ok(f16.some((value, index) => index % 4 !== 3 && value > 1));
   });

@@ -19,6 +19,10 @@ export type F16NodeInternalDomain =
 export type F16NodeAlphaContract =
   'UNPREMULTIPLIED_PASSTHROUGH' | 'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD';
 
+export type F16NodeComposition =
+  'POINTWISE_TRANSFORM' | 'LUMINANCE_RESIDUAL' | 'LINEAR_INTERPOLATION' |
+  'LINEAR_ADDITIVE' | 'EXPLICIT_DOMAIN_ADAPTER';
+
 export interface F16AdjustmentNodeCapability {
   kind: F16AdjustmentNodeKind;
   inputMode: string;
@@ -26,6 +30,7 @@ export interface F16AdjustmentNodeCapability {
   internalDomain: F16NodeInternalDomain;
   implementation: string;
   alphaContract: F16NodeAlphaContract;
+  composition: F16NodeComposition;
   haloPixels: number;
   preservesNegative: boolean;
   preservesSuperwhite: boolean;
@@ -149,31 +154,34 @@ const HSL_HUE_CENTERS: number[] = [0, 30, 60, 120, 180, 240, 285, 330];
  */
 export class F16AdjustmentGraphMath {
   private static readonly CAPABILITIES: F16AdjustmentNodeCapability[] = [
-    F16AdjustmentGraphMath.capability('EXPOSURE', 'SCENE_LINEAR_REC2020', 'UNPREMULTIPLIED_PASSTHROUGH', 0),
+    F16AdjustmentGraphMath.capability('EXPOSURE', 'SCENE_LINEAR_REC2020', 'UNPREMULTIPLIED_PASSTHROUGH',
+      'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('WHITE_BALANCE', 'SCENE_LINEAR_REC2020',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('BASIC_TONE', 'SRGB_TRANSFER_LUMINANCE',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('MASTER_CURVE', 'SRGB_TRANSFER_LUMINANCE',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
-    F16AdjustmentGraphMath.capability('HSL', 'OKLAB_D65', 'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'POINTWISE_TRANSFORM', 0),
+    F16AdjustmentGraphMath.capability('HSL', 'OKLAB_D65', 'UNPREMULTIPLIED_PASSTHROUGH',
+      'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('COLOR_GRADING', 'OKLAB_D65',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('RGB_CURVES', 'SRGB_TRANSFER_REC2020_COMPONENTS',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
-    F16AdjustmentGraphMath.capability('SATURATION', 'OKLAB_D65', 'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'POINTWISE_TRANSFORM', 0),
+    F16AdjustmentGraphMath.capability('SATURATION', 'OKLAB_D65', 'UNPREMULTIPLIED_PASSTHROUGH',
+      'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('VIGNETTE', 'SCENE_LINEAR_REC2020',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'POINTWISE_TRANSFORM', 0),
     F16AdjustmentGraphMath.capability('SPATIAL_DETAIL', 'SCENE_LINEAR_REC2020',
-      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 2),
+      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 'LUMINANCE_RESIDUAL', 2),
     F16AdjustmentGraphMath.capability('CUBE_LUT', 'ENCODED_SRGB_CUBE',
-      'UNPREMULTIPLIED_PASSTHROUGH', 0),
+      'UNPREMULTIPLIED_PASSTHROUGH', 'EXPLICIT_DOMAIN_ADAPTER', 0),
     F16AdjustmentGraphMath.capability('GRADIENT_SMOOTHING', 'SCENE_LINEAR_REC2020',
-      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 2),
+      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 'LINEAR_INTERPOLATION', 2),
     F16AdjustmentGraphMath.capability('SOFT_GLOW', 'SCENE_LINEAR_REC2020',
-      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 3),
+      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 'LINEAR_ADDITIVE', 3),
     F16AdjustmentGraphMath.capability('HIGHLIGHT_BLOOM', 'SCENE_LINEAR_REC2020',
-      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 3)
+      'UNPREMULTIPLIED_ALPHA_WEIGHTED_NEIGHBORHOOD', 'LINEAR_ADDITIVE', 3)
   ];
 
   static nodeCapabilities(): F16AdjustmentNodeCapability[] {
@@ -187,6 +195,7 @@ export class F16AdjustmentGraphMath {
         internalDomain: item.internalDomain,
         implementation: item.implementation,
         alphaContract: item.alphaContract,
+        composition: item.composition,
         haloPixels: item.haloPixels,
         preservesNegative: item.preservesNegative,
         preservesSuperwhite: item.preservesSuperwhite,
@@ -224,7 +233,8 @@ export class F16AdjustmentGraphMath {
   }
 
   private static capability(kind: F16AdjustmentNodeKind, internalDomain: F16NodeInternalDomain,
-    alphaContract: F16NodeAlphaContract, haloPixels: number): F16AdjustmentNodeCapability {
+    alphaContract: F16NodeAlphaContract, composition: F16NodeComposition,
+    haloPixels: number): F16AdjustmentNodeCapability {
     return {
       kind,
       inputMode: WORKING_MODE,
@@ -232,6 +242,7 @@ export class F16AdjustmentGraphMath {
       internalDomain,
       implementation: 'CPU_FLOAT32_REFERENCE_WITH_F16_BOUNDARIES',
       alphaContract,
+      composition,
       haloPixels,
       preservesNegative: true,
       preservesSuperwhite: true,
@@ -651,8 +662,7 @@ export class F16AdjustmentGraphMath {
     for (let offset = 0; offset < pixels.length; offset += 4) {
       if (source[offset + 3] <= 0) continue;
       for (let channel = 0; channel < 3; channel += 1) {
-        const screened = 1 - (1 - source[offset + channel]) * (1 - blurred[offset + channel]);
-        pixels[offset + channel] = source[offset + channel] + (screened - source[offset + channel]) * mix;
+        pixels[offset + channel] = source[offset + channel] + blurred[offset + channel] * mix;
       }
     }
   }
@@ -680,8 +690,7 @@ export class F16AdjustmentGraphMath {
     for (let offset = 0; offset < pixels.length; offset += 4) {
       if (source[offset + 3] <= 0) continue;
       for (let channel = 0; channel < 3; channel += 1) {
-        const screened = 1 - (1 - source[offset + channel]) * (1 - blurred[offset + channel]);
-        pixels[offset + channel] = source[offset + channel] + (screened - source[offset + channel]) * mix;
+        pixels[offset + channel] = source[offset + channel] + blurred[offset + channel] * mix;
       }
     }
   }
