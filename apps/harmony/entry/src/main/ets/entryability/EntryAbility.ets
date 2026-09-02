@@ -12,6 +12,7 @@ import { ProjectWorkflowLifecycleService } from '../services/project/ProjectWork
 import { RawPreviewService } from '../services/raw/RawPreviewService';
 import { NativeRawEngineService } from '../services/raw/NativeRawEngineService';
 import { EditorHistogramService } from '../services/render/EditorHistogramService';
+import { F16TileCacheService } from '../services/render/F16TileCacheService';
 import { ContinuationService } from '../services/continuation/ContinuationService';
 import { LUMEN_CONTINUATION_EVENT } from '../services/continuation/ContinuationMath';
 import { ExternalImportService } from '../services/import/ExternalImportService';
@@ -52,6 +53,7 @@ export default class EntryAbility extends UIAbility {
     try {
       NativeRawEngineService.cleanupAbandonedOutputs(this.context.cacheDir);
       EditorHistogramService.cleanupAbandonedWarningOverlays(this.context.cacheDir);
+      F16TileCacheService.cleanupAbandoned(this.context);
     } catch (_error) {
       // 缓存回收失败不阻断启动；下一次受管任务仍会再次执行安全清理。
       hilog.warn(LOG_DOMAIN, LOG_TAG, 'Managed image cache cleanup deferred [cache_cleanup_deferred]');

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { describe, test } from 'node:test';
 import { geometryExportWarningVisible } from '../entry/src/main/ets/models/ExportGeometryPolicy.ts';
+import { resolveCanvasRendererPlan } from
+  '../entry/src/main/ets/services/render/F16CanvasRoutingMath.ts';
 import { planGeometryInputRaster } from '../entry/src/main/ets/services/render/GeometryMath.ts';
 
 function loadCanvas(dependencies) {
@@ -34,6 +36,7 @@ describe('canvas export geometry preflight', () => {
       buildLayerHierarchy: () => ({ valid: true }),
       collectEffectivelyVisibleLayerIndexes: () => [0],
       GeometryPipelineService: { isNeutral: (geometry) => geometry === undefined },
+      resolveCanvasRendererPlan,
       planGeometryInputRaster,
       CanvasExportError
     });

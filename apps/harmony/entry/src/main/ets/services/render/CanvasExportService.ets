@@ -30,6 +30,7 @@ import { normalizeMaskDensity, resolveMaskCoverage } from '../editor/MaskCoverag
 import { resolveClippedSourceAlpha } from '../editor/LayerClippingMath';
 import { GeometryPipelineService } from './GeometryPipelineService';
 import { planGeometryInputRaster } from './GeometryMath';
+import { resolveCanvasRendererPlan } from './F16CanvasRoutingMath';
 import {
   ADJUSTMENT_LAYER_TYPE,
   buildLayerHierarchy,
@@ -185,6 +186,10 @@ export class CanvasExportService {
     const startedAt = Date.now();
     CanvasExportService.assertNotCancelled(isCancelled);
     CanvasExportService.validateDestination(destinationUri);
+    const rendererPlan = resolveCanvasRendererPlan(session.document.colorPipeline);
+    if (rendererPlan.route !== 'LEGACY_SRGB_UNORM8') {
+      throw new CanvasExportError('F16_PIPELINE_UNAVAILABLE', rendererPlan.reason);
+    }
     CanvasExportService.emitProgress(onProgress, {
       stage: '准备',
       completed: 0,
