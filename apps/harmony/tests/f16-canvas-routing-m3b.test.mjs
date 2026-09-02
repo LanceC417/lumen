@@ -11,21 +11,21 @@ import { resolveCanvasRendererPlan } from
   '../entry/src/main/ets/services/render/F16CanvasRoutingMath.ts';
 
 describe('M3B preview/export working-domain routing', () => {
-  test('legacy stays on the unchanged renderer while every F16 contract fails closed', () => {
+  test('legacy stays unchanged, v1 fails closed and v2 enters the B5 capability gate', () => {
     assert.deepEqual(resolveCanvasRendererPlan(), { route: 'LEGACY_SRGB_UNORM8', reason: '' });
     assert.deepEqual(resolveCanvasRendererPlan(LEGACY_SRGB_UNORM8_PIPELINE),
       { route: 'LEGACY_SRGB_UNORM8', reason: '' });
     const old = resolveCanvasRendererPlan(LINEAR_REC2020_F16_PIPELINE);
-    assert.equal(old.route, 'F16_TILE_PIPELINE_NOT_YET_PUBLISHABLE');
+    assert.equal(old.route, 'F16_INPUT_EVIDENCE_REQUIRED');
     assert.match(old.reason, /来源证据/);
     for (const pipeline of [LINEAR_REC2020_F16_DISPLAY_PIPELINE, LINEAR_REC2020_F16_SCENE_PIPELINE]) {
       const plan = resolveCanvasRendererPlan(pipeline);
-      assert.equal(plan.route, 'F16_TILE_PIPELINE_NOT_YET_PUBLISHABLE');
-      assert.match(plan.reason, /尚未完成生产发布接线/);
+      assert.equal(plan.route, 'F16_TILE_PIPELINE_CAPABILITY_CHECK');
+      assert.match(plan.reason, /完整能力检查/);
     }
   });
 
-  test('the shared production exporter gates F16 before progress, decode or direct-source fallback', () => {
+  test('the shared exporter rejects evidence-free F16 before progress and v2 never uses direct-source fallback', () => {
     const exportSource = readFileSync(new URL(
       '../entry/src/main/ets/services/render/CanvasExportService.ets', import.meta.url
     ), 'utf8');
@@ -38,8 +38,13 @@ describe('M3B preview/export working-domain routing', () => {
     const route = exportSource.indexOf('resolveCanvasRendererPlan(session.document.colorPipeline)');
     assert.ok(route > 0);
     assert.ok(route < exportSource.indexOf('CanvasExportService.emitProgress(onProgress'));
-    assert.ok(route < exportSource.indexOf('CanvasExportService.canUseDirectSourcePath'));
+    const capability = exportSource.indexOf("rendererPlan.route === 'F16_TILE_PIPELINE_CAPABILITY_CHECK'");
+    assert.ok(capability > route);
+    assert.match(exportSource,
+      /rendererPlan\.route === 'LEGACY_SRGB_UNORM8'[\s\S]{0,120}CanvasExportService\.canUseDirectSourcePath/,
+      'the direct-source shortcut must remain unreachable for every F16 route');
     assert.match(exportSource, /F16_PIPELINE_UNAVAILABLE/);
+    assert.match(exportSource, /F16CanvasPlatformExecutor\.render/);
     assert.match(previewSource, /CanvasExportService\.renderCanvas/,
       'preview must inherit exactly the same working-domain route as export');
     assert.match(entrySource, /F16TileCacheService\.cleanupAbandoned\(this\.context\)/,

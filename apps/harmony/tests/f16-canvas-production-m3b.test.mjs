@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, test } from 'node:test';
+import {
+  F16_CANVAS_PRODUCTION_ORCHESTRATOR_VERSION,
+  planF16CanvasProduction
+} from '../entry/src/main/ets/services/render/F16CanvasProductionMath.ts';
+import {
+  compileF16LayerRecipe,
+  F16_LAYER_RECIPE_COMPILER_VERSION,
+  f16LayerRecipeIdentity
+} from '../entry/src/main/ets/services/render/F16LayerRecipeMath.ts';
+
+function layer(overrides = {}) {
+  return {
+    id: 'layer-1', name: 'photo', type: '图片', visible: true, locked: false,
+    opacity: 1, assetUri: '/tmp/photo.tif', color: '#fff', x: 0, y: 0,
+    width: 900, height: 600, rotation: 0, scaleX: 1, scaleY: 1,
+    blendMode: 'normal', ...overrides
+  };
+}
+
+function recipe(overrides = {}) {
+  const identity = [{ input: 0, output: 0 }, { input: 1, output: 1 }];
+  const channel = { hue: 0, saturation: 0, luminance: 0 };
+  const zone = { hue: 0, saturation: 0, luminance: 0 };
+  return {
+    toneModelVersion: 2, spatialModelVersion: 2, hslModelVersion: 2,
+    exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
+    temperature: 0, tint: 0, vibrance: 0, saturation: 0, texture: 0, clarity: 0,
+    dehaze: 0, sharpening: 0, noiseReduction: 0, vignette: 0,
+    toneCurve: identity,
+    rgbCurves: { red: identity, green: identity, blue: identity },
+    colorGrading: { shadows: zone, midtones: zone, highlights: zone, balance: 0, blending: 50 },
+    hsl: {
+      red: channel, orange: channel, yellow: channel, green: channel,
+      aqua: channel, blue: channel, purple: channel, magenta: channel
+    },
+    ...overrides
+  };
+}
+
+describe('M3B-B5 production recipe and platform capability', () => {
+  test('the v2 layer recipe compiles every connected node once in deterministic order', () => {
+    const adjusted = recipe({
+      exposure: 1, contrast: 12, temperature: 8, vibrance: 9, saturation: 7,
+      texture: 4, clarity: 5, sharpening: 6, noiseReduction: 3, vignette: -8,
+      toneCurve: [{ input: 0, output: 0.02 }, { input: 1, output: 0.96 }],
+      rgbCurves: {
+        red: [{ input: 0, output: 0.01 }, { input: 1, output: 1 }],
+        green: [{ input: 0, output: 0 }, { input: 1, output: 1 }],
+        blue: [{ input: 0, output: 0 }, { input: 1, output: 1 }]
+      },
+      hsl: { ...recipe().hsl, blue: { hue: 4, saturation: 6, luminance: -2 } },
+      colorGrading: {
+        ...recipe().colorGrading,
+        highlights: { hue: 42, saturation: 8, luminance: 2 }
+      }
+    });
+    const nodes = compileF16LayerRecipe(layer({
+      brightness: 3, gradientSmoothing: 11, glow: 12, highlightBloom: 13
+    }), adjusted);
+    assert.deepEqual(nodes.map(node => node.kind), [
+      'EXPOSURE', 'WHITE_BALANCE', 'BASIC_TONE', 'MASTER_CURVE', 'HSL',
+      'COLOR_GRADING', 'RGB_CURVES', 'SATURATION', 'VIGNETTE', 'SPATIAL_DETAIL',
+      'GRADIENT_SMOOTHING', 'SOFT_GLOW', 'HIGHLIGHT_BLOOM'
+    ]);
+    assert.equal(nodes.find(node => node.kind === 'HSL').channels[5].lightness, -2);
+    assert.match(f16LayerRecipeIdentity(nodes), new RegExp(`^${F16_LAYER_RECIPE_COMPILER_VERSION}\\|`));
+  });
+
+  test('legacy recipes and enabled LUTs fail before platform pixel work', () => {
+    assert.throws(() => compileF16LayerRecipe(layer(), recipe({ toneModelVersion: 1 })), /显式迁移/);
+    assert.throws(() => compileF16LayerRecipe(layer({ lut: { strength: 0.5 } }), recipe()), /LUT/);
+    assert.deepEqual(compileF16LayerRecipe(layer({ lut: { strength: 0 } }), recipe()), []);
+  });
+
+  test('only exact full-size or <=4MP same-aspect single flat photos are publishable', () => {
+    const base = {
+      visibleLayers: [layer()], documentWidth: 6000, documentHeight: 4000,
+      outputWidth: 6000, outputHeight: 4000,
+      source: { width: 6000, height: 4000, orientation: 1 }
+    };
+    const exact = planF16CanvasProduction(base);
+    assert.equal(exact.readMode, 'EXACT_REGION_DECODE');
+    assert.equal(exact.orchestratorVersion, F16_CANVAS_PRODUCTION_ORCHESTRATOR_VERSION);
+    const preview = planF16CanvasProduction({ ...base, outputWidth: 1500, outputHeight: 1000 });
+    assert.equal(preview.readMode, 'RESIZED_PIXEL_MAP');
+    assert.throws(() => planF16CanvasProduction({ ...base, outputWidth: 3000, outputHeight: 2000 }), /4MP/);
+    assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer(), layer({ id: '2' })] }), /单个/);
+    assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer({ maskEnabled: true })] }), /蒙版/);
+    assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer({ geometry: {} })] }), /几何/);
+    assert.throws(() => planF16CanvasProduction({ ...base, source: { ...base.source, orientation: 6 } }), /EXIF/);
+  });
+
+  test('platform source proves region decode, cache orchestration, unpremultiply and shared sink wiring', () => {
+    const source = readFileSync(new URL(
+      '../entry/src/main/ets/services/render/F16CanvasPlatformExecutor.ets', import.meta.url
+    ), 'utf8');
+    const working = readFileSync(new URL(
+      '../entry/src/main/ets/services/render/WorkingRasterImageService.ets', import.meta.url
+    ), 'utf8');
+    assert.match(working, /desiredRegion: options\.desiredRegion/);
+    assert.match(source, /decodeLinearRec2020F16/);
+    assert.match(source, /desiredRegion:/);
+    assert.match(source, /F16TileCacheService\.read/);
+    assert.match(source, /F16TileCacheService\.write/);
+    assert.match(source, /renderF16TileReference/);
+    assert.match(source, /renderF16CanvasOutputTileReference/);
+    assert.match(source, /image\.AlphaType\.PREMUL/);
+    assert.match(source, /writeOutputTile/);
+  });
+});

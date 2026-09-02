@@ -97,7 +97,7 @@ export class EditorCanvasExportController {
       };
       if (isCancelled()) throw new Error('已取消导出');
       const result = await CanvasExportService.renderCanvas(
-        session, temporaryPath, plan.settings, checkedProgress, isCancelled
+        session, temporaryPath, plan.settings, checkedProgress, isCancelled, context
       );
       if (isCancelled()) throw new Error('已取消导出');
       onProgress({

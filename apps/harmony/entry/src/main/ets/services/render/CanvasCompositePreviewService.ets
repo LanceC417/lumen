@@ -87,7 +87,8 @@ export class CanvasCompositePreviewService {
           metadataPolicy: '移除全部信息'
         },
         (): void => CanvasCompositePreviewService.assertCurrent(token),
-        (): boolean => token.cancelled || token.requestId !== CanvasCompositePreviewService.latestRequestId
+        (): boolean => token.cancelled || token.requestId !== CanvasCompositePreviewService.latestRequestId,
+        context
       );
       CanvasCompositePreviewService.assertCurrent(token);
       CanvasCompositePreviewService.verifyPng(temporaryPath);

@@ -13,7 +13,7 @@ export const M3B_MAXIMUM_FRAME_EDGE: number = 32_768;
 export const M3B_F16_RGBA_BYTES_PER_PIXEL: number = 8;
 export const M3B_FLOAT32_RGBA_BYTES_PER_PIXEL: number = 16;
 export const M3B_MAXIMUM_ACTIVE_FLOAT32_RASTERS: number = 4;
-export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V2';
+export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V3';
 
 export interface F16TileRect {
   x: number;
@@ -52,6 +52,7 @@ export interface F16TileCancelSignal {
 
 export interface F16TileCacheBaseInput {
   sourceIdentity: string;
+  sourceReadIdentity: string;
   recipeIdentity: string;
   colorPipelineIdentity: string;
   outputProfileId: string;
@@ -63,6 +64,8 @@ export interface F16TileCacheBaseInput {
   tileSize: number;
   haloPixels: number;
   recipePeakGain: number;
+  frameWidth: number;
+  frameHeight: number;
 }
 
 /**
@@ -169,6 +172,7 @@ export function renderF16TileReference(sourcePixels: Uint16Array, tile: F16TileD
 /** tile 尺寸、halo 与全部像素算法身份都进入持久缓存基键。 */
 export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): string {
   assertIdentityPart(input.sourceIdentity, 'source');
+  assertIdentityPart(input.sourceReadIdentity, 'source read');
   assertIdentityPart(input.recipeIdentity, 'recipe');
   assertIdentityPart(input.colorPipelineIdentity, 'color pipeline');
   assertIdentityPart(input.outputProfileId, 'output profile');
@@ -178,6 +182,7 @@ export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): st
   assertIdentityPart(input.layerCompositeVersion, 'layer composite');
   assertIdentityPart(input.tileExecutorVersion, 'tile executor');
   assertTileSize(input.tileSize);
+  assertFrame(input.frameWidth, input.frameHeight);
   if (!Number.isInteger(input.haloPixels) || input.haloPixels < 0 || input.haloPixels > 4096) {
     throw new Error('F16 tile 缓存 halo 无效');
   }
@@ -188,6 +193,7 @@ export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): st
   return [
     F16_TILE_CACHE_IDENTITY_VERSION,
     identityPart(input.sourceIdentity),
+    identityPart(input.sourceReadIdentity),
     identityPart(input.recipeIdentity),
     identityPart(input.colorPipelineIdentity),
     identityPart(input.outputProfileId),
@@ -198,7 +204,8 @@ export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): st
     identityPart(input.tileExecutorVersion),
     `${input.tileSize}`,
     `${input.haloPixels}`,
-    `${input.recipePeakGain}`
+    `${input.recipePeakGain}`,
+    `${input.frameWidth}x${input.frameHeight}`
   ].join('|');
 }
 

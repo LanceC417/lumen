@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import {
@@ -31,6 +32,9 @@ import { resolveClippedSourceAlpha } from '../editor/LayerClippingMath';
 import { GeometryPipelineService } from './GeometryPipelineService';
 import { planGeometryInputRaster } from './GeometryMath';
 import { resolveCanvasRendererPlan } from './F16CanvasRoutingMath';
+import { F16CanvasPlatformExecutor } from './F16CanvasPlatformExecutor';
+import { F16CanvasPlatformResult } from './F16CanvasPlatformExecutor';
+import { resolveDocumentInputReference } from '../../models/DocumentColorPipeline';
 import {
   ADJUSTMENT_LAYER_TYPE,
   buildLayerHierarchy,
@@ -181,13 +185,14 @@ export class CanvasExportService {
     destinationUri: string,
     settings?: CanvasExportSettings,
     onProgress?: CanvasExportProgressHandler,
-    isCancelled: () => boolean = (): boolean => false
+    isCancelled: () => boolean = (): boolean => false,
+    cacheContext?: common.Context
   ): Promise<CanvasExportResult> {
     const startedAt = Date.now();
     CanvasExportService.assertNotCancelled(isCancelled);
     CanvasExportService.validateDestination(destinationUri);
     const rendererPlan = resolveCanvasRendererPlan(session.document.colorPipeline);
-    if (rendererPlan.route !== 'LEGACY_SRGB_UNORM8') {
+    if (rendererPlan.route === 'F16_INPUT_EVIDENCE_REQUIRED') {
       throw new CanvasExportError('F16_PIPELINE_UNAVAILABLE', rendererPlan.reason);
     }
     CanvasExportService.emitProgress(onProgress, {
@@ -226,18 +231,12 @@ export class CanvasExportService {
     const baseDimensions = await CanvasExportService.resolveDocumentDimensions(session, imageLayers);
     const normalized = CanvasExportService.normalizeSettings(settings, baseDimensions);
 
-    if (await CanvasExportService.canUseDirectSourcePath(imageLayers, visibleLayers, baseDimensions, normalized)) {
+    if (rendererPlan.route === 'LEGACY_SRGB_UNORM8' &&
+      await CanvasExportService.canUseDirectSourcePath(imageLayers, visibleLayers, baseDimensions, normalized)) {
       const directMetadata = normalized.metadataPolicy === '保留基础信息'
-        ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri)
-        : [];
+        ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri) : [];
       return CanvasExportService.exportDirectSource(
-        imageLayers[0],
-        destinationUri,
-        normalized,
-        directMetadata,
-        startedAt,
-        onProgress,
-        isCancelled
+        imageLayers[0], destinationUri, normalized, directMetadata, startedAt, onProgress, isCancelled
       );
     }
 
@@ -250,64 +249,46 @@ export class CanvasExportService {
       );
     }
 
-    const documentRect = CanvasExportService.fitRect(
-      LOGICAL_WIDTH,
-      LOGICAL_HEIGHT,
-      baseDimensions.width / baseDimensions.height
-    );
-    // 几何栅格会额外创建映射工作区，必须在元数据、蒙版、PixelMap 和目标画布之前精确门禁。
-    // 预检与真实解码共享同一个尺寸规划函数，避免界面估算和执行路径发生漂移。
-    await CanvasExportService.assertGeometryRasterLimits(imageLayers, normalized, documentRect);
-    CanvasExportService.assertNotCancelled(isCancelled);
-
-    const metadataValues = normalized.metadataPolicy === '保留基础信息' && imageLayers.length > 0
-      ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri)
-      : [];
-
-    // 先完成尺寸门禁再解码蒙版，避免一个本应被拒绝的超大合成先占用额外缓存。
-    // 完整峰值预算仍需目标设备 profile；这里至少保证静态上限在任何大资源加载之前生效。
-    const maskCache = await CanvasExportService.preloadEnabledMasks(visibleLayers);
-    CanvasExportService.assertNotCancelled(isCancelled);
-
     let outputPixels: Uint8Array;
-    try {
-      outputPixels = new Uint8Array(new ArrayBuffer(pixelCount * 4));
-    } catch (_error) {
-      throw new CanvasExportError('IMAGE_TOO_LARGE', '设备内存不足，无法创建当前尺寸的导出画布');
-    }
-
-    // 导出背景不是工程图层，不应被调整图层当成“下方内容”。先在透明画布合成，
-    // 只在所有图层与调整完成后才压到用户选择的导出背景。
-    await CanvasExportService.initializeCanvas(
-      outputPixels,
-      normalized.width,
-      normalized.height,
-      [0, 0, 0, 0],
-      isCancelled
-    );
-
-    const renderState: CanvasRenderState = {
-      layers: session.document.layers,
-      settings: normalized,
-      documentRect,
-      maskCache,
-      onProgress,
-      totalLayers: visibleLayers.length,
-      processedLayers: 0,
-      renderedLayerCount: 0,
-      isCancelled
-    };
-    await CanvasExportService.renderLayerNodes(
-      outputPixels,
-      normalized.width,
-      normalized.height,
-      hierarchy.roots,
-      renderState
-    );
-    const renderedLayerCount = renderState.renderedLayerCount;
-
-    if (renderedLayerCount === 0 && !CanvasExportService.hasVisibleBackground(visibleLayers)) {
-      throw new CanvasExportError('NO_VISIBLE_CONTENT', '当前画布没有可导出的像素内容');
+    let renderedLayerCount: number;
+    let metadataValues: MetadataValue[];
+    if (rendererPlan.route === 'F16_TILE_PIPELINE_CAPABILITY_CHECK') {
+      const rendered = await CanvasExportService.renderF16Pixels(
+        session, visibleLayers, baseDimensions, normalized, onProgress, isCancelled, cacheContext
+      );
+      outputPixels = rendered.pixels;
+      renderedLayerCount = rendered.renderedLayerCount;
+      metadataValues = normalized.metadataPolicy === '保留基础信息' && imageLayers.length > 0
+        ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri) : [];
+    } else {
+      const documentRect = CanvasExportService.fitRect(
+        LOGICAL_WIDTH, LOGICAL_HEIGHT, baseDimensions.width / baseDimensions.height
+      );
+      await CanvasExportService.assertGeometryRasterLimits(imageLayers, normalized, documentRect);
+      CanvasExportService.assertNotCancelled(isCancelled);
+      metadataValues = normalized.metadataPolicy === '保留基础信息' && imageLayers.length > 0
+        ? await CanvasExportService.readBasicMetadata(imageLayers[0].assetUri) : [];
+      const maskCache = await CanvasExportService.preloadEnabledMasks(visibleLayers);
+      CanvasExportService.assertNotCancelled(isCancelled);
+      try {
+        outputPixels = new Uint8Array(new ArrayBuffer(pixelCount * 4));
+      } catch (_error) {
+        throw new CanvasExportError('IMAGE_TOO_LARGE', '设备内存不足，无法创建当前尺寸的导出画布');
+      }
+      await CanvasExportService.initializeCanvas(
+        outputPixels, normalized.width, normalized.height, [0, 0, 0, 0], isCancelled
+      );
+      const renderState: CanvasRenderState = {
+        layers: session.document.layers, settings: normalized, documentRect, maskCache, onProgress,
+        totalLayers: visibleLayers.length, processedLayers: 0, renderedLayerCount: 0, isCancelled
+      };
+      await CanvasExportService.renderLayerNodes(
+        outputPixels, normalized.width, normalized.height, hierarchy.roots, renderState
+      );
+      renderedLayerCount = renderState.renderedLayerCount;
+      if (renderedLayerCount === 0 && !CanvasExportService.hasVisibleBackground(visibleLayers)) {
+        throw new CanvasExportError('NO_VISIBLE_CONTENT', '当前画布没有可导出的像素内容');
+      }
     }
 
     if (normalized.format === 'JPEG' || !normalized.transparentBackground) {
@@ -388,6 +369,40 @@ export class CanvasExportService {
       return `导出失败：${exportError.message}`;
     }
     return error.message === '' ? '导出失败，请检查保存位置和剩余空间' : `导出失败：${error.message}`;
+  }
+
+  private static async renderF16Pixels(session: EditorSession, visibleLayers: EditorLayer[],
+    baseDimensions: ExportDimensions, normalized: NormalizedExportSettings,
+    onProgress: CanvasExportProgressHandler | undefined, isCancelled: () => boolean,
+    cacheContext?: common.Context): Promise<F16CanvasPlatformResult> {
+    let rendered: F16CanvasPlatformResult;
+    try {
+      rendered = await F16CanvasPlatformExecutor.render({
+        visibleLayers,
+        documentWidth: baseDimensions.width,
+        documentHeight: baseDimensions.height,
+        outputWidth: normalized.width,
+        outputHeight: normalized.height,
+        inputReference: resolveDocumentInputReference(session.document.colorPipeline),
+        outputProfileId: normalized.colorProfile,
+        cacheContext,
+        isCancelled,
+        onTile: (completed: number, total: number, cacheHits: number): void => {
+          CanvasExportService.emitProgress(onProgress, {
+            stage: '合成', completed, total,
+            message: `正在执行 F16 分块：${completed} / ${total}（缓存命中 ${cacheHits}）`
+          });
+        }
+      });
+    } catch (error) {
+      if ((error as CanvasExportError).code !== undefined) throw error as CanvasExportError;
+      const message = (error as Error).message;
+      if (message === '已取消导出') throw error as Error;
+      throw new CanvasExportError(
+        'F16_PIPELINE_UNAVAILABLE', message === '' ? 'F16 生产能力检查失败' : message
+      );
+    }
+    return rendered;
   }
 
   private static resultWarnings(metadataWarning: string, precision: ExportPrecisionDescriptor): string[] {

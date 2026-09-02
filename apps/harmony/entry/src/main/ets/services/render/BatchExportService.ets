@@ -507,7 +507,9 @@ export class BatchExportService {
           } catch (error) {
             progressPersistenceFailureMessage = (error as Error).message;
           }
-        }
+        },
+        (): boolean => false,
+        context
       );
       if (progressPersistenceFailureMessage !== '') {
         throw new BatchExportError(

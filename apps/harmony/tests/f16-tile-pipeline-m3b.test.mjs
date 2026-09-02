@@ -120,6 +120,7 @@ describe('M3B F16 tile/storage boundary foundation', () => {
   test('persistent cache identity changes with tile, halo, gain and pixel algorithm versions', () => {
     const input = {
       sourceIdentity: 'asset|42',
+      sourceReadIdentity: 'EXACT_REGION_DECODE|8000x4000',
       recipeIdentity: 'recipe|7',
       colorPipelineIdentity: 'LINEAR_REC2020_F16|2|DISPLAY_REFERRED',
       outputProfileId: 'sRGB',
@@ -130,7 +131,9 @@ describe('M3B F16 tile/storage boundary foundation', () => {
       tileExecutorVersion: 'F16_CANVAS_TILE_OUTPUT_V1',
       tileSize: 256,
       haloPixels: 10,
-      recipePeakGain: 2
+      recipePeakGain: 2,
+      frameWidth: 8000,
+      frameHeight: 4000
     };
     const base = createF16TileCacheBaseIdentity(input);
     for (const changed of [
@@ -139,7 +142,9 @@ describe('M3B F16 tile/storage boundary foundation', () => {
       { geometryMappingVersion: 'GEOMETRY_EXACT_INVERSE_BOUNDS_V2' },
       { blendAdapterVersion: 'EXTENDED_SRGB_FINITE_GAIN_V2' },
       { layerCompositeVersion: 'F16_EXTENDED_SRGB_SOURCE_OVER_V3' },
-      { tileExecutorVersion: 'F16_CANVAS_TILE_OUTPUT_V2' }
+      { tileExecutorVersion: 'F16_CANVAS_TILE_OUTPUT_V2' },
+      { sourceReadIdentity: 'RESIZED_PIXEL_MAP|8000x4000' },
+      { frameWidth: 4000 }, { frameHeight: 2000 }
     ]) {
       assert.notEqual(createF16TileCacheBaseIdentity({ ...input, ...changed }), base);
     }

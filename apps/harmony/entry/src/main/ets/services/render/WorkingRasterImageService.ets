@@ -14,8 +14,15 @@ export interface WorkingRasterDecodeSize {
   height: number;
 }
 
+export interface WorkingRasterDecodeRegion {
+  x: number;
+  y: number;
+  size: WorkingRasterDecodeSize;
+}
+
 export class WorkingRasterDecodeOptions {
   desiredSize?: WorkingRasterDecodeSize;
+  desiredRegion?: WorkingRasterDecodeRegion;
   editable: boolean = false;
   cancelSignal?: WorkingRasterCancelSignal;
 }
@@ -44,6 +51,7 @@ export class WorkingRasterImageService {
       stage = 'DECODE';
       pixelMap = await source.createPixelMap({
         desiredSize: options.desiredSize,
+        desiredRegion: options.desiredRegion,
         desiredPixelFormat: image.PixelMapFormat.RGBA_F16,
         desiredColorSpace: targetProfile,
         editable: options.editable
@@ -80,6 +88,7 @@ export class WorkingRasterImageService {
       stage = 'DECODE';
       pixelMap = await source.createPixelMap({
         desiredSize: options.desiredSize,
+        desiredRegion: options.desiredRegion,
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
         desiredColorSpace: targetProfile,
         editable: options.editable
