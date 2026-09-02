@@ -11,6 +11,7 @@ import * as landscape from '../entry/src/main/ets/services/render/LandscapeEffec
 import * as layout from '../entry/src/main/ets/services/editor/LayerLayoutMath.ts';
 import * as structure from '../entry/src/main/ets/services/editor/LayerStructureMath.ts';
 import { copyLayerMaskGradientEdit } from '../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
+import { isValidDocumentColorPipeline } from '../entry/src/main/ets/models/DocumentColorPipeline.ts';
 import { LUMEN_EDITOR_TRANSLATIONS } from '../entry/src/main/ets/constants/LumenEditorTranslations.ts';
 
 const read = path => readFileSync(new URL(`../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
@@ -76,6 +77,7 @@ function memoryRepository() {
   };
   const Repository = production('services/project/ProjectRepositoryService.ets', 'ProjectRepositoryService', {
     ...structure, fileIo, EditorSessionService: Editor, AdjustmentPipelineService: Pipeline,
+    isValidDocumentColorPipeline,
     LUMEN_PROJECT_FILE_KIND: 'lumen-project', LUMEN_PROJECT_SCHEMA_VERSION: 1,
     util: { TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value); } } },
     ProjectRecencyRepositoryService: { load: () => [], resolve: (_entries, _id, fallback) => fallback, set() {}, touch() {} }

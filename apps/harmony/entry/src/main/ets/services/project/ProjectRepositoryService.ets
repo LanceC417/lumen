@@ -26,6 +26,7 @@ import {
 import { toUserFacingErrorMessage } from '../UserFacingErrorMath';
 import { isValidWorkflowEditableResultMetadata } from '../workflow/WorkflowEditableResultMath';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
+import { isValidDocumentColorPipeline } from '../../models/DocumentColorPipeline';
 
 interface LegacySessionFile {
   lumenVersion: number;
@@ -490,6 +491,7 @@ export class ProjectRepositoryService {
       !ProjectRepositoryService.isFiniteNumber(document.width) || document.width < 0 ||
       !ProjectRepositoryService.isFiniteNumber(document.height) || document.height < 0 ||
       typeof document.colorProfile !== 'string' || typeof document.hasImportedAsset !== 'boolean' ||
+      !isValidDocumentColorPipeline(document.colorPipeline) ||
       document.importedAsset === undefined || document.importedAsset === null || document.layers.length === 0) {
       return false;
     }

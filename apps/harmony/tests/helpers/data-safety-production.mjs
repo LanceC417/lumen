@@ -5,6 +5,7 @@ import * as layout from '../../entry/src/main/ets/services/editor/LayerLayoutMat
 import * as curves from '../../entry/src/main/ets/services/render/PhotographicCurveMath.ts';
 import * as landscape from '../../entry/src/main/ets/services/render/LandscapeEffectMath.ts';
 import { copyLayerMaskGradientEdit } from '../../entry/src/main/ets/models/LayerMaskGradientEditMath.ts';
+import { isValidDocumentColorPipeline } from '../../entry/src/main/ets/models/DocumentColorPipeline.ts';
 
 // 只移除平台导入和类型，保留生产类的全部方法体；依赖以显式参数替换。
 export function production(path, name, dependencies = {}) {
@@ -90,6 +91,7 @@ export function projectStorage() {
       LUMEN_HISTORY_FILE_KIND: 'lumen-project-history', LUMEN_HISTORY_SCHEMA_VERSION: 1 });
   const Repository = production('services/project/ProjectRepositoryService.ets', 'ProjectRepositoryService', {
     ...disk, ...structure, EditorSessionService: Editor, AdjustmentPipelineService: Pipeline,
+    isValidDocumentColorPipeline,
     ProjectRecencyRepositoryService: Recency, ProjectHistoryRepositoryService: HistoryRepository,
     LUMEN_PROJECT_FILE_KIND: 'lumen-project', LUMEN_PROJECT_SCHEMA_VERSION: 1,
     toUserFacingErrorMessage: (message, fallback) => message || fallback

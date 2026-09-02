@@ -1,12 +1,7 @@
 import { ImportedAsset } from '../../models/ImportedAsset';
 import {
-  CanvasViewport, ColorGradingAdjustments,
-  EditorDocument, EditorLayer,
-  EditorSession, HslAdjustments,
-  LayerAdjustments,
-  RawDevelopmentLayerSource, RgbCurveAdjustments,
-  ShapeLayerSource, TextLayerSource,
-  ToneCurvePoint
+  CanvasViewport, ColorGradingAdjustments, EditorDocument, EditorLayer, EditorSession, HslAdjustments, LayerAdjustments,
+  RawDevelopmentLayerSource, RgbCurveAdjustments, ShapeLayerSource, TextLayerSource, ToneCurvePoint
 } from '../../models/EditorSession';
 import { AdjustmentPipelineService } from '../render/AdjustmentPipelineService';
 import { LayerMaskDescriptor } from '../../models/LayerMaskContracts';
@@ -2161,10 +2156,16 @@ export class EditorSessionService {
       colorProfile: document.colorProfile,
       hasImportedAsset: document.hasImportedAsset,
       importedAsset: EditorSessionService.copyImportedAsset(document.importedAsset),
+      colorPipeline: document.colorPipeline === undefined ? undefined : {
+        version: document.colorPipeline.version,
+        mode: document.colorPipeline.mode,
+        primaries: document.colorPipeline.primaries,
+        transfer: document.colorPipeline.transfer,
+        sampleType: document.colorPipeline.sampleType,
+        alphaType: document.colorPipeline.alphaType
+      },
       layers: document.layers,
-      selection: document.selection === undefined
-        ? undefined
-        : copySelectionDescriptor(document.selection),
+      selection: document.selection === undefined ? undefined : copySelectionDescriptor(document.selection),
       lastParameterSyncSelection: document.lastParameterSyncSelection === undefined
         ? undefined
         : EditorSessionService.copyParameterSyncSelection(document.lastParameterSyncSelection)

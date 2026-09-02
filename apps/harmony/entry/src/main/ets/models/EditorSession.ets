@@ -6,6 +6,7 @@ import { LayerLutSettings } from './CubeLut';
 import { LayerParameterSyncSelection } from './LayerParameterSyncContracts';
 import { WorkflowEditableResultMetadata } from './WorkflowEditableResult';
 import { LayerMaskGradientEdit } from './LayerMaskGradientEditMath';
+import { DocumentColorPipeline } from './DocumentColorPipeline';
 
 // 精调参数始终保存在项目文档中，像素资产保持不变。数值采用相对调整量，0 为中性值。
 // 曲线坐标使用 0...1，便于同一配方在 8/16 bit 输出之间复用。
@@ -241,6 +242,8 @@ export interface EditorDocument {
   width: number;
   height: number;
   colorProfile: string;
+  /** 输出 profile 之外的内部工作域；缺失严格解释为旧版 8-bit sRGB。 */
+  colorPipeline?: DocumentColorPipeline;
   hasImportedAsset: boolean;
   importedAsset: ImportedAsset;
   layers: EditorLayer[];
