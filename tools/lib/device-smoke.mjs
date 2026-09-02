@@ -13,6 +13,12 @@ export function evaluateHarmonySmokeLog(output, smokeCase) {
     if (done.includes('"status":"passed"')) return { status: 'passed', reason: '' };
     return { status: 'failed', reason: '调整像素自检 DONE 未标记 passed' };
   }
+  if (smokeCase === 'f16-canvas') {
+    const done = lines.find(line => line.includes('LumenF16CanvasSmoke'));
+    if (done === undefined) return { status: 'pending', reason: '尚未收到 F16 画布自检 DONE' };
+    if (done.includes('"status":"passed"')) return { status: 'passed', reason: '' };
+    return { status: 'failed', reason: 'F16 画布自检 DONE 未标记 passed' };
+  }
   const done = lines.find(line => line.includes('LumenWorkflowSmoke') && /passed=\d+ total=\d+/.test(line));
   if (done === undefined) return { status: 'pending', reason: '尚未收到工作流自检 DONE' };
   const match = done.match(/passed=(\d+) total=(\d+)/);

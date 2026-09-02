@@ -20,6 +20,7 @@ import { primaryWorkflowImageArtifact } from '../workflow/WorkflowPresentationMa
 import { isMp4FtypHeader } from '../workflow/TimelapseVideoDeliveryMath';
 import { createWorkflowSmokePixels } from './WorkflowSmokeFixtureMath';
 import { AdjustmentPreviewNativeSmokeService } from './AdjustmentPreviewNativeSmokeService';
+import { F16CanvasDeviceSmokeService } from './F16CanvasDeviceSmokeService';
 
 const LOG_DOMAIN: number = 0x0001;
 const LOG_TAG: string = 'LumenWorkflowSmoke';
@@ -126,6 +127,14 @@ export class WorkflowNativeSmokeService {
   private static async run(context: common.Context, caseId: string): Promise<void> {
     if (caseId === 'adjustment-preview') {
       await AdjustmentPreviewNativeSmokeService.run(context);
+      return;
+    }
+    if (caseId === 'f16-canvas') {
+      const root = `${context.filesDir}/lumen-dev-f16-canvas-smoke`;
+      WorkflowNativeSmokeService.createDirectory(root);
+      const directory = `${root}/${util.generateRandomUUID()}`;
+      WorkflowNativeSmokeService.createDirectory(directory);
+      await F16CanvasDeviceSmokeService.run(context, directory);
       return;
     }
     const cases = WorkflowNativeSmokeService.cases().filter((item: SmokeCase): boolean =>

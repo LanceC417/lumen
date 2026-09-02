@@ -4,6 +4,7 @@ import type {
   F16CurvePoint,
   F16HslChannelAdjustment
 } from './F16AdjustmentGraphMath.ts';
+import type { CubeLutMathData } from './CubeLutMath.ts';
 
 export const F16_LAYER_RECIPE_COMPILER_VERSION: string = 'F16_LAYER_RECIPE_V1';
 
@@ -44,10 +45,11 @@ export interface F16LayerRecipeAdjustments {
  * 必须在读取像素前失败；这里不以“看起来接近”的节点替换历史语义。
  */
 export function compileF16LayerRecipe(layer: F16RecipeLayerSource,
-  recipe: F16LayerRecipeAdjustments): F16AdjustmentNode[] {
+  recipe: F16LayerRecipeAdjustments, lutData?: CubeLutMathData): F16AdjustmentNode[] {
   assertMigratedRecipe(recipe);
-  if (layer.lut !== undefined && Number.isFinite(layer.lut.strength) && layer.lut.strength > 0) {
-    throw new Error('F16 生产执行器尚未接通 LUT 文档读取，不能静默跳过 LUT');
+  const lutStrength = layer.lut === undefined ? 0 : finite(layer.lut.strength, 0);
+  if (lutStrength > 0 && lutData === undefined) {
+    throw new Error('F16 图层启用了 LUT 但没有经过仓库完整性校验的数据');
   }
   const nodes: F16AdjustmentNode[] = [];
   if (active(recipe.exposure)) {
@@ -100,6 +102,9 @@ export function compileF16LayerRecipe(layer: F16RecipeLayerSource,
       kind: 'SPATIAL_DETAIL', texture: recipe.texture, clarity: recipe.clarity,
       sharpening: recipe.sharpening, noiseReduction: recipe.noiseReduction
     });
+  }
+  if (lutStrength > 0 && lutData !== undefined) {
+    nodes.push({ kind: 'CUBE_LUT', data: lutData, strength: Math.max(0, Math.min(1, lutStrength)) });
   }
   const smoothing = finite(layer.gradientSmoothing, 0);
   const glow = finite(layer.glow, 0);

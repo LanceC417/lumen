@@ -231,6 +231,17 @@ export class F16AdjustmentGraphMath {
   static renderFloat32(source: Uint16Array, width: number, height: number,
     nodes: F16AdjustmentNode[], context?: F16RenderFrameContext): Float32Array {
     const pixels = F16AdjustmentGraphMath.decodeSource(source, width, height);
+    return F16AdjustmentGraphMath.renderFloat32Source(pixels, width, height, nodes, context);
+  }
+
+  /**
+   * 组隔离与调整图层已经处于 tile 内部 Float32 融合域；此入口避免为了套用节点图而
+   * 在同一 tile 中间落一次 F16。调用方所有权不转移，返回独立副本。
+   */
+  static renderFloat32Source(source: Float32Array, width: number, height: number,
+    nodes: F16AdjustmentNode[], context?: F16RenderFrameContext): Float32Array {
+    F16AdjustmentGraphMath.assertFloat32Source(source, width, height);
+    const pixels = new Float32Array(source);
     const frame = F16AdjustmentGraphMath.resolveFrameContext(width, height, context);
     for (let index = 0; index < nodes.length; index += 1) {
       F16AdjustmentGraphMath.applyNode(pixels, width, height, nodes[index], frame);
@@ -275,6 +286,17 @@ export class F16AdjustmentGraphMath {
       }
     }
     return pixels;
+  }
+
+  private static assertFloat32Source(source: Float32Array, width: number, height: number): void {
+    F16AdjustmentGraphMath.assertDimensions(source.length, width, height);
+    for (let offset = 0; offset < source.length; offset += 4) {
+      if (!Number.isFinite(source[offset]) || !Number.isFinite(source[offset + 1]) ||
+        !Number.isFinite(source[offset + 2]) || !Number.isFinite(source[offset + 3]) ||
+        source[offset + 3] < 0 || source[offset + 3] > 1) {
+        throw new Error('F16 调整图 Float32 输入无效');
+      }
+    }
   }
 
   private static encodeResult(source: Float32Array): Uint16Array {

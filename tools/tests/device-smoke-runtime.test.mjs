@@ -23,4 +23,11 @@ describe('DevEco/HDC 设备证据门禁', () => {
       'LumenWorkflowSmoke DONE passed=9 total=10 summary=/a', 'all').reason, /9\/10/);
     assert.equal(evaluateHarmonySmokeLog('LumenWorkflowSmoke FATAL timeout', 'hdr').status, 'failed');
   });
+  test('F16 画布设备证据必须由专用 DONE 明确标记通过', () => {
+    assert.equal(evaluateHarmonySmokeLog('LumenF16CanvasSmoke BEGIN', 'f16-canvas').status, 'pending');
+    assert.equal(evaluateHarmonySmokeLog(
+      'LumenF16CanvasSmoke DONE {"status":"passed"} summary=/a', 'f16-canvas').status, 'passed');
+    assert.equal(evaluateHarmonySmokeLog(
+      'LumenF16CanvasSmoke DONE {"status":"failed"} summary=/a', 'f16-canvas').status, 'failed');
+  });
 });

@@ -51,7 +51,8 @@ try {
   run(hdc, [...targetArguments, 'install', '-r', hapPath], root, installTimeoutMs);
   phase = 'prepare-hilog';
   run(hdc, [...targetArguments, 'shell', 'hilog', '-r']);
-  const tag = smokeCase === 'adjustment-preview' ? 'LumenAdjustmentSmoke' : 'LumenWorkflowSmoke';
+  const tag = smokeCase === 'adjustment-preview' ? 'LumenAdjustmentSmoke'
+    : smokeCase === 'f16-canvas' ? 'LumenF16CanvasSmoke' : 'LumenWorkflowSmoke';
   const logCapture = captureSmokeLog(hdc, [...targetArguments, 'shell', 'hilog', '-x', '-T', tag],
     smokeCase, timeoutMs);
   cancelLogCapture = logCapture.cancel;
@@ -71,7 +72,9 @@ try {
 await writeFile(logPath, log, 'utf8');
 const evidence = {
   schemaVersion: 1,
-  scope: 'debug-native-synthetic-smoke; not real-camera image-quality, touch UX or release approval',
+  scope: smokeCase === 'f16-canvas'
+    ? 'debug-native-32MP/50MP-production-F16-smoke; not real-camera image-quality or M4 approval'
+    : 'debug-native-synthetic-smoke; not real-camera image-quality, touch UX or release approval',
   gitCommit: run('git', ['rev-parse', 'HEAD'], root).trim(),
   target,
   smokeCase,

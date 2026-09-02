@@ -159,6 +159,8 @@ const DENOMINATOR_EPSILON = 0.000001;
 
 export const GEOMETRY_MAXIMUM_INPUT_PIXELS = 32_000_000;
 export const GEOMETRY_MAXIMUM_OUTPUT_PIXELS = 32_000_000;
+/** 分块路径不分配整帧输入/输出，可保持产品 50MP 导出上限。 */
+export const GEOMETRY_MAXIMUM_TILED_PIXELS = 50_000_000;
 export const GEOMETRY_MAXIMUM_WORKING_BYTES = 512 * 1024 * 1024;
 export const GEOMETRY_MAXIMUM_EDGE_LENGTH = 32_768;
 export const GEOMETRY_TILE_MAPPING_VERSION = 'GEOMETRY_EXACT_INVERSE_BOUNDS_V1';
@@ -340,6 +342,13 @@ export function resolveGeometryOutputSize(
   assertSize(width, height, 'Output', GEOMETRY_MAXIMUM_OUTPUT_PIXELS);
   return { width, height };
 }
+export function resolveGeometryTiledOutputSize(inputWidth: number, inputHeight: number, parameters: GeometryMathParameters): GeometryMathSize {
+  assertSize(inputWidth, inputHeight, 'Tiled input', GEOMETRY_MAXIMUM_TILED_PIXELS);
+  const width = Math.max(1, Math.round(inputWidth * (1 - parameters.cropLeft - parameters.cropRight)));
+  const height = Math.max(1, Math.round(inputHeight * (1 - parameters.cropTop - parameters.cropBottom)));
+  assertSize(width, height, 'Tiled output', GEOMETRY_MAXIMUM_TILED_PIXELS);
+  return { width, height };
+}
 
 function createCoordinate(): GeometrySourceCoordinate {
   return {
@@ -491,8 +500,8 @@ export function planGeometryOutputTile(
   output: GeometryTileRect,
   input?: GeometryMathParametersInput
 ): GeometryTilePlan {
-  assertSize(inputWidth, inputHeight, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
-  assertSize(outputWidth, outputHeight, 'Output', GEOMETRY_MAXIMUM_OUTPUT_PIXELS);
+  assertSize(inputWidth, inputHeight, 'Tiled input', GEOMETRY_MAXIMUM_TILED_PIXELS);
+  assertSize(outputWidth, outputHeight, 'Tiled output', GEOMETRY_MAXIMUM_TILED_PIXELS);
   assertTileRect(output, outputWidth, outputHeight, false);
   const parameters = normalizeGeometryMathParameters(input);
   const state = createMappingState(inputWidth, inputHeight, outputWidth, outputHeight, parameters);
@@ -601,8 +610,8 @@ function assertGeometryTilePlan(plan: GeometryTilePlan): void {
   if (plan.version !== GEOMETRY_TILE_MAPPING_VERSION) {
     throw new GeometryMathError('COORDINATE_OUT_OF_RANGE', 'Geometry tile mapping version is unsupported');
   }
-  assertSize(plan.inputWidth, plan.inputHeight, 'Input', GEOMETRY_MAXIMUM_INPUT_PIXELS);
-  assertSize(plan.outputWidth, plan.outputHeight, 'Output', GEOMETRY_MAXIMUM_OUTPUT_PIXELS);
+  assertSize(plan.inputWidth, plan.inputHeight, 'Tiled input', GEOMETRY_MAXIMUM_TILED_PIXELS);
+  assertSize(plan.outputWidth, plan.outputHeight, 'Tiled output', GEOMETRY_MAXIMUM_TILED_PIXELS);
   assertTileRect(plan.output, plan.outputWidth, plan.outputHeight, false);
   assertTileRect(plan.source, plan.inputWidth, plan.inputHeight, true);
 }

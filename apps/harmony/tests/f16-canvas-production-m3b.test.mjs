@@ -69,31 +69,36 @@ describe('M3B-B6 production recipe and platform capability', () => {
     assert.match(f16LayerRecipeIdentity(nodes), new RegExp(`^${F16_LAYER_RECIPE_COMPILER_VERSION}\\|`));
   });
 
-  test('legacy recipes and enabled LUTs fail before platform pixel work', () => {
+  test('legacy recipes and missing LUT data fail before platform pixel work', () => {
     assert.throws(() => compileF16LayerRecipe(layer(), recipe({ toneModelVersion: 1 })), /显式迁移/);
     assert.throws(() => compileF16LayerRecipe(layer({ lut: { strength: 0.5 } }), recipe()), /LUT/);
+    const cube = { title: 'identity', size: 2, domainMinimum: [0, 0, 0],
+      domainMaximum: [1, 1, 1], data: [], colorSpaceHint: 'sRGB' };
+    for (let blue = 0; blue < 2; blue += 1) for (let green = 0; green < 2; green += 1) {
+      for (let red = 0; red < 2; red += 1) cube.data.push(red, green, blue);
+    }
+    assert.equal(compileF16LayerRecipe(layer({ lut: { strength: 0.5 } }), recipe(), cube)
+      .at(-1).kind, 'CUBE_LUT');
     assert.deepEqual(compileF16LayerRecipe(layer({ lut: { strength: 0 } }), recipe()), []);
   });
 
-  test('single flat photos add bounded geometry and mask production capabilities', () => {
+  test('full layer trees, transforms, crop, masks and 50MP geometry use dynamic tiled reads', () => {
     const base = {
       visibleLayers: [layer()], documentWidth: 6000, documentHeight: 4000,
       outputWidth: 6000, outputHeight: 4000,
       source: { width: 6000, height: 4000, orientation: 1 }
     };
     const exact = planF16CanvasProduction(base);
-    assert.equal(exact.readMode, 'EXACT_REGION_DECODE');
+    assert.equal(exact.pixelLayers[0].readMode, 'DYNAMIC_LAYER_REGION_DECODE');
     assert.equal(exact.orchestratorVersion, F16_CANVAS_PRODUCTION_ORCHESTRATOR_VERSION);
-    const preview = planF16CanvasProduction({ ...base, outputWidth: 1500, outputHeight: 1000 });
-    assert.equal(preview.readMode, 'RESIZED_PIXEL_MAP');
     const geometric = planF16CanvasProduction({
       ...base,
       visibleLayers: [layer({ geometry: {
-        lens: { k1: 0.12 }, rotationDegrees: 8, verticalPerspective: 0.1
+        lens: { k1: 0.12 }, rotationDegrees: 8, verticalPerspective: 0.1,
+        crop: { left: 0.1, right: 0.05 }
       } })]
     });
-    assert.equal(geometric.geometryMode, 'DYNAMIC_INVERSE');
-    assert.equal(geometric.readMode, 'DYNAMIC_GEOMETRY_REGION_DECODE');
+    assert.equal(geometric.pixelLayers[0].rasterWidth, 5100);
     const masked = planF16CanvasProduction({
       ...base,
       visibleLayers: [layer({
@@ -101,20 +106,22 @@ describe('M3B-B6 production recipe and platform capability', () => {
         maskDensity: 0.7, maskInverted: true
       })]
     });
-    assert.equal(masked.maskEnabled, true);
-    assert.equal(masked.readMode, 'DYNAMIC_GEOMETRY_REGION_DECODE');
+    assert.equal(masked.pixelLayers[0].maskEnabled, true);
     const fiftyMp = {
       visibleLayers: [layer()], documentWidth: 10000, documentHeight: 5000,
       outputWidth: 10000, outputHeight: 5000,
       source: { width: 10000, height: 5000, orientation: 1 }
     };
-    assert.equal(planF16CanvasProduction(fiftyMp).readMode, 'EXACT_REGION_DECODE');
-    assert.throws(() => planF16CanvasProduction({ ...fiftyMp,
-      visibleLayers: [layer({ geometry: { rotationDegrees: 1 } })] }), /32MP/);
-    assert.throws(() => planF16CanvasProduction({ ...base, outputWidth: 3000, outputHeight: 2000 }), /4MP/);
-    assert.throws(() => planF16CanvasProduction({ ...base, visibleLayers: [layer(), layer({ id: '2' })] }), /单个/);
-    assert.throws(() => planF16CanvasProduction({ ...base,
-      visibleLayers: [layer({ geometry: { crop: { left: 0.1 } } })] }), /裁切/);
+    const tiled50 = planF16CanvasProduction({ ...fiftyMp,
+      visibleLayers: [layer({ geometry: { rotationDegrees: 1, crop: { left: 0.02 } } })] });
+    assert.equal(tiled50.pixelLayers[0].sourceWidth * tiled50.pixelLayers[0].sourceHeight, 50_000_000);
+    const group = layer({ id: 'group', type: '图层组', assetUri: '' });
+    const child = layer({ id: 'child', parentGroupId: 'group', x: 33, rotation: 12 });
+    const adjustment = layer({ id: 'adjust', type: '调整图层', assetUri: '' });
+    const tree = planF16CanvasProduction({ ...base, visibleLayers: [group, child, adjustment],
+      sources: [{ layerId: 'child', width: 6000, height: 4000, orientation: 1 }], source: undefined });
+    assert.equal(tree.hierarchy.roots.length, 2);
+    assert.equal(tree.pixelLayers[0].layer.id, 'child');
     assert.throws(() => planF16CanvasProduction({ ...base,
       visibleLayers: [layer({ maskEnabled: true })] }), /像素引用/);
     assert.throws(() => planF16CanvasProduction({ ...base, source: { ...base.source, orientation: 6 } }), /EXIF/);
@@ -144,7 +151,10 @@ describe('M3B-B6 production recipe and platform capability', () => {
     assert.match(maskSource, /inspectFrame/);
     assert.match(maskSource, /coverageChannel/);
     assert.match(source, /renderF16TileReference/);
-    assert.match(source, /renderF16CanvasOutputTileReference/);
+    assert.match(source, /renderF16CanvasFloat32OutputTileReference/);
+    assert.match(source, /renderF16LayerTreeTileReference/);
+    assert.match(source, /planF16LayerCanvasTile/);
+    assert.match(source, /CubeLutRepositoryService\.loadForRender/);
     assert.match(source, /image\.AlphaType\.PREMUL/);
     assert.match(source, /writeOutputTile/);
   });
