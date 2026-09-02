@@ -13,7 +13,7 @@ export const M3B_MAXIMUM_FRAME_EDGE: number = 32_768;
 export const M3B_F16_RGBA_BYTES_PER_PIXEL: number = 8;
 export const M3B_FLOAT32_RGBA_BYTES_PER_PIXEL: number = 16;
 export const M3B_MAXIMUM_ACTIVE_FLOAT32_RASTERS: number = 4;
-export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V1';
+export const F16_TILE_CACHE_IDENTITY_VERSION: string = 'F16_TILE_CACHE_V2';
 
 export interface F16TileRect {
   x: number;
@@ -57,6 +57,9 @@ export interface F16TileCacheBaseInput {
   outputProfileId: string;
   outputMappingVersion: string;
   geometryMappingVersion: string;
+  blendAdapterVersion: string;
+  layerCompositeVersion: string;
+  tileExecutorVersion: string;
   tileSize: number;
   haloPixels: number;
   recipePeakGain: number;
@@ -171,6 +174,9 @@ export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): st
   assertIdentityPart(input.outputProfileId, 'output profile');
   assertIdentityPart(input.outputMappingVersion, 'output mapping');
   assertIdentityPart(input.geometryMappingVersion, 'geometry mapping');
+  assertIdentityPart(input.blendAdapterVersion, 'blend adapter');
+  assertIdentityPart(input.layerCompositeVersion, 'layer composite');
+  assertIdentityPart(input.tileExecutorVersion, 'tile executor');
   assertTileSize(input.tileSize);
   if (!Number.isInteger(input.haloPixels) || input.haloPixels < 0 || input.haloPixels > 4096) {
     throw new Error('F16 tile 缓存 halo 无效');
@@ -187,6 +193,9 @@ export function createF16TileCacheBaseIdentity(input: F16TileCacheBaseInput): st
     identityPart(input.outputProfileId),
     identityPart(input.outputMappingVersion),
     identityPart(input.geometryMappingVersion),
+    identityPart(input.blendAdapterVersion),
+    identityPart(input.layerCompositeVersion),
+    identityPart(input.tileExecutorVersion),
     `${input.tileSize}`,
     `${input.haloPixels}`,
     `${input.recipePeakGain}`

@@ -125,6 +125,9 @@ describe('M3B F16 tile/storage boundary foundation', () => {
       outputProfileId: 'sRGB',
       outputMappingVersion: 'OKLAB_CHROMA_SHOULDER_V3',
       geometryMappingVersion: 'GEOMETRY_EXACT_INVERSE_BOUNDS_V1',
+      blendAdapterVersion: 'EXTENDED_SRGB_FINITE_GAIN_V1',
+      layerCompositeVersion: 'F16_EXTENDED_SRGB_SOURCE_OVER_V2',
+      tileExecutorVersion: 'F16_CANVAS_TILE_OUTPUT_V1',
       tileSize: 256,
       haloPixels: 10,
       recipePeakGain: 2
@@ -133,7 +136,10 @@ describe('M3B F16 tile/storage boundary foundation', () => {
     for (const changed of [
       { tileSize: 128 }, { haloPixels: 9 }, { recipePeakGain: 2.1 },
       { outputMappingVersion: 'OKLAB_CHROMA_SHOULDER_V4' },
-      { geometryMappingVersion: 'GEOMETRY_EXACT_INVERSE_BOUNDS_V2' }
+      { geometryMappingVersion: 'GEOMETRY_EXACT_INVERSE_BOUNDS_V2' },
+      { blendAdapterVersion: 'EXTENDED_SRGB_FINITE_GAIN_V2' },
+      { layerCompositeVersion: 'F16_EXTENDED_SRGB_SOURCE_OVER_V3' },
+      { tileExecutorVersion: 'F16_CANVAS_TILE_OUTPUT_V2' }
     ]) {
       assert.notEqual(createF16TileCacheBaseIdentity({ ...input, ...changed }), base);
     }

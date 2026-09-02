@@ -1,6 +1,12 @@
 import { floatToHalf, halfToFloat } from './WorkingColorSpaceMath.ts';
+import {
+  blendLinearRec2020Into,
+  F16_BLEND_MODES,
+  F16BlendWorkspace
+} from './F16BlendMath.ts';
+import type { F16BlendMode } from './F16BlendMath.ts';
 
-export const F16_LAYER_COMPOSITE_VERSION: string = 'F16_NORMAL_SOURCE_OVER_V1';
+export const F16_LAYER_COMPOSITE_VERSION: string = 'F16_EXTENDED_SRGB_SOURCE_OVER_V2';
 
 const MAXIMUM_REFERENCE_PIXELS = 4_000_000;
 const HALF_MAXIMUM = 65504;
@@ -8,7 +14,7 @@ const HALF_MAXIMUM = 65504;
 export interface F16CompositeLayerTile {
   pixels: Uint16Array;
   opacity: number;
-  blendMode: string;
+  blendMode: F16BlendMode;
   maskCoverage?: Uint8Array;
   maskInverted?: boolean;
   maskDensity?: number;
@@ -17,20 +23,11 @@ export interface F16CompositeLayerTile {
 }
 
 /**
- * M3B-B3 的图层 tile 正确性参考。整组图层在 Float32 中按直通 alpha source-over
- * 融合，最后只量化一次 F16。当前只放行 normal；创意混合模式仍是有界显示域算子，
- * 在其超白/负值域适配器冻结前不得把旧 RGBA8 方程直接搬入 scene-linear。
+ * 图层 tile 的 F16 存储边界包装；内部整组图层只在 Float32 中融合，最后量化一次。
  */
 export function compositeF16LayerTilesReference(layers: F16CompositeLayerTile[],
   width: number, height: number): Uint16Array {
-  const pixelCount = assertDimensions(width, height);
-  if (layers.length > 256) throw new Error('F16 图层分块超过 256 层参考上限');
-  const target = new Float32Array(pixelCount * 4);
-  for (let layerIndex = 0; layerIndex < layers.length; layerIndex += 1) {
-    const layer = layers[layerIndex];
-    assertLayer(layer, pixelCount);
-    compositeLayerInto(target, layer, pixelCount);
-  }
+  const target = compositeF16LayerTilesFloat32Reference(layers, width, height);
   const result = new Uint16Array(target.length);
   for (let index = 0; index < target.length; index += 1) {
     const value = target[index];
@@ -42,8 +39,24 @@ export function compositeF16LayerTilesReference(layers: F16CompositeLayerTile[],
   return result;
 }
 
+/** M3B 执行核心入口：输出映射可直接消费 Float32，不在同一 tile 内多落一次 F16。 */
+export function compositeF16LayerTilesFloat32Reference(layers: F16CompositeLayerTile[],
+  width: number, height: number): Float32Array {
+  const pixelCount = assertDimensions(width, height);
+  if (layers.length > 256) throw new Error('F16 图层分块超过 256 层参考上限');
+  const target = new Float32Array(pixelCount * 4);
+  const workspace = new F16BlendWorkspace();
+  const blended: number[] = [0, 0, 0];
+  for (let layerIndex = 0; layerIndex < layers.length; layerIndex += 1) {
+    const layer = layers[layerIndex];
+    assertLayer(layer, pixelCount);
+    compositeLayerInto(target, layer, pixelCount, blended, workspace);
+  }
+  return target;
+}
+
 function compositeLayerInto(target: Float32Array, layer: F16CompositeLayerTile,
-  pixelCount: number): void {
+  pixelCount: number, blended: number[], workspace: F16BlendWorkspace): void {
   const opacity = layer.opacity;
   const density = layer.maskDensity === undefined ? 1 : layer.maskDensity;
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
@@ -79,14 +92,25 @@ function compositeLayerInto(target: Float32Array, layer: F16CompositeLayerTile,
       continue;
     }
     const outputAlpha = sourceAlpha + destinationAlpha * (1 - sourceAlpha);
-    target[offset] = (sourceRed * sourceAlpha + target[offset] * destinationAlpha *
-      (1 - sourceAlpha)) / outputAlpha;
-    target[offset + 1] = (sourceGreen * sourceAlpha + target[offset + 1] * destinationAlpha *
-      (1 - sourceAlpha)) / outputAlpha;
-    target[offset + 2] = (sourceBlue * sourceAlpha + target[offset + 2] * destinationAlpha *
-      (1 - sourceAlpha)) / outputAlpha;
+    blendLinearRec2020Into(
+      target[offset], target[offset + 1], target[offset + 2],
+      sourceRed, sourceGreen, sourceBlue, layer.blendMode, blended, workspace
+    );
+    target[offset] = compositeChannel(target[offset], sourceRed, blended[0],
+      destinationAlpha, sourceAlpha, outputAlpha);
+    target[offset + 1] = compositeChannel(target[offset + 1], sourceGreen, blended[1],
+      destinationAlpha, sourceAlpha, outputAlpha);
+    target[offset + 2] = compositeChannel(target[offset + 2], sourceBlue, blended[2],
+      destinationAlpha, sourceAlpha, outputAlpha);
     target[offset + 3] = outputAlpha;
   }
+}
+
+function compositeChannel(destination: number, source: number, blended: number,
+  destinationAlpha: number, sourceAlpha: number, outputAlpha: number): number {
+  const mixedSource = source * (1 - destinationAlpha) + blended * destinationAlpha;
+  return (mixedSource * sourceAlpha + destination * destinationAlpha * (1 - sourceAlpha)) /
+    outputAlpha;
 }
 
 function finiteComponent(value: number): number {
@@ -105,8 +129,8 @@ function assertDimensions(width: number, height: number): number {
 }
 
 function assertLayer(layer: F16CompositeLayerTile, pixelCount: number): void {
-  if (layer.blendMode !== 'normal') {
-    throw new Error(`F16 图层混合模式尚未冻结显式工作域适配器：${layer.blendMode}`);
+  if (F16_BLEND_MODES.indexOf(layer.blendMode) < 0) {
+    throw new Error(`F16 不支持的图层混合模式：${layer.blendMode}`);
   }
   if (!Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1 ||
     layer.pixels.length !== pixelCount * 4 ||

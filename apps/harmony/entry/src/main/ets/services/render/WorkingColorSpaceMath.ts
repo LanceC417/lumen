@@ -72,21 +72,34 @@ export function encodeLinearRec2020F16ToSrgbRgba8888(
 }
 
 export function linearSrgbToLinearRec2020(red: number, green: number, blue: number): number[] {
-  assertFiniteTriplet(red, green, blue);
-  return [
-    multiplyRow(SRGB_TO_REC2020, 0, red, green, blue),
-    multiplyRow(SRGB_TO_REC2020, 3, red, green, blue),
-    multiplyRow(SRGB_TO_REC2020, 6, red, green, blue)
-  ];
+  const result: number[] = [0, 0, 0];
+  linearSrgbToLinearRec2020Into(red, green, blue, result);
+  return result;
 }
 
 export function linearRec2020ToLinearSrgb(red: number, green: number, blue: number): number[] {
+  const result: number[] = [0, 0, 0];
+  linearRec2020ToLinearSrgbInto(red, green, blue, result);
+  return result;
+}
+
+/** 无分配矩阵入口；分块像素循环复用调用方数组，避免为每个像素创建临时对象。 */
+export function linearSrgbToLinearRec2020Into(red: number, green: number, blue: number,
+  result: number[]): void {
+  assertResultTriplet(result);
   assertFiniteTriplet(red, green, blue);
-  return [
-    multiplyRow(REC2020_TO_SRGB, 0, red, green, blue),
-    multiplyRow(REC2020_TO_SRGB, 3, red, green, blue),
-    multiplyRow(REC2020_TO_SRGB, 6, red, green, blue)
-  ];
+  result[0] = multiplyRow(SRGB_TO_REC2020, 0, red, green, blue);
+  result[1] = multiplyRow(SRGB_TO_REC2020, 3, red, green, blue);
+  result[2] = multiplyRow(SRGB_TO_REC2020, 6, red, green, blue);
+}
+
+export function linearRec2020ToLinearSrgbInto(red: number, green: number, blue: number,
+  result: number[]): void {
+  assertResultTriplet(result);
+  assertFiniteTriplet(red, green, blue);
+  result[0] = multiplyRow(REC2020_TO_SRGB, 0, red, green, blue);
+  result[1] = multiplyRow(REC2020_TO_SRGB, 3, red, green, blue);
+  result[2] = multiplyRow(REC2020_TO_SRGB, 6, red, green, blue);
 }
 
 export function linearRec2020ToLinearDisplayP3(red: number, green: number, blue: number): number[] {
@@ -112,6 +125,17 @@ function multiplyRow(matrix: number[], offset: number, red: number, green: numbe
 }
 
 function srgbToLinear(value: number): number {
+  return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+}
+
+/** M1/M3B 共用的扩展 sRGB transfer；负值沿线性脚延伸，超白不在内部钳制。 */
+export function linearToExtendedSrgb(value: number): number {
+  if (!Number.isFinite(value)) throw new Error('扩展 sRGB transfer 只接受有限分量');
+  return value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+}
+
+export function extendedSrgbToLinear(value: number): number {
+  if (!Number.isFinite(value)) throw new Error('扩展 sRGB transfer 只接受有限分量');
   return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
 }
 
@@ -161,6 +185,10 @@ function assertFiniteTriplet(red: number, green: number, blue: number): void {
   if (!Number.isFinite(red) || !Number.isFinite(green) || !Number.isFinite(blue)) {
     throw new Error('工作色彩空间矩阵只接受有限 RGB 分量');
   }
+}
+
+function assertResultTriplet(result: number[]): void {
+  if (result.length < 3) throw new Error('工作色彩空间结果数组至少需要三个槽位');
 }
 
 function assertRgbaDimensions(length: number, width: number, height: number, channels: number): void {

@@ -1,8 +1,10 @@
 import { assertValidCubeLutData, sampleCubeLutInto } from './CubeLutMath.ts';
 import type { CubeLutMathData } from './CubeLutMath.ts';
 import {
+  extendedSrgbToLinear,
   floatToHalf,
   halfToFloat,
+  linearToExtendedSrgb,
   linearRec2020ToLinearSrgb,
   linearSrgbToLinearRec2020
 } from './WorkingColorSpaceMath.ts';
@@ -888,13 +890,11 @@ export class F16AdjustmentGraphMath {
   }
 
   private static linearToEncodedExtended(value: number): number {
-    if (value <= 0.0031308) return value * 12.92;
-    return 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+    return linearToExtendedSrgb(value);
   }
 
   private static encodedToLinearExtended(value: number): number {
-    if (value <= 0.04045) return value / 12.92;
-    return Math.pow((value + 0.055) / 1.055, 2.4);
+    return extendedSrgbToLinear(value);
   }
 
   private static normalizeHue(value: number): number {
