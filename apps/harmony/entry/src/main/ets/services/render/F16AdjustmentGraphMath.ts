@@ -6,6 +6,7 @@ import {
   linearRec2020ToLinearSrgb,
   linearSrgbToLinearRec2020
 } from './WorkingColorSpaceMath.ts';
+import { linearSrgbToOklabD65, oklabD65ToLinearSrgb } from './OklabD65Math.ts';
 
 export type F16AdjustmentNodeKind =
   'EXPOSURE' | 'WHITE_BALANCE' | 'BASIC_TONE' | 'MASTER_CURVE' | 'HSL' |
@@ -814,30 +815,13 @@ export class F16AdjustmentGraphMath {
 
   private static toOklab(red: number, green: number, blue: number): number[] {
     const srgb = linearRec2020ToLinearSrgb(red, green, blue);
-    const l = 0.4122214708 * srgb[0] + 0.5363325363 * srgb[1] + 0.0514459929 * srgb[2];
-    const m = 0.2119034982 * srgb[0] + 0.6806995451 * srgb[1] + 0.1073969566 * srgb[2];
-    const s = 0.0883024619 * srgb[0] + 0.2817188376 * srgb[1] + 0.6299787005 * srgb[2];
-    const lRoot = F16AdjustmentGraphMath.signedCubeRoot(l);
-    const mRoot = F16AdjustmentGraphMath.signedCubeRoot(m);
-    const sRoot = F16AdjustmentGraphMath.signedCubeRoot(s);
-    return [
-      0.2104542553 * lRoot + 0.7936177850 * mRoot - 0.0040720468 * sRoot,
-      1.9779984951 * lRoot - 2.4285922050 * mRoot + 0.4505937099 * sRoot,
-      0.0259040371 * lRoot + 0.7827717662 * mRoot - 0.8086757660 * sRoot
-    ];
+    return linearSrgbToOklabD65(srgb[0], srgb[1], srgb[2]);
   }
 
   private static fromOklab(lightness: number, a: number, b: number): number[] {
-    const lRoot = lightness + 0.3963377774 * a + 0.2158037573 * b;
-    const mRoot = lightness - 0.1055613458 * a - 0.0638541728 * b;
-    const sRoot = lightness - 0.0894841775 * a - 1.2914855480 * b;
-    const l = lRoot * lRoot * lRoot;
-    const m = mRoot * mRoot * mRoot;
-    const s = sRoot * sRoot * sRoot;
+    const srgb = oklabD65ToLinearSrgb(lightness, a, b);
     return linearSrgbToLinearRec2020(
-      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+      srgb[0], srgb[1], srgb[2]
     );
   }
 
@@ -880,10 +864,6 @@ export class F16AdjustmentGraphMath {
   private static encodedToLinearExtended(value: number): number {
     if (value <= 0.04045) return value / 12.92;
     return Math.pow((value + 0.055) / 1.055, 2.4);
-  }
-
-  private static signedCubeRoot(value: number): number {
-    return value < 0 ? 0 - Math.pow(0 - value, 1 / 3) : Math.pow(value, 1 / 3);
   }
 
   private static normalizeHue(value: number): number {

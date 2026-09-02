@@ -16,6 +16,17 @@ const REC2020_TO_SRGB: number[] = [
   -0.124550474521591, 1.132899897125960, -0.008349422604369,
   -0.018150763354905, -0.100578898008007, 1.118729661362914
 ];
+// Display P3 与 Rec.2020 同为 D65；两组矩阵由标准原色/白点经 XYZ 双精度推导。
+const REC2020_TO_DISPLAY_P3: number[] = [
+  1.343578252584332, -0.282179670526136, -0.061398582058196,
+  -0.065297452789119, 1.075787915848574, -0.010490463059455,
+  0.002821787261701, -0.019598494524494, 1.016776707262793
+];
+const SRGB_TO_DISPLAY_P3: number[] = [
+  0.822461968714362, 0.177538031285638, 0,
+  0.033194198850962, 0.966805801149038, 0,
+  0.017082630721120, 0.072397440663963, 0.910519928614917
+];
 
 /** 把现有 RGBA8888 sRGB 边界提升为未预乘、scene-linear Rec.2020 F16 工作栅格。 */
 export function decodeSrgbRgba8888ToLinearRec2020F16(
@@ -75,6 +86,24 @@ export function linearRec2020ToLinearSrgb(red: number, green: number, blue: numb
     multiplyRow(REC2020_TO_SRGB, 0, red, green, blue),
     multiplyRow(REC2020_TO_SRGB, 3, red, green, blue),
     multiplyRow(REC2020_TO_SRGB, 6, red, green, blue)
+  ];
+}
+
+export function linearRec2020ToLinearDisplayP3(red: number, green: number, blue: number): number[] {
+  assertFiniteTriplet(red, green, blue);
+  return [
+    multiplyRow(REC2020_TO_DISPLAY_P3, 0, red, green, blue),
+    multiplyRow(REC2020_TO_DISPLAY_P3, 3, red, green, blue),
+    multiplyRow(REC2020_TO_DISPLAY_P3, 6, red, green, blue)
+  ];
+}
+
+export function linearSrgbToLinearDisplayP3(red: number, green: number, blue: number): number[] {
+  assertFiniteTriplet(red, green, blue);
+  return [
+    multiplyRow(SRGB_TO_DISPLAY_P3, 0, red, green, blue),
+    multiplyRow(SRGB_TO_DISPLAY_P3, 3, red, green, blue),
+    multiplyRow(SRGB_TO_DISPLAY_P3, 6, red, green, blue)
   ];
 }
 

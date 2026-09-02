@@ -17,11 +17,12 @@ export class WorkingRasterColorDeviceSmokeService {
   static async run(directory: string): Promise<WorkingRasterColorDeviceEvidence> {
     const path = `${directory}/rec2020-linear-libraw-fixture.tif`;
     const fixtureBytes = createRec2020LinearTiffFixture();
-    WorkingRasterColorDeviceSmokeService.writeFixture(path, fixtureBytes);
     let opened: fileIo.File | undefined = undefined;
     let source: image.ImageSource | undefined = undefined;
     let converted: WorkingRasterDecodeResult | undefined = undefined;
+    let primaryError: Error | undefined = undefined;
     try {
+      WorkingRasterColorDeviceSmokeService.writeFixture(path, fixtureBytes);
       opened = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
       source = image.createImageSource(opened.fd);
       if (source === undefined) throw new Error('设备无法打开 Rec.2020 线性 TIFF 夹具');
@@ -36,7 +37,8 @@ export class WorkingRasterColorDeviceSmokeService {
         WorkingRasterColorDeviceSmokeService.equalBytes(fixtureBytes, storedBytes)
       );
     } catch (error) {
-      throw error as Error;
+      primaryError = error as Error;
+      throw primaryError;
     } finally {
       if (converted !== undefined) {
         try {
@@ -55,6 +57,11 @@ export class WorkingRasterColorDeviceSmokeService {
           fileIo.closeSync(opened);
         } catch (_error) {
         }
+      }
+      try {
+        if (fileIo.accessSync(path)) fileIo.unlinkSync(path);
+      } catch (cleanupError) {
+        if (primaryError === undefined) throw cleanupError as Error;
       }
     }
   }

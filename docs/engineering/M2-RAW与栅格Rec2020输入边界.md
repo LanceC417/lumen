@@ -87,7 +87,7 @@ M2 自动证据至少覆盖：
 5. RAW 管线证据只在完整身份成立时声明 scene-linear Rec.2020；
 6. 预览缓存因色彩管线版本变化而失效；
 7. RAW 图层保存并深复制工作 profile 身份和验证状态；
-8. 设备默认 `adjustment-preview` 自检必须通过 4×1 Rec.2020/gamma1 TIFF 的真实像素转换：12 个 RGB 通道相对离线期望最大误差不超过 6 个 8-bit 码值，且每通道与只换标签失败样本至少相差 20 个码值；夹具源文件和 alpha 不得改变。
+8. 设备默认 `adjustment-preview` 自检必须通过 4×1 Rec.2020/gamma1 TIFF 的真实像素转换：12 个 RGB 通道相对离线期望最大误差不超过 6 个 8-bit 码值，且每通道与只换标签失败样本至少相差 20 个码值；主机门禁同时冻结最小设计间距 `26 ≥ 6 + 20`，夹具源文件和 alpha 不得改变。临时 TIFF 由创建服务在 PixelMap、ImageSource 和 FD 释放后删除，清理失败不得覆盖原始转换错误。
 9. ArkTS、Native 构建、HAP 打包、签名与既有告警基线不回归。
 
 定向命令：
@@ -109,7 +109,7 @@ pnpm harmony:device:smoke -- --case adjustment-preview --output /tmp/lumen-devic
 
 - 设备像素自检实现及 CI 接线已经完成，但当前提交尚未取得目标 HarmonyOS 设备的实际运行日志；必须在设备 runner 上执行默认 `adjustment-preview` 并归档证据，不能以主机单元测试或 HAP 构建代替。
 - 必须在目标 HarmonyOS 设备上继续使用多机型 RAW、带 sRGB/P3/自定义 ICC 的普通栅格和高饱和色卡，保存转换前后 profile、像素指标、耗时、峰值内存与截图；4×1 合成夹具只证明平台转换语义，不代替真实摄影样片验收。
-- M3A 尚未冻结 Rec.2020 到 sRGB/Display P3 的 tone/gamut mapping；M2 不允许用逐通道钳制冒充最终输出算法。
+- M3A 已冻结 Rec.2020 到 sRGB/Display P3 的 CPU 参考和自动证据，但尚未接入生产；M2 仍不允许用逐通道钳制或 M0 存储边界冒充最终输出算法。
 - M3B 尚未把普通画布、几何、蒙版、混合、历史缓存、预览和导出贯通到分块 F16，因此普通栅格适配器不能成为旧项目的默认入口。
 - M4 才能评审新项目默认工作域、旧项目显式迁移和外观变化披露。
 

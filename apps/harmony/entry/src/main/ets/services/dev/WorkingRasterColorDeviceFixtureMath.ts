@@ -1,6 +1,7 @@
 export const REC2020_FIXTURE_WIDTH: number = 4;
 export const REC2020_FIXTURE_HEIGHT: number = 1;
 export const REC2020_FIXTURE_SRGB_TOLERANCE: number = 6;
+export const REC2020_FIXTURE_RELABEL_MINIMUM_DELTA: number = 20;
 export const REC2020_FIXTURE_ICC_OFFSET: number = 174;
 export const REC2020_FIXTURE_ICC_LENGTH: number = 496;
 export const REC2020_FIXTURE_PIXEL_OFFSET: number = 670;
@@ -93,6 +94,13 @@ export function verifyRec2020LinearToSrgbFixture(actual: Uint8Array, width: numb
     throw new Error(`Rec.2020 设备夹具尺寸错误：${width} × ${height} / ${actual.length} bytes`);
   }
   if (!sourceUnchanged) throw new Error('ImageKit 色彩转换改写了 Rec.2020 源 TIFF');
+  const configuredMargin = minimumRgbDelta(
+    REC2020_FIXTURE_EXPECTED_SRGB_RGBA, REC2020_FIXTURE_RELABELLED_RGBA
+  );
+  const requiredMargin = REC2020_FIXTURE_SRGB_TOLERANCE + REC2020_FIXTURE_RELABEL_MINIMUM_DELTA;
+  if (configuredMargin < requiredMargin) {
+    throw new Error(`Rec.2020 设备夹具判据不可满足：设计间距 ${configuredMargin} < ${requiredMargin}`);
+  }
   let maximumExpectedDelta = 0;
   let minimumRelabelDelta = 255;
   for (let index = 0; index < actual.length; index += 1) {
@@ -111,7 +119,7 @@ export function verifyRec2020LinearToSrgbFixture(actual: Uint8Array, width: numb
       `${REC2020_FIXTURE_SRGB_TOLERANCE}`
     );
   }
-  if (minimumRelabelDelta < 20) {
+  if (minimumRelabelDelta < REC2020_FIXTURE_RELABEL_MINIMUM_DELTA) {
     throw new Error(`ImageKit 结果未与“只换 sRGB 标签”失败模式分离：${minimumRelabelDelta}`);
   }
   return {
@@ -124,6 +132,14 @@ export function verifyRec2020LinearToSrgbFixture(actual: Uint8Array, width: numb
     sourceUnchanged,
     tolerance: REC2020_FIXTURE_SRGB_TOLERANCE
   };
+}
+
+function minimumRgbDelta(left: number[], right: number[]): number {
+  let minimum = 255;
+  for (let index = 0; index < left.length; index += 1) {
+    if (index % 4 !== 3) minimum = Math.min(minimum, Math.abs(left[index] - right[index]));
+  }
+  return minimum;
 }
 
 function writeLibRawRec2020Icc(bytes: Uint8Array, offset: number): void {

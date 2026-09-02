@@ -14,7 +14,9 @@ import {
   REC2020_FIXTURE_ICC_OFFSET,
   REC2020_FIXTURE_LINEAR_RGB,
   REC2020_FIXTURE_PIXEL_OFFSET,
+  REC2020_FIXTURE_RELABEL_MINIMUM_DELTA,
   REC2020_FIXTURE_RELABELLED_RGBA,
+  REC2020_FIXTURE_SRGB_TOLERANCE,
   REC2020_FIXTURE_WIDTH,
   createRec2020LinearTiffFixture,
   verifyRec2020LinearToSrgbFixture
@@ -133,6 +135,13 @@ describe('M2 RAW / raster Rec.2020 input boundary', () => {
       ...linearRec2020ToLinearSrgb(...rgb).map(encodeSrgbByte), 255
     ]);
     assert.deepEqual(REC2020_FIXTURE_EXPECTED_SRGB_RGBA, computed);
+    const designMargin = REC2020_FIXTURE_EXPECTED_SRGB_RGBA.reduce((minimum, value, index) =>
+      index % 4 === 3 ? minimum : Math.min(minimum,
+        Math.abs(value - REC2020_FIXTURE_RELABELLED_RGBA[index])), 255);
+    assert.equal(designMargin, 26);
+    assert.ok(designMargin >= REC2020_FIXTURE_SRGB_TOLERANCE +
+      REC2020_FIXTURE_RELABEL_MINIMUM_DELTA,
+    'fixture tolerance and relabel rejection threshold must remain simultaneously satisfiable');
     const evidence = verifyRec2020LinearToSrgbFixture(
       Uint8Array.from(REC2020_FIXTURE_EXPECTED_SRGB_RGBA),
       REC2020_FIXTURE_WIDTH, REC2020_FIXTURE_HEIGHT, true
@@ -153,6 +162,7 @@ describe('M2 RAW / raster Rec.2020 input boundary', () => {
     assert.match(smoke, /readPixelsToBuffer/);
     assert.match(smoke, /verifyRec2020LinearToSrgbFixture/);
     assert.match(smoke, /finally\s*\{[\s\S]*converted\.pixelMap\.release/);
+    assert.match(smoke, /fileIo\.unlinkSync\(path\)/);
     assert.match(adjustment,
       /summary\.colorConversion\s*=\s*await WorkingRasterColorDeviceSmokeService\.run/);
     assert.match(adjustment, /COLOR_CONVERSION/);
