@@ -4,6 +4,7 @@ import { f16LayerRecipeIdentity } from
   '../entry/src/main/ets/services/render/F16LayerRecipeMath.ts';
 import { applyLayerRasterColorEvidence } from '../entry/src/main/ets/models/EditorLayerTypes.ts';
 import { production, memoryTextDisk } from './helpers/data-safety-production.mjs';
+import { editorMath, f16Fixture, layer } from './helpers/f16-canvas-fixture.mjs';
 
 const F16_TILE_CACHE_MAXIMUM_IDENTITY_CHARS = 16384;
 
@@ -79,6 +80,40 @@ describe('2026-09-05 审核修复回归', () => {
       assert.ok(Math.abs(actual - expected) < 0.02,
         `${sizes[index][0]}×${sizes[index][1]} 的预览比例为 ${actual}，应为 ${expected}`);
     }
+  });
+
+  test('A03：隐藏剪贴基底后上层剪贴内容必须不可见', async () => {
+    const fixture = f16Fixture();
+    const baseLayer = layer('hidden-base', { visible: false });
+    const clip = layer('clip', { clipToBelow: true });
+    fixture.raster(baseLayer.assetUri, [1, 1, 1, 1]);
+    fixture.raster(clip.assetUri, [1, 0, 0, 1]);
+    const layers = [baseLayer, clip];
+    const visible = editorMath.collectEffectivelyVisibleLayerIndexes(layers).map((i) => layers[i]);
+    assert.deepEqual(visible.map((item) => item.id), ['clip']);
+    // 对照：基底仍可见但不透明度为 0 时，剪贴结果本来就应为空。
+    const control = await fixture.render([{ ...baseLayer, visible: true, opacity: 0 }, clip]);
+    assert.equal(control.pixels[3], 0);
+    const result = await fixture.render(visible);
+    assert.equal(result.pixels[3], 0, '缺失剪贴基底不能被解释成“不需要剪贴”');
+  });
+
+  test('A04：零不透明度的调整图层与其父组不得改变输出高光', async () => {
+    const white = layer('white');
+    const fixture = f16Fixture();
+    fixture.raster(white.assetUri, [1, 1, 1, 1]);
+    const baseline = await fixture.render([white]);
+    assert.equal(baseline.pixels[0], 255);
+    const brighten = {
+      ...layer('exposure'), type: '调整图层', assetUri: '',
+      adjustments: { ...white.adjustments, exposure: 2 }
+    };
+    const zeroOpacity = await fixture.render([white, { ...brighten, opacity: 0 }]);
+    assert.equal(zeroOpacity.pixels[0], 255, '不透明度为 0 的调整层不得压暗全帧高光');
+    const group = { ...layer('group'), type: '图层组', assetUri: '', opacity: 0 };
+    const inGroup = await fixture.render(
+      [white, group, { ...brighten, parentGroupId: group.id }]);
+    assert.equal(inGroup.pixels[0], 255, '零不透明度父组内的调整层同样不得改变高光');
   });
 
   test('A05：栅格替换不提供证据时必须清空旧素材的线性认证', () => {

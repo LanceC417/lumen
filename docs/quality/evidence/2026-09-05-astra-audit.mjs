@@ -1,98 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 
-// 独立审计反例：断言目标行为，基线 ce32920 应有 5 项失败。
-// 不加入 pnpm test；后续修复时可把对应反例转入正常回归组。
-// 复用现有加载器执行完整生产类，只替换 Harmony 平台解码、文件系统等边界。
-const base = new URL('../../../apps/harmony/', import.meta.url);
-const { production, Pipeline, memoryTextDisk } = await import(
-  new URL('tests/helpers/data-safety-production.mjs', base));
-const { loadRenderProduction } = await import(new URL('tests/helpers/render-production-fixture.mjs', base));
-const renderModules = [
-  'F16BlendMath', 'F16CanvasProductionMath', 'F16CanvasLayoutMath', 'F16CanvasMaskMath',
-  'F16CanvasStructureMath', 'F16CanvasTileExecutorMath', 'F16LayerCompositeMath',
-  'F16LayerRecipeMath', 'F16OutputTonePolicyMath', 'F16TilePipelineMath', 'GeometryMath',
-  'OutputGamutMappingMath', 'WorkingColorSpaceMath', 'ExifOrientationMath', 'ColorProfileMath'
-];
-const math = {};
-for (const name of renderModules) Object.assign(math,
-  await import(new URL(`entry/src/main/ets/services/render/${name}.ts`, base)));
-const editorMath = {};
-for (const name of ['LayerStructureMath', 'EditorSessionAssetMath', 'LayerLayoutMath',
-  'MaskRasterMath', 'MaskCoverageMath', 'LayerClippingMath']) Object.assign(editorMath,
-  await import(new URL(`entry/src/main/ets/services/editor/${name}.ts`, base)));
-const contracts = {};
-for (const name of ['EditorLayerTypes', 'DocumentColorPipeline', 'DocumentColorMigrationMath',
-  'LayerMaskGradientEditMath']) Object.assign(contracts,
-  await import(new URL(`entry/src/main/ets/models/${name}.ts`, base)));
-const Editor = production('services/editor/EditorSessionService.ets', 'EditorSessionService', {
-  ...editorMath, ...contracts, AdjustmentPipelineService: Pipeline
-});
-const Migration = production('services/editor/F16ProjectMigrationService.ets', 'F16ProjectMigrationService', {
-  ...editorMath, ...contracts,
-  ...await import(new URL('entry/src/main/ets/services/render/PhotographicCurveMath.ts', base)),
-  EditorSessionService: Editor, AdjustmentPipelineService: Pipeline
-});
-
-function layer(id, overrides = {}) {
-  return { id, name: id, type: '图片', visible: true, locked: false, assetUri: `/fixture/${id}.tiff`,
-    color: '#00000000', x: 0, y: 0, width: 900, height: 600, rotation: 0,
-    scaleX: 1, scaleY: 1, blendMode: 'normal', opacity: 1,
-    adjustments: Pipeline.defaultAdjustments(), ...overrides };
-}
-
-function asset(uri, width = 4000, height = 4000) {
-  return { source: '文件', uri, fileName: uri.split('/').at(-1), extension: 'tiff',
-    isRawCandidate: false, sizeText: '64 B', sizeBytes: 64, modifiedTimeText: '',
-    isOriginalPhoto: true, pixelWidth: width, pixelHeight: height };
-}
-
-function f16Fixture(extra = {}) {
-  const rasters = new Map();
-  const fileIo = {
-    OpenMode: { READ_ONLY: 1 }, openSync: uri => ({ fd: uri }), closeSync() {},
-    statSync: () => ({ size: 64, mtime: 1 })
-  };
-  const image = {
-    AlphaType: { PREMUL: 'PREMUL', UNPREMUL: 'UNPREMUL' },
-    PropertyKey: { ORIENTATION: 'Orientation' },
-    createImageSource(uri) {
-      const data = rasters.get(uri);
-      if (!data) throw new Error(`Unknown fixture ${uri}`);
-      return { data, async getImageInfo() { return { size: { width: data.width, height: data.height } }; },
-        async getImageProperty() { return '1'; }, async release() {} };
-    }
-  };
-  // 输入已是线性 Rec.2020 F16；仅裁出请求区域，不另写调整、几何或合成算法。
-  const WorkingRasterImageService = { async decodeLinearRec2020F16(source, options) {
-    const rect = options.desiredRegion, { width, height } = rect.size;
-    const pixels = new Uint16Array(width * height * 4);
-    for (let y = 0; y < height; y++) {
-      const offset = ((rect.y + y) * source.data.width + rect.x) * 4;
-      pixels.set(source.data.pixels.subarray(offset, offset + width * 4), y * width * 4);
-    }
-    return { width, height, pixelMap: {
-      async getImageInfo() { return { alphaType: image.AlphaType.UNPREMUL }; },
-      async readPixelsToBuffer(buffer) { new Uint16Array(buffer).set(pixels); }, async release() {}
-    } };
-  } };
-  const F16 = production('services/render/F16CanvasPlatformExecutor.ets', 'F16CanvasPlatformExecutor', {
-    ...math, ...contracts, fileIo, image, WorkingRasterImageService,
-    AdjustmentPipelineService: Pipeline, F16MaskPlatformService: { async close() {} }, ...extra
-  });
-  return {
-    raster(uri, rgba, width = 4, height = 2) {
-      const pixels = new Uint16Array(width * height * 4);
-      for (let i = 0; i < pixels.length; i += 4) pixels.set(rgba.map(math.floatToHalf), i);
-      rasters.set(uri, { pixels, width, height });
-    },
-    render(layers, cacheContext) {
-      return F16.render({ visibleLayers: layers, documentWidth: 4, documentHeight: 2,
-        outputWidth: 4, outputHeight: 2, inputReference: 'DISPLAY_REFERRED',
-        outputProfileId: 'sRGB', isCancelled: () => false, cacheContext });
-    }
-  };
-}
+// 独立审计反例：A01—A05 的目标行为断言。基线 ce32920 时有 5 项失败，现已全部修复。
+// 不加入 pnpm test；对应的常规回归见 apps/harmony/tests/audit-2026-09-05-fixes.test.mjs。
+// 夹具与常规回归共用同一份 helper，不再维护第二份 F16 执行器夹具（见报告 C03）。
+const {
+  base, production, loadRenderProduction, Pipeline, memoryTextDisk, math, editorMath, contracts,
+  Editor, Migration, layer, asset, f16Fixture
+} = await import(new URL('../../../apps/harmony/tests/helpers/f16-canvas-fixture.mjs', import.meta.url));
 
 test('A01 内置 LUT：接入可选持久缓存不能把可渲染配方变成失败', async t => {
   const disk = memoryTextDisk();
@@ -125,7 +41,7 @@ test('A01 内置 LUT：接入可选持久缓存不能把可渲染配方变成失
     '同一配方加入实际预览使用的 cacheContext 后应继续成功');
 });
 
-test('A02 合成预览：方形照片切换到组/调整图层后不能被拉伸成 3:2', async t => {
+test('A02 合成预览：方图栅格保持文档比例，展示层按文档矩形放置', async t => {
   const Canvas = production('services/render/CanvasExportService.ets', 'CanvasExportService', {
     ...math, ...editorMath, image: { PropertyKey: {} }
   });
@@ -148,16 +64,24 @@ test('A02 合成预览：方形照片切换到组/调整图层后不能被拉伸
   await assert.rejects(Preview.render({ cacheDir: '/fixture/cache' }, square, 320, Preview.createToken(1)),
     /AUDIT_STOP_AT_EXPORT_BOUNDARY/);
   const normalized = Canvas.normalizeSettings(previewSettings, { width: 4000, height: 4000 });
-  const pixels = new Uint8Array(normalized.width * normalized.height * 4);
-  const rect = Canvas.fitRect(900, 600, 1);
-  await Canvas.compositeLayer(pixels, normalized.width, normalized.height, rect,
-    { pixels: new Uint8Array(4 * 4 * 4).fill(255), width: 4, height: 4, sourceRect: rect },
-    square.document.layers[0]);
-  const leftCenter = (Math.floor(normalized.height / 2) * normalized.width) * 4;
-  t.diagnostic(JSON.stringify({ document: [4000, 4000], preview: [normalized.width, normalized.height],
-    leftMarginAlpha: pixels[leftCenter + 3], uiFrame: '900x600 ImageFit.Fill' }));
-  // 保持 3:2 展示帧时，方图两侧必须留空；或者改为真实比例预览并同时修正 UI 放置。
-  assert.equal(pixels[leftCenter + 3], 0, '方形照片在 3:2 逻辑画布左侧应有透明留白');
+  // 采用的是本节处置方向里的第二种：栅格保持文档真实比例，信箱留白由展示层放置。
+  // 它不浪费竖幅/方图的预览分辨率；原始失败结果保留在同目录 .txt 中供追溯。
+  const previewAspect = normalized.width / normalized.height;
+  const canvasSource = readFileSync(new URL(
+    'entry/src/main/ets/components/LumenEditorCanvasLayer.ets', base), 'utf8');
+  const viewModelSource = readFileSync(new URL(
+    'entry/src/main/ets/pages/EditorCanvasPageViewModel.ets', base), 'utf8');
+  t.diagnostic(JSON.stringify({ document: [4000, 4000],
+    preview: [normalized.width, normalized.height], previewAspect }));
+  assert.ok(Math.abs(previewAspect - 1) < 0.02,
+    `方图预览栅格比例应为 1，实际 ${previewAspect}`);
+  // 展示层必须按同一份文档矩形放置，而不是铺满 3:2 逻辑工作区。
+  assert.match(canvasSource, /showCompositePreview[\s\S]{0,200}documentFrameWidth/);
+  assert.match(canvasSource, /hasTransparentContent[\s\S]{0,260}documentFrameWidth/);
+  assert.doesNotMatch(canvasSource,
+    /Image\(this\.state\.compositePreviewUri\)[\s\S]{0,120}\.width\(900\)\.height\(600\)/);
+  // 文档矩形本身由真实文档比例推导，信箱留白因此与栅格比例一致。
+  assert.match(viewModelSource, /documentFrameWidth = documentAspect >= 1\.5 \? 900 : 600 \* documentAspect/);
 });
 
 test('A03 剪贴：隐藏基底后上层剪贴内容必须不可见', async t => {

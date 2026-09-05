@@ -134,6 +134,39 @@ test('同色常量场在有效域金字塔下严格恒等（正确性判据，�
   }
 });
 
+test('覆盖率过冲分支：重建覆盖率超过 1 时不得截断后再反预乘', () => {
+  // 硬蒙版 + 全不透明输入不会让重建覆盖率超过 1，因此上一条用例在修复前也能通过。
+  // 这里用软蒙版跨越两张图各自的 footprint 阶跃，使拉普拉斯重建的覆盖率产生过冲：
+  // 若先 clamp(coverage,0,1) 再拿它作反预乘分母，颜色会被按 1/coverage 放大。
+  // 该构造在修复前的实现上最大误差为 31 码值，修复后为 0。
+  const width = 128;
+  const height = 64;
+  const constant = 128;
+  const left = new Uint8Array(width * height * 4);
+  const right = new Uint8Array(width * height * 4);
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      if (x <= 84) left.set([constant, constant, constant, 255], offset);
+      if (x >= 42) right.set([constant, constant, constant, 255], offset);
+      mask[y * width + x] = Math.round(
+        Math.max(0, Math.min(1, 0.5 + 0.5 * Math.sin((x + y) * 0.2))) * 255);
+    }
+  }
+  const blended = blendRgbaMultiBand(left, right, mask, width, height,
+    { levels: 5, maximumPixels: width * height }, { checkpoint() {} });
+  let maximumError = 0;
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    const offset = pixel * 4;
+    if (blended[offset + 3] === 0) continue;
+    for (let channel = 0; channel < 3; channel += 1) {
+      maximumError = Math.max(maximumError, Math.abs(blended[offset + channel] - constant));
+    }
+  }
+  assert.equal(maximumError, 0, `软蒙版下同色恒等被破坏，最大误差 ${maximumError}`);
+});
+
 test('有效域金字塔内核的固定像素金样', () => {
   // 金样锁定修复后的内核，防止后续重构静默改变输出；它不替代上面的正确性判据。
   for (const [width, height, digest] of [
