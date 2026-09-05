@@ -1,0 +1,143 @@
+{
+  "recordedAtUtc": "2026-09-05T05:26:38.015887+00:00",
+  "sourceCommit": "ce32920d645fdc75e41f4d994d528e0283430f64",
+  "nodeVersion": "v26.3.0",
+  "scope": "Host audit of Harmony preview, F16 orchestration, LUT cache, clipping, opacity and raster provenance; no device run.",
+  "baseline": {
+    "command": "pnpm test",
+    "exitCode": 0,
+    "totalPassed": 1101,
+    "totalFailed": 0,
+    "totalSkipped": 1,
+    "suites": [
+      {
+        "name": "harmony",
+        "tests": 992,
+        "suites": 219,
+        "pass": 992,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "duration_ms": 8392.730875
+      },
+      {
+        "name": "backend",
+        "tests": 53,
+        "suites": 0,
+        "pass": 52,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 1,
+        "todo": 0,
+        "duration_ms": 1281.305541
+      },
+      {
+        "name": "admin",
+        "tests": 20,
+        "suites": 4,
+        "pass": 20,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "duration_ms": 237.527958
+      },
+      {
+        "name": "tools",
+        "tests": 37,
+        "suites": 8,
+        "pass": 37,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "duration_ms": 1811.480542
+      }
+    ],
+    "postgresSkipReason": "设置独立测试库 LUMEN_TEST_POSTGRES_URL 后执行真实并发验证",
+    "rawLogSha256": "0f93b34300333d7ae51fe383dc87f8f0254515d0cfb81bad636943e48a08a79b"
+  },
+  "counterexamples": {
+    "command": "node --test --test-reporter=tap docs/quality/evidence/2026-09-05-astra-audit.mjs",
+    "exitCode": 1,
+    "tests": 5,
+    "passed": 0,
+    "failed": 5,
+    "skipped": 0,
+    "failureMode": "All five fail their intended behavior assertions; no setup/dependency error.",
+    "sourceSha256": "12adacc61cfa83ac82c70b526f7301b1d5384cad9c96f21d2f76a6fd5b1c28cb",
+    "resultsSha256": "4921e1d1e5a2bbb3a97631a8b88015ea0281854aab859d178c31edd7ae042b28",
+    "diagnostics": [
+      {
+        "lut": "Lumen · 自然风光",
+        "size": 17,
+        "recipeIdentityChars": 175557,
+        "maximumIdentityChars": 16384
+      },
+      {
+        "document": [
+          4000,
+          4000
+        ],
+        "preview": [
+          320,
+          213
+        ],
+        "leftMarginAlpha": 255,
+        "uiFrame": "900x600 ImageFit.Fill"
+      },
+      {
+        "expectedAlpha": 0,
+        "actualPixel": [
+          255,
+          89,
+          89,
+          255
+        ]
+      },
+      {
+        "baseline": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "zeroOpacityAdjustment": [
+          249,
+          249,
+          249,
+          255
+        ],
+        "zeroOpacityParentGroup": [
+          249,
+          249,
+          249,
+          255
+        ]
+      },
+      {
+        "repairOutput": "PNG_RGBA_8888",
+        "assetUri": "/fixture/repair-srgb8.png",
+        "precision": "RGBA_F16",
+        "primaries": "REC2020_D65",
+        "transfer": "SCENE_LINEAR",
+        "verified": true,
+        "sceneAssessmentStillAvailable": true
+      }
+    ]
+  },
+  "productionFilesChanged": false,
+  "harmonyBuildRun": false,
+  "deviceRun": false,
+  "finalRepositoryCheck": {
+    "command": "pnpm check",
+    "exitCode": 0,
+    "architecture": "passed",
+    "documentationLinks": "passed",
+    "workspaceTypechecks": "passed",
+    "existingTestSuites": "all four passed; 1101 passed, 1 PostgreSQL test skipped",
+    "rawLogSha256": "ea0604384468f13709544e57482fccb452eb47ec1985ac40bca8fa6db71de8f1",
+    "gitDiffCheck": "passed"
+  }
+}

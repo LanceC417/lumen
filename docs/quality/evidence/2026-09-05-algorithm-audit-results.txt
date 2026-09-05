@@ -1,0 +1,116 @@
+TAP version 13
+# (node:28790) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: controls: full-coverage equal inputs survive all three production kernels
+ok 1 - controls: full-coverage equal inputs survive all three production kernels
+  ---
+  duration_ms: 25.325084
+  type: 'test'
+  ...
+# Subtest: B01: identical opaque colours remain constant through production panorama warp, masks and blend
+not ok 2 - B01: identical opaque colours remain constant through production panorama warp, masks and blend
+  ---
+  duration_ms: 59.212417
+  type: 'test'
+  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:97:1'
+  failureType: 'testCodeFailure'
+  error: 'constant colour must survive blending; maximum error=55'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:136:10)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# {"expected":[128,128,128,255],"maximumError":55,"worstPixel":{"x":159,"y":127,"rgba":[183,183,183,255]},"row":[{"x":94,"rgba":[128,128,128,255]},{"x":95,"rgba":[128,128,128,255]},{"x":96,"rgba":[124,124,124,255]},{"x":97,"rgba":[126,126,126,255]},{"x":100,"rgba":[129,129,129,255]},{"x":110,"rgba":[129,129,129,255]},{"x":128,"rgba":[128,128,128,255]},{"x":150,"rgba":[130,130,130,255]},{"x":158,"rgba":[131,131,131,255]},{"x":159,"rgba":[131,131,131,255]},{"x":160,"rgba":[128,128,128,255]},{"x":161,"rgba":[128,128,128,255]}]}
+# Subtest: B02: a missing focus sample cannot replace an available opaque sample
+not ok 3 - B02: a missing focus sample cannot replace an available opaque sample
+  ---
+  duration_ms: 4.841958
+  type: 'test'
+  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:139:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    valid uniform data must win over a transparent hole
+    + actual - expected
+
+      [
+    +   0,
+    +   0,
+    +   0,
+    +   0
+    -   128,
+    -   128,
+    -   128,
+    -   255
+      ]
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 128
+    1: 128
+    2: 128
+    3: 255
+  actual:
+    0: 0
+    1: 0
+    2: 0
+    3: 0
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:151:10)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# {"expected":[128,128,128,255],"actual":[0,0,0,0],"intactScore":0.0001,"missingScore":768.0001}
+# Subtest: B03: repeating the same denoise sample distribution across the worker threshold preserves colour
+not ok 4 - B03: repeating the same denoise sample distribution across the worker threshold preserves colour
+  ---
+  duration_ms: 16.676541
+  type: 'test'
+  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:154:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    repeating the same distribution must not change the algorithm when scheduling switches
+    + actual - expected
+
+      [
+    +   27,
+    -   40,
+        100,
+        180,
+        255
+      ]
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 40
+    1: 100
+    2: 180
+    3: 255
+  actual:
+    0: 27
+    1: 100
+    2: 180
+    3: 255
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:170:10)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# {"expected":[40,100,180,255],"outputs":[{"frames":24,"workerCalls":1,"rgba":[27,100,180,255]},{"frames":27,"workerCalls":0,"rgba":[40,100,180,255]}]}
+1..4
+# tests 4
+# suites 0
+# pass 1
+# fail 3
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 210.206917

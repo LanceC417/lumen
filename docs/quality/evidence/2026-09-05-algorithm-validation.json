@@ -1,0 +1,256 @@
+{
+  "date": "2026-09-05",
+  "baseline": "ce32920d645fdc75e41f4d994d528e0283430f64",
+  "scope": "Host production pixel kernels; no ImageKit, Harmony TaskPool, HAP or device acceptance",
+  "command": "node --test --test-reporter=tap docs/quality/evidence/2026-09-05-algorithm-audit.mjs",
+  "exitCode": 1,
+  "counts": {
+    "tests": 4,
+    "pass": 1,
+    "fail": 3,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "failureCodes": [
+    "ERR_ASSERTION",
+    "ERR_ASSERTION",
+    "ERR_ASSERTION"
+  ],
+  "diagnostics": [
+    {
+      "expected": [
+        128,
+        128,
+        128,
+        255
+      ],
+      "maximumError": 55,
+      "worstPixel": {
+        "x": 159,
+        "y": 127,
+        "rgba": [
+          183,
+          183,
+          183,
+          255
+        ]
+      },
+      "row": [
+        {
+          "x": 94,
+          "rgba": [
+            128,
+            128,
+            128,
+            255
+          ]
+        },
+        {
+          "x": 95,
+          "rgba": [
+            128,
+            128,
+            128,
+            255
+          ]
+        },
+        {
+          "x": 96,
+          "rgba": [
+            124,
+            124,
+            124,
+            255
+          ]
+        },
+        {
+          "x": 97,
+          "rgba": [
+            126,
+            126,
+            126,
+            255
+          ]
+        },
+        {
+          "x": 100,
+          "rgba": [
+            129,
+            129,
+            129,
+            255
+          ]
+        },
+        {
+          "x": 110,
+          "rgba": [
+            129,
+            129,
+            129,
+            255
+          ]
+        },
+        {
+          "x": 128,
+          "rgba": [
+            128,
+            128,
+            128,
+            255
+          ]
+        },
+        {
+          "x": 150,
+          "rgba": [
+            130,
+            130,
+            130,
+            255
+          ]
+        },
+        {
+          "x": 158,
+          "rgba": [
+            131,
+            131,
+            131,
+            255
+          ]
+        },
+        {
+          "x": 159,
+          "rgba": [
+            131,
+            131,
+            131,
+            255
+          ]
+        },
+        {
+          "x": 160,
+          "rgba": [
+            128,
+            128,
+            128,
+            255
+          ]
+        },
+        {
+          "x": 161,
+          "rgba": [
+            128,
+            128,
+            128,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "expected": [
+        128,
+        128,
+        128,
+        255
+      ],
+      "actual": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "intactScore": 0.0001,
+      "missingScore": 768.0001
+    },
+    {
+      "expected": [
+        40,
+        100,
+        180,
+        255
+      ],
+      "outputs": [
+        {
+          "frames": 24,
+          "workerCalls": 1,
+          "rgba": [
+            27,
+            100,
+            180,
+            255
+          ]
+        },
+        {
+          "frames": 27,
+          "workerCalls": 0,
+          "rgba": [
+            40,
+            100,
+            180,
+            255
+          ]
+        }
+      ]
+    }
+  ],
+  "sha256": {
+    "2026-09-05-algorithm-audit.mjs": "3fd82a6fc762084f24b58c06cc982ce700e4d988ff8c012c01da1bed9d56e6ff",
+    "2026-09-05-algorithm-audit-results.txt": "320d20352c4070603950ecdea093f6f6db8d8021982c38bc105bb01a54415fcf"
+  },
+  "repositoryChecks": {
+    "status": "passed",
+    "command": "pnpm check",
+    "exitCode": 0,
+    "suites": [
+      {
+        "name": "harmony",
+        "tests": 992,
+        "pass": 992,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0
+      },
+      {
+        "name": "backend",
+        "tests": 53,
+        "pass": 52,
+        "fail": 0,
+        "skipped": 1,
+        "cancelled": 0
+      },
+      {
+        "name": "admin",
+        "tests": 20,
+        "pass": 20,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0
+      },
+      {
+        "name": "tools",
+        "tests": 37,
+        "pass": 37,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0
+      }
+    ],
+    "totalPassed": 1101,
+    "totalSkipped": 1,
+    "skipReason": "Real PostgreSQL concurrency test requires an isolated LUMEN_TEST_POSTGRES_URL",
+    "architecture": "架构守卫通过：检查 442 个源码文件，Index 响应式状态 17 个，Builder 29 个，待迁移顶层断言测试 0 个，未分组测试 0 个。",
+    "documentation": "Documentation links passed: 49 files, 287 local links.",
+    "typecheck": [
+      "packages/shared typecheck: Done",
+      "apps/backend typecheck: Done",
+      "apps/admin typecheck: Done"
+    ],
+    "diffCheck": {
+      "command": "git diff --check",
+      "exitCode": 0
+    },
+    "logSha256": "ca6d8bfe5d52c4fc517dda6a32cab421781d9b6b1992c4d70ded6c08ca0932af"
+  },
+  "recordedAtUtc": "2026-09-05T10:30:41.540Z",
+  "nodeVersion": "v26.3.0"
+}
