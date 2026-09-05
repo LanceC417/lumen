@@ -1,8 +1,6 @@
 // A03/A04 等 F16 执行器用例的共享夹具。审核反例脚本与常规回归组共用同一份，
 // 避免出现第二份夹具实现（见审核报告 C03 的重复内核教训）。
 
-// 独立审计反例：断言目标行为，基线 ce32920 应有 5 项失败。
-// 不加入 pnpm test；后续修复时可把对应反例转入正常回归组。
 // 复用现有加载器执行完整生产类，只替换 Harmony 平台解码、文件系统等边界。
 const base = new URL('../../', import.meta.url);
 const { production, Pipeline, memoryTextDisk } = await import('./data-safety-production.mjs');
