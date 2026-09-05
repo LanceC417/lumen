@@ -98,11 +98,35 @@ export class PanoramaBlendService {
     const topRight = (y0 * width + x1) * 4;
     const bottomLeft = (y1 * width + x0) * 4;
     const bottomRight = (y1 * width + x1) * 4;
-    for (let channel = 0; channel < 4; channel += 1) {
-      const top = source[topLeft + channel] * (1 - fx) + source[topRight + channel] * fx;
-      const bottom = source[bottomLeft + channel] * (1 - fx) + source[bottomRight + channel] * fx;
-      target[channel] = top * (1 - fy) + bottom * fy;
+    // 必须按覆盖率预乘后再插值。原片 footprint 边界的 2×2 邻域会同时包含不透明
+    // 样本和 alpha=0 的域外样本；直接对非预乘 RGB 插值会把隐藏的 0 混进可见颜色，
+    // 使边界像素被压暗后仍以 alpha=255 写入，再经多带融合放大成暗带/过冲亮带。
+    const offsets: number[] = [topLeft, topRight, bottomLeft, bottomRight];
+    const weights: number[] = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
+    let weightedAlpha = 0;
+    let red = 0;
+    let green = 0;
+    let blue = 0;
+    for (let index = 0; index < 4; index += 1) {
+      const alpha = source[offsets[index] + 3] / 255;
+      if (alpha <= 0) continue;
+      const contribution = weights[index] * alpha;
+      weightedAlpha += contribution;
+      red += source[offsets[index]] * contribution;
+      green += source[offsets[index] + 1] * contribution;
+      blue += source[offsets[index] + 2] * contribution;
     }
+    if (weightedAlpha <= 0) {
+      target[0] = 0;
+      target[1] = 0;
+      target[2] = 0;
+      target[3] = 0;
+      return false;
+    }
+    target[0] = red / weightedAlpha;
+    target[1] = green / weightedAlpha;
+    target[2] = blue / weightedAlpha;
+    target[3] = weightedAlpha * 255;
     return target[3] > 0.5;
   }
 

@@ -91,7 +91,8 @@ function renderNodes(layers: F16StructureLayer[], nodes: LayerTreeNode[], width:
       pixels, opacity: layer.opacity, blendMode: layer.blendMode,
       maskCoverage, maskInverted: layer.maskInverted,
       maskDensity: layer.maskDensity,
-      clippingBaseAlpha: !isBackground && layer.clipToBelow === true ? clippingBaseAlpha : undefined
+      clippingBaseAlpha: !isBackground && layer.clipToBelow === true ? clippingBaseAlpha : undefined,
+      clipToBelow: !isBackground && layer.clipToBelow === true
     };
     compositeF16LayerIntoFloat32Reference(target, composite, width, height);
     if (isBackground || layer.clipToBelow !== true) {

@@ -254,9 +254,9 @@ export class EditorCanvasPageViewModel {
     const cropSourceAspect = EditorCanvasPageViewModel.cropSourceAspect(session);
     const cropImageWidth = cropSourceAspect >= 1.5 ? 900 : 600 * cropSourceAspect;
     const cropImageHeight = cropSourceAspect >= 1.5 ? 900 / cropSourceAspect : 600;
-    const warningAspect = Math.max(1, session.document.width) / Math.max(1, session.document.height);
-    const warningFrameWidth = warningAspect >= 1.5 ? 900 : 600 * warningAspect;
-    const warningFrameHeight = warningAspect >= 1.5 ? 900 / warningAspect : 600;
+    const documentAspect = Math.max(1, session.document.width) / Math.max(1, session.document.height);
+    const documentFrameWidth = documentAspect >= 1.5 ? 900 : 600 * documentAspect;
+    const documentFrameHeight = documentAspect >= 1.5 ? 900 / documentAspect : 600;
     return {
       isDarkMode,
       presentations,
@@ -277,10 +277,10 @@ export class EditorCanvasPageViewModel {
       hasImportedAsset: session.document.hasImportedAsset,
       documentWidth: session.document.width,
       documentHeight: session.document.height,
-      warningFrameX: (900 - warningFrameWidth) / 2,
-      warningFrameY: (600 - warningFrameHeight) / 2,
-      warningFrameWidth,
-      warningFrameHeight,
+      documentFrameX: (900 - documentFrameWidth) / 2,
+      documentFrameY: (600 - documentFrameHeight) / 2,
+      documentFrameWidth,
+      documentFrameHeight,
       colorProfile: session.document.colorProfile,
       fitScale,
       centerOffsetX,

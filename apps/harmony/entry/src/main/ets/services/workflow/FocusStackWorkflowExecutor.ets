@@ -287,6 +287,12 @@ export class FocusStackWorkflowExecutor {
     return [255, WorkflowRasterService.byte((1 - local) * 255), 0];
   }
 
+  /**
+   * 清晰度评分必须先确认中心样本被观测到。对齐后的透明缺口不是“更清晰的黑色细节”：
+   * 直接把 alpha=0 的零值与不透明邻居相减会产生极大的梯度/拉普拉斯响应，使缺口
+   * 以最高置信度胜出，最终把真实像素替换成空洞。返回 0 表示该帧在此处没有观测，
+   * 任何有效候选（最小分 0.0001）都能胜过它。
+   */
   static alignedFocusScore(
     pixels: Uint8Array,
     width: number,
@@ -294,13 +300,30 @@ export class FocusStackWorkflowExecutor {
     x: number,
     y: number
   ): number {
-    const left = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, Math.max(0, x - 1), y);
-    const right = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, Math.min(width - 1, x + 1), y);
-    const up = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, x, Math.max(0, y - 1));
-    const down = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, x, Math.min(height - 1, y + 1));
-    const center = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, x, y);
+    if (!FocusStackWorkflowExecutor.alignedCovered(pixels, width, height, x, y)) return 0;
+    const center = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, x, y, 0);
+    // 无效邻居用中心值代入，等价于有效域边界的复制式外推；这样有效域边缘
+    // 不会被当成真实强边缘，而真实纹理边缘仍然正常计分。
+    const left = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, Math.max(0, x - 1), y, center);
+    const right = FocusStackWorkflowExecutor.alignedLuma(
+      pixels, width, height, Math.min(width - 1, x + 1), y, center);
+    const up = FocusStackWorkflowExecutor.alignedLuma(pixels, width, height, x, Math.max(0, y - 1), center);
+    const down = FocusStackWorkflowExecutor.alignedLuma(
+      pixels, width, height, x, Math.min(height - 1, y + 1), center);
     return Math.abs(right - left) + Math.abs(down - up) +
       Math.abs(4 * center - left - right - up - down) * 1.5 + 0.0001;
+  }
+
+  static alignedCovered(
+    pixels: Uint8Array,
+    width: number,
+    height: number,
+    x: number,
+    y: number
+  ): boolean {
+    const clampedX = Math.max(0, Math.min(width - 1, x));
+    const clampedY = Math.max(0, Math.min(height - 1, y));
+    return pixels[(clampedY * width + clampedX) * 4 + 3] > 0;
   }
 
   static alignedLuma(
@@ -308,11 +331,13 @@ export class FocusStackWorkflowExecutor {
     width: number,
     height: number,
     x: number,
-    y: number
+    y: number,
+    fallback: number = 0
   ): number {
     const clampedX = Math.max(0, Math.min(width - 1, x));
     const clampedY = Math.max(0, Math.min(height - 1, y));
     const offset = (clampedY * width + clampedX) * 4;
+    if (pixels[offset + 3] === 0) return fallback;
     return WorkflowRasterService.luma(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
   }
 }

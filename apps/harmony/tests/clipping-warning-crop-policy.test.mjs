@@ -22,10 +22,10 @@ describe('裁切后的直方图与溢出警告', () => {
   });
 
   test('警告图和边框只覆盖有效输出画面，不再铺满逻辑画布', () => {
-    assert.match(canvas, /warningFrameWidth/);
-    assert.match(canvas, /warningFrameHeight/);
-    assert.match(canvas, /warningFrameX/);
-    assert.match(canvas, /warningFrameY/);
+    assert.match(canvas, /documentFrameWidth/);
+    assert.match(canvas, /documentFrameHeight/);
+    assert.match(canvas, /documentFrameX/);
+    assert.match(canvas, /documentFrameY/);
     assert.doesNotMatch(canvas, /shadowClippingWarningUri\)\.width\(900\)\.height\(600\)/);
     assert.doesNotMatch(canvas, /highlightClippingWarningUri\)\.width\(900\)\.height\(600\)/);
   });

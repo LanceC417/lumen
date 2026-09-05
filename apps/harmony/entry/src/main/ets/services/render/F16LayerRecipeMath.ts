@@ -115,8 +115,58 @@ export function compileF16LayerRecipe(layer: F16RecipeLayerSource,
   return nodes;
 }
 
+/**
+ * 配方身份必须有界。直接 JSON 序列化会把整张 3D LUT 的采样数组写进身份：
+ * 17³ 内置 LUT 达到 17 万余字符，远超 tile 缓存文件名的身份长度上限，
+ * 使"接上可选缓存"把本可渲染的配方变成硬失败。这里用固定长度的内容摘要
+ * 代替采样数组，同时保留"LUT 内容变化必定使缓存失效"的合同。
+ */
 export function f16LayerRecipeIdentity(nodes: F16AdjustmentNode[]): string {
-  return `${F16_LAYER_RECIPE_COMPILER_VERSION}|${JSON.stringify(nodes)}`;
+  const identityNodes: object[] = [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index];
+    if (node.kind !== 'CUBE_LUT') {
+      identityNodes.push(node as object);
+      continue;
+    }
+    const lut = node.data;
+    identityNodes.push({
+      kind: 'CUBE_LUT',
+      strength: node.strength,
+      lutTitle: lut.title,
+      lutSize: lut.size,
+      lutDomainMinimum: lut.domainMinimum,
+      lutDomainMaximum: lut.domainMaximum,
+      lutColorSpaceHint: lut.colorSpaceHint,
+      lutSampleCount: lut.data.length,
+      lutDigest: cubeLutContentDigest(lut)
+    });
+  }
+  return `${F16_LAYER_RECIPE_COMPILER_VERSION}|${JSON.stringify(identityNodes)}`;
+}
+
+/**
+ * 覆盖全部采样值的 128-bit FNV-1a 变体摘要。任意一个采样改变都会改变摘要，
+ * 因此缓存仍然必定失效；长度固定，不随 LUT 维度增长。
+ */
+function cubeLutContentDigest(lut: CubeLutMathData): string {
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  let third = 0x85ebca6b;
+  let fourth = 0xc2b2ae35;
+  for (let index = 0; index < lut.data.length; index += 1) {
+    // 采样是 [0,1] 浮点；按 2^24 量化成整数后混合，避免浮点表示差异带来的不稳定。
+    const quantized = Math.round(Math.max(-8, Math.min(8, lut.data[index])) * 16777216) | 0;
+    first = Math.imul(first ^ (quantized & 0xffff), 0x01000193);
+    second = Math.imul(second ^ ((quantized >>> 16) & 0xffff), 0x01000193);
+    third = Math.imul(third ^ (index & 0xffff), 0x01000193);
+    fourth = Math.imul(fourth ^ (quantized ^ index), 0x01000193);
+  }
+  return `${hex32(first)}${hex32(second)}${hex32(third)}${hex32(fourth)}`;
+}
+
+function hex32(value: number): string {
+  return (value >>> 0).toString(16).padStart(8, '0');
 }
 
 function assertMigratedRecipe(recipe: F16LayerRecipeAdjustments): void {

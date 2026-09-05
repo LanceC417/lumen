@@ -15,6 +15,7 @@ import { WorkflowEditableResultMetadata } from '../../models/WorkflowEditableRes
 import { canEditLayerRasterAsset, canReplaceLayerRasterAsset } from './EditorSessionAssetMath';
 import { repairSinglePhotoCanvasPresentation, singlePhotoCanvasRepairLayerId } from './CanvasPresentationRepairMath';
 import { copySelectionDescriptor } from './SelectionDescriptorCopyMath';
+import { applyLayerRasterColorEvidence, LayerRasterColorEvidence } from '../../models/EditorLayerTypes';
 import { isValidSelectionDescriptor } from './SelectionRasterMath';
 import { CubeLutRepositoryService } from './CubeLutRepositoryService';
 import {
@@ -423,11 +424,9 @@ export class EditorSessionService {
     return count;
   }
 
-  /**
-   * 把像素编辑结果挂回原图层。只替换不可变像素引用；变换、调整、蒙版和 RAW 显影配方
-   * 均由 copyLayer 原样保留。尚未显影的 RAW 原片不允许走栅格替换链路。
-   */
-  static replaceLayerRasterAsset(session: EditorSession, layerId: string, assetUri: string): EditorSession {
+  /** 把像素编辑结果挂回原图层：只替换像素引用与色彩证据，其余配方由 copyLayer 保留。 */
+  static replaceLayerRasterAsset(session: EditorSession, layerId: string, assetUri: string,
+    evidence?: LayerRasterColorEvidence): EditorSession {
     const sourceIndex = EditorSessionService.findLayerIndex(session.document.layers, layerId);
     if (sourceIndex < 0) {
       return session;
@@ -441,6 +440,7 @@ export class EditorSessionService {
       const nextLayer = EditorSessionService.copyLayer(layer);
       nextLayer.assetUri = normalizedAssetUri;
       nextLayer.displayAssetUri = undefined;
+      applyLayerRasterColorEvidence(nextLayer, evidence);
       return nextLayer;
     });
     return EditorSessionService.updateLayers(session, nextLayers);

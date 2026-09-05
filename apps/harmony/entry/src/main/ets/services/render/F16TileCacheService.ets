@@ -40,7 +40,14 @@ export class F16TileCacheService {
   static read(context: common.Context, identity: string,
     width: number, height: number): F16TileCacheReadResult {
     let buffer: ArrayBuffer;
-    const path = F16TileCacheService.entryPath(context, identity);
+    // 缓存是可选加速。身份不可缓存（例如超长）时按未命中处理并重算，
+    // 绝不能让文件名校验穿透成渲染失败。
+    let path: string;
+    try {
+      path = F16TileCacheService.entryPath(context, identity);
+    } catch (_identityError) {
+      return { status: 'MISS' };
+    }
     let file: fileIo.File | undefined = undefined;
     try {
       if (!fileIo.accessSync(path)) return { status: 'MISS' };
@@ -72,10 +79,17 @@ export class F16TileCacheService {
 
   static write(context: common.Context, identity: string, width: number, height: number,
     pixels: Uint16Array, cancelSignal?: F16TileCacheCancelSignal): void {
-    const encoded = encodeF16TileCacheEntry(identity, width, height, pixels);
+    let encoded: ArrayBuffer;
+    let finalPath: string;
+    try {
+      encoded = encodeF16TileCacheEntry(identity, width, height, pixels);
+      finalPath = F16TileCacheService.entryPath(context, identity);
+    } catch (_identityError) {
+      // 不可缓存的身份只放弃这次写入；渲染结果已经产生，不受影响。
+      return;
+    }
     F16TileCacheService.assertNotCancelled(cancelSignal);
     const directory = F16TileCacheService.ensureDirectory(context);
-    const finalPath = F16TileCacheService.entryPath(context, identity);
     const temporaryPath = `${finalPath}.part-${util.generateRandomUUID()}`;
     let file: fileIo.File | undefined = undefined;
     let published = false;

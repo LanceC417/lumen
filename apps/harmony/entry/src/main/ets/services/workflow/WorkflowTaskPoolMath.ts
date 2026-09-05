@@ -1,4 +1,11 @@
 import type { AlignmentEstimate } from './MultiScaleAlignmentMath';
+import {
+  averageStripe,
+  extremumStripe,
+  medianStripe,
+  removeMovingObjectsStripe,
+  robustDenoiseStripe
+} from './StackModeMath.ts';
 
 export type WorkflowTaskPoolBlendMethod = 'average' | 'median' | 'maximum' | 'minimum';
 export type WorkflowTaskPoolStackIntent = 'denoise' | 'long-exposure' | 'remove-people' | 'light-trails';
@@ -53,63 +60,27 @@ function requireStripe(samples: Uint8Array[], pixelCount: number, options: Workf
   }
 }
 
+/**
+ * 工作线程只负责分片、进度与取消；统计一律委托 StackModeMath。
+ *
+ * 此处此前保留了一份独立实现，导致同一素材在 24 帧分界两侧得到不同颜色，
+ * 且 alpha=0 的对齐缺口被当作黑色观测（`minimum` 甚至输出全透明空洞）。
+ * 数值实现不得再出现第二份副本；新增混合方式请扩展 StackModeMath。
+ */
 function stackBase(samples: Uint8Array[], output: Uint8Array, pixelCount: number,
   options: WorkflowStackStripeOptions, completedBase: number, totalOperations: number,
   control?: WorkflowTaskPoolComputationControl): number {
-  const values: number[] = [];
-  const rejectionStrength = Math.max(0, Math.min(100, options.outlierRejection));
-  const rejectionThreshold = rejectionStrength === 0 ? 255 : 128 - rejectionStrength * 1.04;
-  const movingThreshold = 64 - Math.max(0, Math.min(100, options.objectSensitivity)) * 0.5;
-  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-    checkpoint(control, completedBase + pixel, totalOperations);
-    const offset = pixel * 4;
-    let moving = false;
-    if (options.intent === 'remove-people') {
-      let minimumLuma = 255;
-      let maximumLuma = 0;
-      for (let frame = 0; frame < samples.length; frame += 1) {
-        const source = samples[frame];
-        const luma = source[offset] * 0.2126 + source[offset + 1] * 0.7152 + source[offset + 2] * 0.0722;
-        minimumLuma = Math.min(minimumLuma, luma);
-        maximumLuma = Math.max(maximumLuma, luma);
-      }
-      moving = maximumLuma - minimumLuma >= movingThreshold;
-    }
-    for (let channel = 0; channel < 4; channel += 1) {
-      values.length = 0;
-      let sum = 0;
-      let minimum = 255;
-      let maximum = 0;
-      for (let frame = 0; frame < samples.length; frame += 1) {
-        const value = samples[frame][offset + channel];
-        values.push(value);
-        sum += value;
-        minimum = Math.min(minimum, value);
-        maximum = Math.max(maximum, value);
-      }
-      if (options.intent === 'denoise') {
-        const center = median(values);
-        let acceptedSum = 0;
-        let acceptedCount = 0;
-        for (let index = 0; index < values.length; index += 1) {
-          if (Math.abs(values[index] - center) <= rejectionThreshold) {
-            acceptedSum += values[index];
-            acceptedCount += 1;
-          }
-        }
-        output[offset + channel] = byte(acceptedCount === 0 ? center : acceptedSum / acceptedCount);
-      } else if (options.intent === 'remove-people') {
-        output[offset + channel] = byte(moving ? median(values) : sum / samples.length);
-      } else if (options.method === 'median') {
-        output[offset + channel] = byte(median(values));
-      } else if (options.method === 'maximum') {
-        output[offset + channel] = maximum;
-      } else if (options.method === 'minimum') {
-        output[offset + channel] = minimum;
-      } else {
-        output[offset + channel] = byte(sum / samples.length);
-      }
-    }
+  checkpoint(control, completedBase, totalOperations, true);
+  if (options.intent === 'denoise') {
+    robustDenoiseStripe(samples, output, pixelCount, options.outlierRejection);
+  } else if (options.intent === 'remove-people') {
+    removeMovingObjectsStripe(samples, output, pixelCount, options.objectSensitivity);
+  } else if (options.method === 'median') {
+    medianStripe(samples, output, pixelCount);
+  } else if (options.method === 'maximum' || options.method === 'minimum') {
+    extremumStripe(samples, output, pixelCount, options.method);
+  } else {
+    averageStripe(samples, output, pixelCount);
   }
   const completed = completedBase + pixelCount;
   checkpoint(control, completed, totalOperations, true);

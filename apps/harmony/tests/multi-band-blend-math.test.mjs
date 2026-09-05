@@ -105,12 +105,41 @@ test('有界取消检查不改变任何像素，且可在卷积中途而非整�
   assert.equal(cancelledAt, 15);
 });
 
-test('线程迁移保持修复前生产内核的固定像素金样', () => {
-  // 金样由修复前生产文件 Git blob a93d3eb 执行同一确定性输入生成，而非由当前内核自证。
+test('同色常量场在有效域金字塔下严格恒等（正确性判据，优先于金样）', () => {
+  // 旧金样只证明“与旧实现相同”，无法证明旧实现正确：修复前该内核在重叠区把
+  // footprint 外的 RGBA 零值当作黑色观测，同色平场也会出现暗带与过冲亮带。
+  // 因此先断言可独立推导的性质，再用金样防未来漂移。
+  const width = 256;
+  const height = 128;
+  const left = new Uint8Array(width * height * 4);
+  const right = new Uint8Array(width * height * 4);
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      if (x < 160) left.set([128, 128, 128, 255], offset);
+      if (x >= 96) right.set([128, 128, 128, 255], offset);
+      mask[y * width + x] = x < 128 ? 255 : 0;
+    }
+  }
+  const blended = blendRgbaMultiBand(left, right, mask, width, height,
+    { levels: 5, maximumPixels: width * height }, { checkpoint() {} });
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    const offset = pixel * 4;
+    if (blended[offset + 3] === 0) continue;
+    for (let channel = 0; channel < 3; channel += 1) {
+      assert.equal(blended[offset + channel], 128,
+        `像素 ${pixel % width},${Math.floor(pixel / width)} 通道 ${channel} 破坏了同色恒等`);
+    }
+  }
+});
+
+test('有效域金字塔内核的固定像素金样', () => {
+  // 金样锁定修复后的内核，防止后续重构静默改变输出；它不替代上面的正确性判据。
   for (const [width, height, digest] of [
-    [1, 1, 'e437062d34ffa8c942caf237e225535fd9c3813cd635244b17f46a2ed671277a'],
-    [97, 53, 'd599d05b19149a3200cc7225183f58f78ff962c04f63d78ae2b08ad38960b570'],
-    [576, 240, '19d2e35f72688d24932bd08808799a84e3b20c2717fa6767e7e63c757aa22be0']
+    [1, 1, 'ee2ea7f19f78d4cfc078cc09cac583e43bd9d205020f8e7c39b0c0930791f897'],
+    [97, 53, '15dc4a6ae2255f1cbd0f3c35e1e982e931bcea12cb9c4989facaae8da41783ae'],
+    [576, 240, 'e8ee0cd52f4ec86c165383c933f4b4e11696466bb95e0e7b939c3e1c23127bd7']
   ]) {
     const left = Uint8Array.from({ length: width * height * 4 }, (_, i) => (i * 17) % 256);
     const right = Uint8Array.from(left, (value) => 255 - value);

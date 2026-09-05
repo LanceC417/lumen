@@ -132,7 +132,7 @@ export class F16CanvasPlatformExecutor {
       const adjustmentNodes = F16CanvasPlatformExecutor.flattenAdjustmentNodes(recipes);
       const tilePlan = createF16TilePlan(production.width, production.height, adjustmentNodes);
       const policy = F16CanvasPlatformExecutor.compileLayerTreeTonePolicy(
-        request.inputReference, recipes
+        request.inputReference, recipes, request.visibleLayers
       );
       const output = F16CanvasPlatformExecutor.allocateOutput(production.width, production.height);
       const runtimes = F16CanvasPlatformExecutor.createPixelRuntimes(
@@ -459,11 +459,26 @@ export class F16CanvasPlatformExecutor {
 
   /** 像素层是并行合成关系，不能把各层配方误当成一条串行节点链来估计 display 肩部。 */
   private static compileLayerTreeTonePolicy(reference: DocumentColorInputReference,
-    recipes: RecipeRuntime[]): FiniteOutputTonePolicy {
+    recipes: RecipeRuntime[], allLayers?: EditorLayer[]): FiniteOutputTonePolicy {
     if (reference === 'SCENE_REFERRED') return { reference, recipePeakGain: 1 };
     let pixelPeak = 1;
     const adjustments: F16AdjustmentNode[] = [];
+    // 祖先组不出现在 recipes 里（组本身没有配方），必须用图层表解析 parentGroupId，
+    // 否则零不透明度的父组会被当作“找不到父层”而放行。隐藏的组已在上游被过滤，
+    // 其子层同样不会进入 recipes，因此这里只需覆盖“可见但不透明度为 0”的组。
+    const byId = new Map<string, EditorLayer>();
+    if (allLayers !== undefined) {
+      for (let index = 0; index < allLayers.length; index += 1) {
+        byId.set(allLayers[index].id, allLayers[index]);
+      }
+    }
     for (let index = 0; index < recipes.length; index += 1) {
+      byId.set(recipes[index].layer.id, recipes[index].layer);
+    }
+    for (let index = 0; index < recipes.length; index += 1) {
+      // 不参与合成的图层不能影响全帧高光肩部：不透明度为 0、被隐藏，或位于
+      // 零不透明度/隐藏的祖先组内时，其配方对输出像素的贡献严格为 0。
+      if (!F16CanvasPlatformExecutor.contributesToOutput(recipes[index].layer, byId)) continue;
       if (recipes[index].layer.type === ADJUSTMENT_LAYER_TYPE) {
         adjustments.push(...recipes[index].nodes);
       } else {
@@ -477,6 +492,21 @@ export class F16CanvasPlatformExecutor {
       throw new Error('F16 图层树输出配方峰值无法表示');
     }
     return { reference, recipePeakGain };
+  }
+
+  /** 沿 parentGroupId 向上判断有效贡献；缺失父组的旧工程等价于根图层。 */
+  private static contributesToOutput(layer: EditorLayer, byId: Map<string, EditorLayer>): boolean {
+    let current: EditorLayer | undefined = layer;
+    let depth = 0;
+    while (current !== undefined && depth <= 64) {
+      if (current.visible === false) return false;
+      if (Number.isFinite(current.opacity) && current.opacity <= 0) return false;
+      const parentId = current.parentGroupId;
+      if (parentId === undefined || parentId === '') return true;
+      current = byId.get(parentId);
+      depth += 1;
+    }
+    return true;
   }
 
   private static findRecipe(recipes: RecipeRuntime[], layerId: string): RecipeRuntime | undefined {

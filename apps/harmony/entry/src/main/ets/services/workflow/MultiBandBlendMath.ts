@@ -65,6 +65,9 @@ export function estimateMultiBandBlendPeakBytes(width: number, height: number, l
   return width * height * 9 + pyramidPixels * 84;
 }
 
+/** 低于该有效度的重建像素没有可信颜色；反预乘会把环带噪声放大成彩色斑点。 */
+const MINIMUM_VALID_COVERAGE: number = 1 / 255;
+
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.max(minimum, Math.min(maximum, value));
 }
@@ -79,9 +82,16 @@ function toFloatRgba(source: Uint8Array, width: number, height: number,
     throw new RangeError('Multi-band RGBA dimensions are invalid');
   }
   const pixels = new Float32Array(source.length);
-  for (let index = 0; index < source.length; index += 1) {
+  // 金字塔必须在“颜色×有效度”的预乘域里建立。原片 footprint 之外的 RGBA 全零不是
+  // 一个黑色观测，而是没有观测；直接对非预乘 RGB 做高斯/拉普拉斯会把黑色卷进
+  // 重叠区，产生同色平场也无法保持的暗带与过冲亮带，且最终只改 alpha 无法撤销。
+  for (let index = 0; index < source.length; index += 4) {
     if (index % 4096 === 0) checkCancellation(control);
-    pixels[index] = source[index] / 255;
+    const alpha = source[index + 3] / 255;
+    pixels[index] = source[index] / 255 * alpha;
+    pixels[index + 1] = source[index + 1] / 255 * alpha;
+    pixels[index + 2] = source[index + 2] / 255 * alpha;
+    pixels[index + 3] = alpha;
   }
   return { pixels, width, height, channels: 4 };
 }
@@ -236,9 +246,22 @@ export function blendRgbaMultiBand(left: Uint8Array, right: Uint8Array, mask: Ui
     laplacianPyramid(leftGaussian, control), laplacianPyramid(rightGaussian, control), maskGaussian, control
   ), control);
   const output = new Uint8Array(width * height * 4);
-  for (let index = 0; index < output.length; index += 1) {
+  // 重建结果仍是预乘域；在这里一次性反预乘回非预乘 RGBA。有效度过低的位置没有
+  // 可信颜色，直接写透明，不放大拉普拉斯环带噪声。
+  for (let index = 0; index < output.length; index += 4) {
     if (index % 4096 === 0) checkCancellation(control);
-    output[index] = Math.round(clamp(reconstructed.pixels[index], 0, 1) * 255);
+    const alpha = clamp(reconstructed.pixels[index + 3], 0, 1);
+    if (alpha <= MINIMUM_VALID_COVERAGE) {
+      output[index] = 0;
+      output[index + 1] = 0;
+      output[index + 2] = 0;
+      output[index + 3] = 0;
+      continue;
+    }
+    output[index] = Math.round(clamp(reconstructed.pixels[index] / alpha, 0, 1) * 255);
+    output[index + 1] = Math.round(clamp(reconstructed.pixels[index + 1] / alpha, 0, 1) * 255);
+    output[index + 2] = Math.round(clamp(reconstructed.pixels[index + 2] / alpha, 0, 1) * 255);
+    output[index + 3] = Math.round(alpha * 255);
   }
   checkCancellation(control);
   return output;

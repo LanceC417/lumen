@@ -22,6 +22,9 @@ export interface F16CompositeLayerTile {
   maskDensity?: number;
   /** 直通 alpha 的单通道 F16 tile；用于 clip-to-below，不重新采样坐标。 */
   clippingBaseAlpha?: Uint16Array | Float32Array;
+  /** 是否开启剪贴。必须与 clippingBaseAlpha 分开表达：未开启剪贴的覆盖率是 1，
+   *  开启剪贴但基底缺失（例如基底被隐藏）的覆盖率是 0，二者不能都用 undefined。 */
+  clipToBelow?: boolean;
 }
 
 export interface F16Float32CompositeLayerTile {
@@ -32,6 +35,7 @@ export interface F16Float32CompositeLayerTile {
   maskInverted?: boolean;
   maskDensity?: number;
   clippingBaseAlpha?: Uint16Array | Float32Array;
+  clipToBelow?: boolean;
 }
 
 /**
@@ -150,7 +154,7 @@ function compositeF16LayerInto(target: Float32Array, layer: F16CompositeLayerTil
       throw new Error('F16 图层 alpha 必须位于 0...1');
     }
     const sourceAlpha = storedAlpha * layer.opacity * resolveCoverage(layer, pixel) *
-      resolveClipping(layer.clippingBaseAlpha, pixel);
+      resolveClipping(layer.clippingBaseAlpha, pixel, layer.clipToBelow === true);
     if (sourceAlpha <= 0) continue;
     const sourceRed = finiteComponent(layer.pixels[offset]);
     const sourceGreen = finiteComponent(layer.pixels[offset + 1]);
@@ -184,7 +188,7 @@ function compositeFloat32LayerInto(target: Float32Array, layer: F16Float32Compos
     const offset = pixel * 4;
     const storedAlpha = layer.pixels[offset + 3];
     const sourceAlpha = storedAlpha * layer.opacity * resolveCoverage(layer, pixel) *
-      resolveClipping(layer.clippingBaseAlpha, pixel);
+      resolveClipping(layer.clippingBaseAlpha, pixel, layer.clipToBelow === true);
     if (sourceAlpha <= 0) continue;
     compositeDecodedPixel(target, offset, layer.pixels[offset], layer.pixels[offset + 1],
       layer.pixels[offset + 2], sourceAlpha, layer.blendMode, blended, workspace);
@@ -236,8 +240,10 @@ function resolveCoverage(layer: { maskCoverage?: Uint8Array; maskInverted?: bool
   return 1 - (1 - oriented) * density;
 }
 
-function resolveClipping(alpha: Uint16Array | Float32Array | undefined, pixel: number): number {
-  if (alpha === undefined) return 1;
+function resolveClipping(alpha: Uint16Array | Float32Array | undefined, pixel: number,
+  clipToBelow: boolean = false): number {
+  // 基底被隐藏或不存在时，剪贴图层的可见范围是空集，不是"不剪贴"。
+  if (alpha === undefined) return clipToBelow ? 0 : 1;
   const value = alpha instanceof Uint16Array ? halfToFloat(alpha[pixel]) : alpha[pixel];
   if (!Number.isFinite(value) || value < 0 || value > 1) {
     throw new Error('F16 图层剪贴基线 alpha 必须位于 0...1');

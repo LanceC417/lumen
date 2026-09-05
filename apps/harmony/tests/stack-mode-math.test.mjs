@@ -53,8 +53,10 @@ test('stack mode math 模块行为保持稳定', () => {
     new Uint8Array([20, 20, 20, 32]),
     new Uint8Array([210, 210, 210, 255])
   ], partialMoving, 1, 100);
-  assert.deepEqual(Array.from(partialMoving), [210, 210, 210, 144],
-    '部分透明的运动样本不能压过完整覆盖样本');
+  // 堆栈结果的 alpha 表示“是否被观测到”，不是覆盖率均值。此前写 144 会让下游
+  // normalizeAlphaStripe 按 255/144 反预乘，把已经非预乘的 210 二次放大到 255。
+  assert.deepEqual(Array.from(partialMoving), [210, 210, 210, 255],
+    '部分透明的运动样本不能压过完整覆盖样本，且不得留下会被二次反预乘的部分 alpha');
 
   const empty = new Uint8Array(4);
   robustDenoiseStripe([new Uint8Array(4), new Uint8Array(4)], empty, 1, 50);

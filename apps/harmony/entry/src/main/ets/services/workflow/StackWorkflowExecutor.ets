@@ -41,10 +41,12 @@ import {
 } from './WorkflowStripeMath';
 import {
   applyLongExposureSmoothing,
+  medianStripe,
   removeMovingObjectsStripe,
   repairTrailGapsStripe,
   robustDenoiseStripe,
-  StackModeOptions
+  StackModeOptions,
+  StackStreamingAccumulator
 } from './StackModeMath';
 import {
   createSkyMaskCoverage,
@@ -465,54 +467,19 @@ export class StackWorkflowExecutor {
           }
         } else {
           output = new Uint8Array(pixelCount * 4);
-          const counts = new Uint16Array(pixelCount);
-          const sums = method === 'average' ? new Float32Array(pixelCount * 4) : undefined;
+          // 逐帧累积同样必须排除 alpha=0 的对齐缺口：缺失观测不是一个黑色样本，
+          // 否则 minimum 会把整像素压成透明空洞，average 会被零值拉暗。
+          const accumulator = new StackStreamingAccumulator(pixelCount, method);
           let referenceStripe: Uint8Array | undefined = undefined;
-          if (method === 'minimum') {
-            output.fill(255);
-          }
           for (let frameIndex = 0; frameIndex < stores.length; frameIndex += 1) {
             const sample = WorkflowExecutionRuntimeService.readRawRows(stores[frameIndex], readStartRow, readRowCount);
             if (frameIndex === referenceIndex) {
               referenceStripe = sample;
             }
-            for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-              const offset = pixel * 4;
-              if (sums !== undefined) {
-                sums[offset] += sample[offset];
-                sums[offset + 1] += sample[offset + 1];
-                sums[offset + 2] += sample[offset + 2];
-                sums[offset + 3] += sample[offset + 3];
-              } else if (counts[pixel] === 0) {
-                output[offset] = sample[offset];
-                output[offset + 1] = sample[offset + 1];
-                output[offset + 2] = sample[offset + 2];
-                output[offset + 3] = sample[offset + 3];
-              } else if (method === 'maximum') {
-                output[offset] = Math.max(output[offset], sample[offset]);
-                output[offset + 1] = Math.max(output[offset + 1], sample[offset + 1]);
-                output[offset + 2] = Math.max(output[offset + 2], sample[offset + 2]);
-                output[offset + 3] = Math.max(output[offset + 3], sample[offset + 3]);
-              } else {
-                output[offset] = Math.min(output[offset], sample[offset]);
-                output[offset + 1] = Math.min(output[offset + 1], sample[offset + 1]);
-                output[offset + 2] = Math.min(output[offset + 2], sample[offset + 2]);
-                output[offset + 3] = Math.min(output[offset + 3], sample[offset + 3]);
-              }
-              counts[pixel] += 1;
-            }
+            accumulator.accept(sample);
             await WorkflowExecutionRuntimeService.cooperate(context, envelope.job.jobId, state.outputDirectory);
           }
-          if (sums !== undefined) {
-            for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-              const count = Math.max(1, counts[pixel]);
-              const offset = pixel * 4;
-              output[offset] = WorkflowRasterService.byte(sums[offset] / count);
-              output[offset + 1] = WorkflowRasterService.byte(sums[offset + 1] / count);
-              output[offset + 2] = WorkflowRasterService.byte(sums[offset + 2] / count);
-              output[offset + 3] = WorkflowRasterService.byte(sums[offset + 3] / count);
-            }
-          }
+          accumulator.finish(output);
           if (intent === 'long-exposure' && referenceStripe !== undefined) {
             applyLongExposureSmoothing(output, referenceStripe, options.motionSmoothing);
           } else if (intent === 'light-trails') {
@@ -591,18 +558,8 @@ export class StackWorkflowExecutor {
     }
   }
 
+  /** 中值同样只能统计有效样本；实现委托 StackModeMath，避免出现第二份数值副本。 */
   static medianStripe(samples: Uint8Array[], output: Uint8Array, pixelCount: number): void {
-    const values: number[] = [];
-    for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-      const offset = pixel * 4;
-      for (let channel = 0; channel < 4; channel += 1) {
-        values.length = 0;
-        for (let frameIndex = 0; frameIndex < samples.length; frameIndex += 1) {
-          values.push(samples[frameIndex][offset + channel]);
-        }
-        WorkflowRasterService.insertionSort(values);
-        output[offset + channel] = WorkflowRasterService.median(values);
-      }
-    }
+    medianStripe(samples, output, pixelCount);
   }
 }

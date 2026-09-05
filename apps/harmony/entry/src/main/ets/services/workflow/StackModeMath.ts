@@ -26,10 +26,13 @@ function sortedChannel(samples: Uint8Array[], offset: number, channel: number): 
   return values;
 }
 
+/**
+ * 堆栈结果的 alpha 表示“该像素是否被任何一帧观测到”，不是覆盖率平均值。
+ * RGB 已经是非预乘的有效域统计，因此这里必须直接给出 0/255，
+ * 否则下游 normalizeAlphaStripe 的反预乘会对同一份数据二次放大。
+ */
 function visibleAlpha(samples: Uint8Array[], offset: number): number {
-  let sum = 0;
-  for (let index = 0; index < samples.length; index += 1) sum += samples[index][offset + 3];
-  return byte(sum / Math.max(1, samples.length));
+  return samples.length > 0 ? 255 : 0;
 }
 
 function alphaWeightedMean(samples: Uint8Array[], offset: number, channel: number,
@@ -128,6 +131,135 @@ export function removeMovingObjectsStripe(
       }
     }
     output[offset + 3] = visibleAlpha(visible, offset);
+  }
+}
+
+export type StackExtremumMode = 'maximum' | 'minimum';
+
+/**
+ * 以下四个统计与降噪/去人共用同一套有效域规则：alpha=0 的样本是“该帧没有观测”，
+ * 不是一个亮度为 0 的黑色观测。工作线程与大序列执行器必须调用这里，不得各自实现。
+ */
+export function medianStripe(
+  samples: Uint8Array[], output: Uint8Array, pixelCount: number
+): void {
+  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
+    const offset = pixel * 4;
+    const visible = visibleSamples(samples, offset);
+    if (visible.length === 0) {
+      writeEmpty(output, offset);
+      continue;
+    }
+    for (let channel = 0; channel < 3; channel += 1) {
+      output[offset + channel] = byte(alphaAwareMedian(visible, offset, channel));
+    }
+    output[offset + 3] = visibleAlpha(visible, offset);
+  }
+}
+
+export function extremumStripe(
+  samples: Uint8Array[], output: Uint8Array, pixelCount: number, mode: StackExtremumMode
+): void {
+  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
+    const offset = pixel * 4;
+    const visible = visibleSamples(samples, offset);
+    if (visible.length === 0) {
+      writeEmpty(output, offset);
+      continue;
+    }
+    for (let channel = 0; channel < 3; channel += 1) {
+      let result = visible[0][offset + channel];
+      for (let index = 1; index < visible.length; index += 1) {
+        const value = visible[index][offset + channel];
+        result = mode === 'maximum' ? Math.max(result, value) : Math.min(result, value);
+      }
+      output[offset + channel] = byte(result);
+    }
+    output[offset + 3] = visibleAlpha(visible, offset);
+  }
+}
+
+export function averageStripe(
+  samples: Uint8Array[], output: Uint8Array, pixelCount: number
+): void {
+  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
+    const offset = pixel * 4;
+    const visible = visibleSamples(samples, offset);
+    if (visible.length === 0) {
+      writeEmpty(output, offset);
+      continue;
+    }
+    for (let channel = 0; channel < 3; channel += 1) {
+      output[offset + channel] = byte(alphaWeightedMean(visible, offset, channel));
+    }
+    output[offset + 3] = visibleAlpha(visible, offset);
+  }
+}
+
+function writeEmpty(output: Uint8Array, offset: number): void {
+  output[offset] = 0;
+  output[offset + 1] = 0;
+  output[offset + 2] = 0;
+  output[offset + 3] = 0;
+}
+
+/** 大序列逐帧累积用的有效域累加器；语义与 stripe 版本一致，但不持有全部帧。 */
+export class StackStreamingAccumulator {
+  private readonly mode: string;
+  private readonly sums: Float32Array | undefined;
+  private readonly values: Uint8Array;
+  private readonly visible: Uint16Array;
+  private readonly alphaSum: Float32Array;
+  private readonly pixelCount: number;
+
+  constructor(pixelCount: number, mode: string) {
+    this.pixelCount = pixelCount;
+    this.mode = mode;
+    this.values = new Uint8Array(pixelCount * 4);
+    this.visible = new Uint16Array(pixelCount);
+    this.alphaSum = new Float32Array(pixelCount);
+    this.sums = mode === 'average' ? new Float32Array(pixelCount * 3) : undefined;
+  }
+
+  accept(sample: Uint8Array): void {
+    for (let pixel = 0; pixel < this.pixelCount; pixel += 1) {
+      const offset = pixel * 4;
+      const alpha = sample[offset + 3];
+      if (alpha === 0) continue;
+      this.alphaSum[pixel] += alpha;
+      const seen = this.visible[pixel];
+      this.visible[pixel] = seen + 1;
+      for (let channel = 0; channel < 3; channel += 1) {
+        const value = sample[offset + channel];
+        if (this.sums !== undefined) {
+          this.sums[pixel * 3 + channel] += value * alpha;
+        } else if (seen === 0) {
+          this.values[offset + channel] = value;
+        } else if (this.mode === 'maximum') {
+          this.values[offset + channel] = Math.max(this.values[offset + channel], value);
+        } else {
+          this.values[offset + channel] = Math.min(this.values[offset + channel], value);
+        }
+      }
+    }
+  }
+
+  finish(output: Uint8Array): void {
+    for (let pixel = 0; pixel < this.pixelCount; pixel += 1) {
+      const offset = pixel * 4;
+      const seen = this.visible[pixel];
+      if (seen === 0) {
+        writeEmpty(output, offset);
+        continue;
+      }
+      const alphaTotal = this.alphaSum[pixel];
+      for (let channel = 0; channel < 3; channel += 1) {
+        output[offset + channel] = this.sums === undefined
+          ? this.values[offset + channel]
+          : byte(alphaTotal <= 0 ? 0 : this.sums[pixel * 3 + channel] / alphaTotal);
+      }
+      output[offset + 3] = 255;
+    }
   }
 }
 

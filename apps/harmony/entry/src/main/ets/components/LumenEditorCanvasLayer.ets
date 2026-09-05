@@ -468,10 +468,10 @@ export interface LumenEditorCanvasSurfaceState {
   hasImportedAsset: boolean;
   documentWidth: number;
   documentHeight: number;
-  warningFrameX: number;
-  warningFrameY: number;
-  warningFrameWidth: number;
-  warningFrameHeight: number;
+  documentFrameX: number;
+  documentFrameY: number;
+  documentFrameWidth: number;
+  documentFrameHeight: number;
   colorProfile: string;
   fitScale: number;
   centerOffsetX: number;
@@ -797,12 +797,19 @@ export struct LumenEditorCanvasSurface {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack() {
         if (this.state.hasTransparentContent) {
-          Image($r('app.media.lumen_checkerboard')).width(900).height(600).objectFit(ImageFit.Fill)
-            .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
+          // 棋盘格与合成结果共用同一份文档矩形；铺满 900×600 会让非 3:2 文档的
+          // 信箱留白也显示为“透明内容”。
+          Image($r('app.media.lumen_checkerboard'))
+            .width(this.state.documentFrameWidth).height(this.state.documentFrameHeight)
+            .objectFit(ImageFit.Fill).syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
+            .position({ x: this.state.documentFrameX, y: this.state.documentFrameY })
         }
         if (this.state.showCompositePreview) {
+          // 合成栅格已按文档比例编码，这里只做等比放置，不再拉伸到 3:2 工作区。
           Image(this.state.compositePreviewUri)
-            .width(900).height(600).objectFit(ImageFit.Fill).syncLoad(true)
+            .width(this.state.documentFrameWidth).height(this.state.documentFrameHeight)
+            .objectFit(ImageFit.Fill).syncLoad(true)
+            .position({ x: this.state.documentFrameX, y: this.state.documentFrameY })
 
           if (this.state.compositePreviewStale) {
             Row({ space: 6 }) {
@@ -850,20 +857,20 @@ export struct LumenEditorCanvasSurface {
         if (this.state.showShadowClippingWarning || this.state.showHighlightClippingWarning) {
           if (this.state.showShadowClippingWarning && this.state.shadowClippingWarningUri !== '') {
             Image(this.state.shadowClippingWarningUri)
-              .width(this.state.warningFrameWidth).height(this.state.warningFrameHeight).objectFit(ImageFit.Fill)
-              .position({ x: this.state.warningFrameX, y: this.state.warningFrameY })
+              .width(this.state.documentFrameWidth).height(this.state.documentFrameHeight).objectFit(ImageFit.Fill)
+              .position({ x: this.state.documentFrameX, y: this.state.documentFrameY })
               .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
           }
           if (this.state.showHighlightClippingWarning && this.state.highlightClippingWarningUri !== '') {
             Image(this.state.highlightClippingWarningUri)
-              .width(this.state.warningFrameWidth).height(this.state.warningFrameHeight).objectFit(ImageFit.Fill)
-              .position({ x: this.state.warningFrameX, y: this.state.warningFrameY })
+              .width(this.state.documentFrameWidth).height(this.state.documentFrameHeight).objectFit(ImageFit.Fill)
+              .position({ x: this.state.documentFrameX, y: this.state.documentFrameY })
               .syncLoad(true).hitTestBehavior(HitTestMode.Transparent)
           }
-          Column().width(this.state.warningFrameWidth).height(this.state.warningFrameHeight).border({
+          Column().width(this.state.documentFrameWidth).height(this.state.documentFrameHeight).border({
             width: 3,
             color: this.state.showHighlightClippingWarning ? '#FFE14B5A' : '#FF4A8FDF'
-          }).position({ x: this.state.warningFrameX, y: this.state.warningFrameY })
+          }).position({ x: this.state.documentFrameX, y: this.state.documentFrameY })
             .hitTestBehavior(HitTestMode.Transparent)
           Column({ space: 6 }) {
             if (this.state.showHighlightClippingWarning) {

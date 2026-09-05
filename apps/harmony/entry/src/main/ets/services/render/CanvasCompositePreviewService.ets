@@ -5,6 +5,8 @@ import { CanvasExportService } from './CanvasExportService';
 
 const PREVIEW_DIRECTORY_NAME: string = 'lumen-canvas-previews';
 const PNG_SIGNATURE: number[] = [137, 80, 78, 71, 13, 10, 26, 10];
+// 逻辑编辑工作区的比例；只在文档尺寸缺失或非法时作为回落，不再作为编码比例。
+const LOGICAL_CANVAS_ASPECT: number = 1.5;
 
 export interface CanvasCompositePreviewToken {
   version: number;
@@ -54,16 +56,31 @@ export class CanvasCompositePreviewService {
     token.cancelled = true;
   }
 
+  /** 文档比例是展示与编码共用的唯一事实；缺失或异常尺寸回落到逻辑工作区 3:2。 */
+  private static documentAspect(session: EditorSession): number {
+    if (session === undefined || session.document === undefined) return LOGICAL_CANVAS_ASPECT;
+    const width = session.document.width;
+    const height = session.document.height;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return LOGICAL_CANVAS_ASPECT;
+    }
+    return Math.max(0.05, Math.min(20, width / height));
+  }
+
   static async render(
     context: common.Context,
     session: EditorSession,
     targetWidth: number,
     token: CanvasCompositePreviewToken
   ): Promise<CanvasCompositePreviewResult> {
-    const width = Math.max(320, Math.min(1600, Math.round(targetWidth)));
-    // 编辑工作区的逻辑画布固定为 3:2；导出器会按文档比例在其中计算 documentRect，
-    // 因此这里也保持 3:2，避免非 3:2 素材在编辑预览中被二次拉伸。
-    const height = Math.max(1, Math.round(width * 2 / 3));
+    const requestedWidth = Math.max(320, Math.min(1600, Math.round(targetWidth)));
+    // 合成栅格必须使用文档真实宽高比。导出器的 documentRect 只是采样范围，不会在
+    // 输出缓冲里补信箱留白；此前固定 2:3 会把方图和竖幅直接压成 3:2。信箱留白由
+    // 展示层按同一份文档矩形放置，编码结果保持“一个文档像素对一个预览像素”。
+    const aspect = CanvasCompositePreviewService.documentAspect(session);
+    const width = aspect >= 1 ? requestedWidth : Math.max(1, Math.round(requestedWidth * aspect));
+    const height = aspect >= 1
+      ? Math.max(1, Math.round(requestedWidth / aspect)) : requestedWidth;
     const requestId = token.requestId;
     const directory = CanvasCompositePreviewService.directory(context);
     const baseName = `canvas-v${token.version}-${Date.now()}-${requestId}`;
