@@ -250,17 +250,20 @@ export function blendRgbaMultiBand(left: Uint8Array, right: Uint8Array, mask: Ui
   // 可信颜色，直接写透明，不放大拉普拉斯环带噪声。
   for (let index = 0; index < output.length; index += 4) {
     if (index % 4096 === 0) checkCancellation(control);
-    const alpha = clamp(reconstructed.pixels[index + 3], 0, 1);
-    if (alpha <= MINIMUM_VALID_COVERAGE) {
+    // 反预乘必须用未截断的重建覆盖率。拉普拉斯重建可能让覆盖率略超过 1；
+    // 先截到 1 再拿它做分母会把颜色按 1/coverage 放大，同色平场因此出现过冲亮带。
+    const coverage = reconstructed.pixels[index + 3];
+    const alpha = clamp(coverage, 0, 1);
+    if (!Number.isFinite(coverage) || coverage <= MINIMUM_VALID_COVERAGE) {
       output[index] = 0;
       output[index + 1] = 0;
       output[index + 2] = 0;
       output[index + 3] = 0;
       continue;
     }
-    output[index] = Math.round(clamp(reconstructed.pixels[index] / alpha, 0, 1) * 255);
-    output[index + 1] = Math.round(clamp(reconstructed.pixels[index + 1] / alpha, 0, 1) * 255);
-    output[index + 2] = Math.round(clamp(reconstructed.pixels[index + 2] / alpha, 0, 1) * 255);
+    output[index] = Math.round(clamp(reconstructed.pixels[index] / coverage, 0, 1) * 255);
+    output[index + 1] = Math.round(clamp(reconstructed.pixels[index + 1] / coverage, 0, 1) * 255);
+    output[index + 2] = Math.round(clamp(reconstructed.pixels[index + 2] / coverage, 0, 1) * 255);
     output[index + 3] = Math.round(alpha * 255);
   }
   checkCancellation(control);

@@ -31,6 +31,25 @@ describe('2026-09-05 审核修复回归', () => {
     ).length <= F16_TILE_CACHE_MAXIMUM_IDENTITY_CHARS);
   });
 
+  test('A01：摘要必须覆盖解析器允许的完整 -16…16 采样范围，不得截断后碰撞', () => {
+    // CubeLutMath 允许 -16…16。摘要若先钳制到某个更窄区间，全 9 与全 10 这类
+    // 合法且不同的 LUT 会得到同一缓存身份，从而复用彼此的预览/导出像素。
+    const uniform = (value) => ({
+      title: 'uniform', size: 2, domainMinimum: [0, 0, 0], domainMaximum: [1, 1, 1],
+      colorSpaceHint: 'sRGB', data: Array.from({ length: 2 * 2 * 2 * 3 }, () => value)
+    });
+    const identities = new Set();
+    for (const value of [-16, -12, -10, -9, -8, -0.5, 0, 0.5, 8, 9, 10, 12, 16]) {
+      identities.add(f16LayerRecipeIdentity([{ kind: 'CUBE_LUT', data: uniform(value), strength: 1 }]));
+    }
+    assert.equal(identities.size, 13, '合法采样值范围内出现了缓存身份碰撞');
+    // 极小差异同样必须区分，避免量化步长再次引入碰撞。
+    assert.notEqual(
+      f16LayerRecipeIdentity([{ kind: 'CUBE_LUT', data: uniform(9), strength: 1 }]),
+      f16LayerRecipeIdentity([{ kind: 'CUBE_LUT', data: uniform(9 + 1e-9), strength: 1 }])
+    );
+  });
+
   test('A02：合成预览栅格按文档真实比例编码，不再压成固定 3:2', async () => {
     const requests = [];
     const disk = memoryTextDisk();

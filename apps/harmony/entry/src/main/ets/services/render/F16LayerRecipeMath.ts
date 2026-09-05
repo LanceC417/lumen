@@ -154,13 +154,24 @@ function cubeLutContentDigest(lut: CubeLutMathData): string {
   let second = 0x9e3779b9;
   let third = 0x85ebca6b;
   let fourth = 0xc2b2ae35;
+  // 直接混合 IEEE 754 双精度位模式，不做任何钳制或量化。解析器允许 -16…16 的
+  // 采样范围，任何截断都会让合法且不同的 LUT（例如全 9 与全 10）得到相同摘要，
+  // 从而复用彼此的 tile 缓存并返回错误画面。
+  const bitsBuffer = new ArrayBuffer(8);
+  const bitsFloat = new Float64Array(bitsBuffer);
+  const bitsWords = new Uint32Array(bitsBuffer);
   for (let index = 0; index < lut.data.length; index += 1) {
-    // 采样是 [0,1] 浮点；按 2^24 量化成整数后混合，避免浮点表示差异带来的不稳定。
-    const quantized = Math.round(Math.max(-8, Math.min(8, lut.data[index])) * 16777216) | 0;
-    first = Math.imul(first ^ (quantized & 0xffff), 0x01000193);
-    second = Math.imul(second ^ ((quantized >>> 16) & 0xffff), 0x01000193);
-    third = Math.imul(third ^ (index & 0xffff), 0x01000193);
-    fourth = Math.imul(fourth ^ (quantized ^ index), 0x01000193);
+    const value = lut.data[index];
+    bitsFloat[0] = Number.isFinite(value) ? value : 0;
+    const low = bitsWords[0];
+    const high = bitsWords[1];
+    first = Math.imul(first ^ (low & 0xffff), 0x01000193);
+    second = Math.imul(second ^ (low >>> 16), 0x01000193);
+    third = Math.imul(third ^ (high & 0xffff), 0x01000193);
+    fourth = Math.imul(fourth ^ ((high >>> 16) ^ index), 0x01000193);
+    // 交叉一次，避免同一通道的位模式差异被固定分配到同一个累加器。
+    first = Math.imul(first ^ high, 0x01000193);
+    third = Math.imul(third ^ low, 0x01000193);
   }
   return `${hex32(first)}${hex32(second)}${hex32(third)}${hex32(fourth)}`;
 }
