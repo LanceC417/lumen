@@ -49,11 +49,13 @@ const lanes = [
   {
     id: 'tools-libraries', includes: [
       'tools/lib/harmony-warnings.mjs', 'tools/lib/workflow-regression.mjs',
-      'tools/lib/image-quality.mjs', 'tools/lib/png-rgba.mjs', 'tools/lib/device-smoke.mjs'
+      'tools/lib/image-quality.mjs', 'tools/lib/png-rgba.mjs', 'tools/lib/device-smoke.mjs',
+      'tools/lib/numerical-kernel-architecture.mjs'
     ], tests: [...filesIn('tools/tests', '.test.mjs'),
       'apps/harmony/tests/workflow-regression-gate.test.mjs'], thresholds: [60, 55, 70], expected: [
       'tools/lib/harmony-warnings.mjs', 'tools/lib/workflow-regression.mjs',
-      'tools/lib/image-quality.mjs', 'tools/lib/png-rgba.mjs', 'tools/lib/device-smoke.mjs'
+      'tools/lib/image-quality.mjs', 'tools/lib/png-rgba.mjs', 'tools/lib/device-smoke.mjs',
+      'tools/lib/numerical-kernel-architecture.mjs'
     ]
   }
 ];

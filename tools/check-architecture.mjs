@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
+import { checkNumericalKernelArchitecture } from './lib/numerical-kernel-architecture.mjs';
 
 const root = new URL('../', import.meta.url);
 const harmonyRoot = new URL('../apps/harmony/entry/src/main/ets/', import.meta.url);
@@ -105,9 +106,11 @@ if (ungroupedTestFiles > 0) {
 }
 
 const harmonyFiles = sourceFiles(harmonyRoot.pathname);
+const harmonySources = new Map();
 for (const file of harmonyFiles) {
   const repoPath = relative(root.pathname, file);
   const content = readFileSync(file, 'utf8');
+  harmonySources.set(repoPath, content);
   if (repoPath.includes('/models/') && /from\s+['"][^'"]*services\//.test(content)) {
     fail(`${repoPath} 从 Domain models 反向依赖 services`);
   }
@@ -126,6 +129,9 @@ for (const file of harmonyFiles) {
     fail(`${repoPath} 是纯 Math 模块但依赖 HarmonyOS 平台 API`);
   }
 }
+
+// C03：堆栈/融合内核只允许公共模块持有实现；worker 保留调度，不得复制统计循环。
+for (const message of checkNumericalKernelArchitecture(harmonySources)) fail(message);
 
 function stringUnion(content, name) {
   const match = content.match(new RegExp(`export\\s+type\\s+${name}\\s*=([\\s\\S]*?);`));
@@ -185,6 +191,7 @@ if (failures.length > 0) {
   console.log(
     `架构守卫通过：检查 ${checkedFiles.length} 个源码文件，Index 响应式状态 ${reactiveStateCount} 个，` +
     `Builder ${indexBuilderCount} 个，` +
-    `待迁移顶层断言测试 ${legacyTopLevelTestFiles} 个，未分组测试 ${ungroupedTestFiles} 个。`
+    `待迁移顶层断言测试 ${legacyTopLevelTestFiles} 个，未分组测试 ${ungroupedTestFiles} 个，` +
+    '堆栈/融合内核归属、委托与重复检查通过。'
   );
 }
