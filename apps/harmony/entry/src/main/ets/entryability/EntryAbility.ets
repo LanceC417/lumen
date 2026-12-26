@@ -1,3 +1,4 @@
+import { StartupWindow } from './StartupWindow';
 import { resolveLumenTheme } from '../constants/LumenTheme';
 import { AbilityConstant, errorManager, UIAbility, Want } from '@kit.AbilityKit';
 import { Configuration } from '@ohos.app.ability.Configuration';
@@ -36,6 +37,11 @@ const APP_VERSION = '0.2.0';
 //
 // UI 主题与照片色彩管线相互独立，不因界面外观改变工作像素。
 export default class EntryAbility extends UIAbility {
+  onWindowStageDestroy(): void {
+    this.startupWindow.dispose();
+  }
+
+  private startupWindow: StartupWindow = new StartupWindow();
   // 持有主窗口引用，便于 onConfigurationUpdate 时刷新系统栏配色。
   private mainWindow: window.Window | null = null;
   // WindowStage 取得主窗口不代表 ArkUI 内容已经挂载。模拟器会在 uiContent 为空时
@@ -115,10 +121,12 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    this.startupWindow.begin(windowStage);
     this.configureMainWindow(windowStage);
 
     // 首页只是轻量壳层。RAW 和渲染引擎这类重模块应在用户打开或创建项目后再懒加载。
     windowStage.loadContent('pages/Index', (error) => {
+      this.startupWindow.contentLoaded(windowStage, !error.code);
       if (error.code) {
         hilog.error(LOG_DOMAIN, LOG_TAG, 'Failed to load index page [page_load_failed]');
         return;
@@ -146,6 +154,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    this.startupWindow.dispose();
     this.unregisterRuntimeErrorObserver();
     try {
       // 预览属于可再生缓存；Ability 销毁时取消仍在执行的 RAW 预览并清理临时 PNG。

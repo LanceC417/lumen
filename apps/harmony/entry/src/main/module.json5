@@ -36,6 +36,7 @@
         "orientation": "auto_rotation_landscape",
         "startWindowIcon": "$media:start_window_mark",
         "startWindowBackground": "$color:start_window_background",
+        "metadata": [ { "name": "enable.remove.starting.window", "value": "true" } ],
         "exported": true,
         "skills": [
           {
