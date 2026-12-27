@@ -3,10 +3,12 @@ import math
 import os
 
 
-SRC = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-small-triangle-parallel.png"
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-clean-top-layer.png"
-MASK_OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-clean-top-layer-mask.png"
-SURFACE_MASK_OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-clean-top-layer-surface-mask.png"
+from pathlib import Path
+
+SRC = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-small-triangle-parallel.png")
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-clean-top-layer.png")
+MASK_OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-clean-top-layer-mask.png")
+SURFACE_MASK_OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-clean-top-layer-surface-mask.png")
 
 
 def make_object_mask(size):

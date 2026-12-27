@@ -3,7 +3,9 @@ import math
 import os
 
 
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-corner-view-v2-4096.png"
+from pathlib import Path
+
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-corner-view-v2-4096.png")
 S = 4096
 CARD = 2400
 

@@ -1,8 +1,10 @@
 from PIL import Image, ImageFilter
 
 
-SRC = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-concept-4096.png"
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-final-4096.png"
+from pathlib import Path
+
+SRC = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-concept-4096.png")
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-final-4096.png")
 
 
 def main():

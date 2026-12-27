@@ -7,9 +7,7 @@ on:
         description: Debug 原生自检；默认验证 Rec.2020 转换，f16-canvas 验证 32/50MP、缓存与取消
         required: true
         default: adjustment-preview
-  push:
-    tags:
-      - 'release-*'
+
 
 permissions:
   contents: read

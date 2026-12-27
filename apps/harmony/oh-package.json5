@@ -5,6 +5,6 @@
   "description": "Lumen HarmonyOS PC/Pad client.",
   "main": "",
   "author": "Lumen",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "dependencies": {}
 }

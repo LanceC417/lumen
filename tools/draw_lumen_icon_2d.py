@@ -2,7 +2,9 @@ from PIL import Image, ImageDraw, ImageFilter
 import math
 
 
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-2d-photo-edit-4096.png"
+from pathlib import Path
+
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-2d-photo-edit-4096.png")
 
 S = 4096
 

@@ -2,9 +2,11 @@ from PIL import Image, ImageDraw, ImageFilter, ImageChops
 import math
 
 
-SRC = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-reference-shape.png"
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-small-triangle-parallel.png"
-CHECK = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-4096-small-triangle-parallel-check.png"
+from pathlib import Path
+
+SRC = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-reference-shape.png")
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-small-triangle-parallel.png")
+CHECK = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-4096-small-triangle-parallel-check.png")
 
 
 def unit(v):

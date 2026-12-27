@@ -5,7 +5,7 @@
   "description": "Lumen HarmonyOS entry module.",
   "main": "",
   "author": "Lumen",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "dependencies": {
     "liblumen_raw.so": "file:./src/main/cpp/types/liblumen_raw",
     "liblumen_adjustment.so": "file:./src/main/cpp/types/liblumen_adjustment",

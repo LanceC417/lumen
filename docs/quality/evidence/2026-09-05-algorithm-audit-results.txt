@@ -12,7 +12,7 @@ not ok 2 - B01: identical opaque colours remain constant through production pano
   ---
   duration_ms: 59.212417
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:97:1'
+  location: './docs/quality/evidence/2026-09-05-algorithm-audit.mjs:97:1'
   failureType: 'testCodeFailure'
   error: 'constant colour must survive blending; maximum error=55'
   code: 'ERR_ASSERTION'
@@ -21,7 +21,7 @@ not ok 2 - B01: identical opaque colours remain constant through production pano
   actual: false
   operator: '=='
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:136:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-algorithm-audit.mjs:136:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...
@@ -31,7 +31,7 @@ not ok 3 - B02: a missing focus sample cannot replace an available opaque sample
   ---
   duration_ms: 4.841958
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:139:1'
+  location: './docs/quality/evidence/2026-09-05-algorithm-audit.mjs:139:1'
   failureType: 'testCodeFailure'
   error: |-
     valid uniform data must win over a transparent hole
@@ -62,7 +62,7 @@ not ok 3 - B02: a missing focus sample cannot replace an available opaque sample
     3: 0
   operator: 'deepStrictEqual'
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:151:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-algorithm-audit.mjs:151:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...
@@ -72,7 +72,7 @@ not ok 4 - B03: repeating the same denoise sample distribution across the worker
   ---
   duration_ms: 16.676541
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:154:1'
+  location: './docs/quality/evidence/2026-09-05-algorithm-audit.mjs:154:1'
   failureType: 'testCodeFailure'
   error: |-
     repeating the same distribution must not change the algorithm when scheduling switches
@@ -100,7 +100,7 @@ not ok 4 - B03: repeating the same denoise sample distribution across the worker
     3: 255
   operator: 'deepStrictEqual'
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-algorithm-audit.mjs:170:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-algorithm-audit.mjs:170:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...

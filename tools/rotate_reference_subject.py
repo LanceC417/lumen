@@ -3,8 +3,10 @@ import math
 
 
 SRC = "/var/folders/qs/nm4pt9711q95ks1b09wxy_100000gn/T/codex-clipboard-fe9acb3d-071d-4884-88d8-f08d21a76b85.png"
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-reference-subject-rotated-true-4096.png"
-MASK_OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-app-icon-reference-subject-mask.png"
+from pathlib import Path
+
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-reference-subject-rotated-true-4096.png")
+MASK_OUT = str(Path(__file__).resolve().parents[1] / "lumen-app-icon-reference-subject-mask.png")
 S = 4096
 
 

@@ -6,7 +6,7 @@ not ok 1 - A01 内置 LUT：接入可选持久缓存不能把可渲染配方变�
   ---
   duration_ms: 31.188041
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:97:1'
+  location: './docs/quality/evidence/2026-09-05-astra-audit.mjs:97:1'
   failureType: 'testCodeFailure'
   error: |-
     Got unwanted rejection: 同一配方加入实际预览使用的 cacheContext 后应继续成功
@@ -16,19 +16,19 @@ not ok 1 - A01 内置 LUT：接入可选持久缓存不能把可渲染配方变�
   actual:
   error: 'F16 tile 缓存身份无效'
   stack: |-
-    assertIdentity (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/entry/src/main/ets/services/render/F16TileCacheFormatMath.ts:101:11)
-    f16TileCacheFileStem (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/entry/src/main/ets/services/render/F16TileCacheFormatMath.ts:88:3)
-    F16TileCacheService.fileName (eval at production (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:180:15)
-    F16TileCacheService.entryPath (eval at production (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:176:77)
-    F16TileCacheService.read (eval at production (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:37:38)
-    F16CanvasPlatformExecutor.readCache (eval at production (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:370:40)
-    F16CanvasPlatformExecutor.renderPixelLayerTile (eval at production (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:212:46)
-    F16CanvasPlatformExecutor.render (eval at production (file:///Users/linksc/Desktop/Linksc/Code/Lumen/apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:84:60)
+    assertIdentity (file://./apps/harmony/entry/src/main/ets/services/render/F16TileCacheFormatMath.ts:101:11)
+    f16TileCacheFileStem (file://./apps/harmony/entry/src/main/ets/services/render/F16TileCacheFormatMath.ts:88:3)
+    F16TileCacheService.fileName (eval at production (file://./apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:180:15)
+    F16TileCacheService.entryPath (eval at production (file://./apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:176:77)
+    F16TileCacheService.read (eval at production (file://./apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:37:38)
+    F16CanvasPlatformExecutor.readCache (eval at production (file://./apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:370:40)
+    F16CanvasPlatformExecutor.renderPixelLayerTile (eval at production (file://./apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:212:46)
+    F16CanvasPlatformExecutor.render (eval at production (file://./apps/harmony/tests/helpers/data-safety-production.mjs:18:10), <anonymous>:84:60)
     async waitForActual (node:assert:615:5)
     async strict.doesNotReject (node:assert:758:33)
   operator: 'doesNotReject'
   stack: |-
-    async TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:124:3)
+    async TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-astra-audit.mjs:124:3)
     async Test.run (node:internal/test_runner/test:1389:7)
     async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
   ...
@@ -38,7 +38,7 @@ not ok 2 - A02 合成预览：方形照片切换到组/调整图层后不能被�
   ---
   duration_ms: 40.633917
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:128:1'
+  location: './docs/quality/evidence/2026-09-05-astra-audit.mjs:128:1'
   failureType: 'testCodeFailure'
   error: |-
     方形照片在 3:2 逻辑画布左侧应有透明留白
@@ -51,7 +51,7 @@ not ok 2 - A02 合成预览：方形照片切换到组/调整图层后不能被�
   actual: 255
   operator: 'strictEqual'
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:160:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-astra-audit.mjs:160:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...
@@ -61,7 +61,7 @@ not ok 3 - A03 剪贴：隐藏基底后上层剪贴内容必须不可见
   ---
   duration_ms: 6.177541
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:163:1'
+  location: './docs/quality/evidence/2026-09-05-astra-audit.mjs:163:1'
   failureType: 'testCodeFailure'
   error: |-
     不能把缺失剪贴基底解释成不需要剪贴
@@ -74,7 +74,7 @@ not ok 3 - A03 剪贴：隐藏基底后上层剪贴内容必须不可见
   actual: 255
   operator: 'strictEqual'
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:177:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-astra-audit.mjs:177:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...
@@ -84,7 +84,7 @@ not ok 4 - A04 零不透明度：调整图层及其父组不能改变输出高�
   ---
   duration_ms: 6.469667
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:180:1'
+  location: './docs/quality/evidence/2026-09-05-astra-audit.mjs:180:1'
   failureType: 'testCodeFailure'
   error: '不参与合成的配方不能修改全帧收白策略'
   code: 'ERR_ASSERTION'
@@ -93,7 +93,7 @@ not ok 4 - A04 零不透明度：调整图层及其父组不能改变输出高�
   actual: false
   operator: '=='
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:195:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-astra-audit.mjs:195:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...
@@ -103,7 +103,7 @@ not ok 5 - A05 RAW 修复：替换为 8 位 PNG 后不能沿用旧素材的线�
   ---
   duration_ms: 3.429166
   type: 'test'
-  location: '/Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:199:1'
+  location: './docs/quality/evidence/2026-09-05-astra-audit.mjs:199:1'
   failureType: 'testCodeFailure'
   error: '旧 TIFF 的 profile 验证结论不能自动认证新生成的 RGBA8888 PNG'
   code: 'ERR_ASSERTION'
@@ -112,7 +112,7 @@ not ok 5 - A05 RAW 修复：替换为 8 位 PNG 后不能沿用旧素材的线�
   actual: false
   operator: '=='
   stack: |-
-    TestContext.<anonymous> (file:///Users/linksc/Desktop/Linksc/Code/Lumen/docs/quality/evidence/2026-09-05-astra-audit.mjs:226:10)
+    TestContext.<anonymous> (file://./docs/quality/evidence/2026-09-05-astra-audit.mjs:226:10)
     async Test.run (node:internal/test_runner/test:1389:7)
     async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
   ...

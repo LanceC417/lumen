@@ -6,7 +6,9 @@ import random
 
 S = 4096
 CARD = 2300
-OUT = "/Users/linksc/Desktop/Linksc/Code/Lumen/lumen-product-icon-4096.png"
+from pathlib import Path
+
+OUT = str(Path(__file__).resolve().parents[1] / "lumen-product-icon-4096.png")
 
 
 def mix(a, b, t):
