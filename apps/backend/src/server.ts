@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import proxyAddr from "@fastify/proxy-addr";
 import type { Writable } from 'node:stream';
 import { errorLogSummary, requestLogSummary } from './security/logPrivacy';
 import { readEnv, type BackendEnv } from "./config/env";
@@ -39,6 +40,8 @@ export interface LumenServerOptions {
 export function createLumenServer(options: LumenServerOptions = {}) {
   const env = options.env ?? readEnv();
   const clock = options.clock ?? (() => new Date());
+  const maxHops = env.trustedProxyHops ?? 0;
+  const trusted = proxyAddr.compile(env.trustedProxyAddresses ?? ["loopback"]);
   const server = Fastify({
     logger: (options.logger ?? true) ? {
       ...(options.logStream === undefined ? {} : { stream: options.logStream }),
@@ -48,7 +51,9 @@ export function createLumenServer(options: LumenServerOptions = {}) {
     requestTimeout: 120_000,
     connectionTimeout: 60_000,
     requestIdHeader: false,
-    trustProxy: env.trustedProxyHops ?? 0
+    trustProxy: maxHops > 0
+      ? (address, hop) => hop < maxHops && trusted(address, hop)
+      : false
   });
   const repository = resolveRepository(options.repository, env, clock);
   const feedbackAttachmentStore = new FeedbackAttachmentStore(env.feedbackAttachmentDir);

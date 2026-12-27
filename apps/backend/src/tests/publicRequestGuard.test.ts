@@ -126,3 +126,38 @@ test("invalid request limit rules fail during server setup", () => {
     /公共接口限流规则无效/
   );
 });
+
+test("client address honors both the trusted proxy list and the hop limit", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lumen-proxy-"));
+  try {
+    for (const hops of [0, 1]) {
+      const env: BackendEnv = {
+        port: 8787, trustedProxyHops: hops, trustedProxyAddresses: ["192.0.2.10"],
+        adminToken: "a".repeat(24), entitlementSigningSecret: "b".repeat(32),
+        identitySigningSecret: "c".repeat(32), dataFile: join(directory, "state.json"),
+        feedbackAttachmentDir: join(directory, "attachments")
+      };
+      const server = createLumenServer({ env, logger: false });
+      server.get("/test-address", request => request.ip);
+      try {
+        for (const remoteAddress of ["192.0.2.10", "192.0.2.11"]) {
+          const response = await server.inject({
+            method: "GET", url: "/test-address", remoteAddress,
+            headers: { "x-forwarded-for": "198.51.100.1, 192.0.2.10" }
+          });
+          assert.equal(response.body, remoteAddress);
+          const single = await server.inject({
+            method: "GET", url: "/test-address", remoteAddress,
+            headers: { "x-forwarded-for": "198.51.100.1" }
+          });
+          assert.equal(single.body, hops && remoteAddress === "192.0.2.10"
+            ? "198.51.100.1" : remoteAddress);
+        }
+      } finally {
+        await server.close();
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

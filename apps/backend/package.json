@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@lumen/shared": "workspace:*",
-    "fastify": "^5.9.0",
+    "@fastify/proxy-addr": "^5.1.0",
+    "fastify": "^5.12.10",
     "pg": "^8.22.0"
   },
   "devDependencies": {

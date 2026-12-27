@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 export interface BackendEnv {
   port: number;
   trustedProxyHops?: number;
+  trustedProxyAddresses?: string[];
   databaseUrl?: string;
   databasePoolMax?: number;
   databaseSsl?: boolean;
@@ -40,6 +41,8 @@ export function readEnv(env: NodeJS.ProcessEnv = process.env): BackendEnv {
   const base: BackendEnv = {
     port,
     trustedProxyHops: readTrustedProxyHops(env.TRUSTED_PROXY_HOPS),
+    trustedProxyAddresses: (env.TRUSTED_PROXY_ADDRESSES?.trim() || "loopback")
+      .split(",").map(value => value.trim()),
     adminToken: requireSecret(env.ADMIN_TOKEN, "ADMIN_TOKEN", 24),
     entitlementSigningSecret: requireSecret(
       env.ENTITLEMENT_SIGNING_SECRET,

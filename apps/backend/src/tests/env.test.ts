@@ -17,10 +17,12 @@ test("readEnv accepts complete configuration and validates port", () => {
     ENTITLEMENT_SIGNING_SECRET: "b".repeat(32),
     IDENTITY_SIGNING_SECRET: "c".repeat(32),
     TRUSTED_PROXY_HOPS: "1",
+    TRUSTED_PROXY_ADDRESSES: "127.0.0.1, ::1",
     LUMEN_DATA_FILE: "./test-state.json"
   });
   assert.equal(env.port, 9000);
   assert.equal(env.trustedProxyHops, 1);
+  assert.deepEqual(env.trustedProxyAddresses, ["127.0.0.1", "::1"]);
   assert.ok(env.dataFile.endsWith("test-state.json"));
   assert.ok(env.feedbackAttachmentDir.endsWith("feedback-attachments"));
   assert.throws(() => readEnv({

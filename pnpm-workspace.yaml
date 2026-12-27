@@ -12,3 +12,8 @@ allowBuilds:
 # TODO: tsup 正式依赖安全版本并通过构建回归后移除；不对其他消费者全局强制改版。
 overrides:
   "tsup@8.5.1>esbuild": "0.28.1"
+  # 只约束仍解析到旧版本的间接依赖，保留各自的主版本。
+  "semver@>=6 <6.3.2": "^6.3.2"
+  "moment@>=2 <2.31.0": "^2.31.0"
+  "browserslist@>=4 <4.28.7": "^4.28.7"
+  "baseline-browser-mapping@>=2 <2.11.0": "^2.11.0"
