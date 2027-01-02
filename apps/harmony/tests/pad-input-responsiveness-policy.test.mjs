@@ -574,3 +574,22 @@ test('a gesture-managed commit records history once and leaves the only preview 
   assert.equal(standaloneFinals, 1);
 });
 });
+
+test('app and entry launcher use the same full-size foreground and background', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url));
+  const layers = new Map();
+  for (const [base, manifest] of [['../AppScope', 'app.json5'], ['../entry/src/main', 'module.json5']]) {
+    const media = base + '/resources/base/media/';
+    assert.match(read(base + '/' + manifest).toString(), /"icon"\s*:\s*"\$media:launcher_layered"/);
+    const spec = JSON.parse(read(media + 'launcher_layered.json'))['layered-image'];
+    for (const part of ['foreground', 'background']) {
+      assert.equal(spec[part], '$media:launcher_' + part);
+      const png = read(media + 'launcher_' + part + '.png');
+      assert.equal(png.readUInt32BE(16), 1024);
+      assert.equal(png.readUInt32BE(20), 1024);
+      assert.equal(png[25], part === 'foreground' ? 6 : 2, 'expected RGBA foreground and opaque RGB base');
+      if (layers.has(part)) assert.ok(layers.get(part).equals(png), part + ' differs between modules');
+      layers.set(part, png);
+    }
+  }
+});

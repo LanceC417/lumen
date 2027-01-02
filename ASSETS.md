@@ -7,7 +7,8 @@
 | 使用位置 | 仓库路径 |
 | --- | --- |
 | 高清图标 | [`lumen-app-icon-4096.png`](lumen-app-icon-4096.png) |
-| 应用图标 | [`apps/harmony/AppScope/resources/base/media/app_icon.png`](apps/harmony/AppScope/resources/base/media/app_icon.png)<br>[`apps/harmony/entry/src/main/resources/base/media/app_icon.png`](apps/harmony/entry/src/main/resources/base/media/app_icon.png) |
+| 鸿蒙桌面分层图标 | [应用级](apps/harmony/AppScope/resources/base/media/launcher_layered.json) 与 [入口级](apps/harmony/entry/src/main/resources/base/media/launcher_layered.json) 使用同目录的 `launcher_background.png` 和 `launcher_foreground.png`。由定稿合成图拆分，换标时同步更新两处并复核叠合结果 |
+| 应用图标合成参考 | [`apps/harmony/AppScope/resources/base/media/app_icon.png`](apps/harmony/AppScope/resources/base/media/app_icon.png)<br>[`apps/harmony/entry/src/main/resources/base/media/app_icon.png`](apps/harmony/entry/src/main/resources/base/media/app_icon.png) |
 | 启动与首页标记 | [`apps/harmony/entry/src/main/resources/base/media/start_window_mark.svg`](apps/harmony/entry/src/main/resources/base/media/start_window_mark.svg)<br>[`apps/harmony/entry/src/main/resources/dark/media/start_window_mark.svg`](apps/harmony/entry/src/main/resources/dark/media/start_window_mark.svg)<br>[`apps/harmony/entry/src/main/resources/base/media/start_window_icon.png`](apps/harmony/entry/src/main/resources/base/media/start_window_icon.png) |
 
 图标生成脚本和显示标记的组件仍可按 MIT 许可复用。制作独立产品时，请替换脚本绘制的 Lumen 图案、启动标记和各尺寸导出图。
