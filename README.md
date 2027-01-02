@@ -69,6 +69,8 @@ HarmonyOS 客户端请使用 DevEco Studio 打开 `apps/harmony`，不要直接�
 
 ## 许可与署名
 
-本项目的自研代码采用 [MIT 许可证](LICENSE)。复制或分发代码及其实质性部分时，请保留版权和许可声明。建议在项目说明中注明来源 [LanceC417/lumen](https://github.com/LanceC417/lumen)。第三方组件、品牌标识及其他单独声明权利的素材按各自授权使用。
+本项目的自研代码采用 [MIT 许可证](LICENSE)。复制或分发代码及其实质性部分时，请保留版权和许可声明。建议在项目说明中注明来源 [LanceC417/lumen](https://github.com/LanceC417/lumen)。
+
+学习、自用安装、协作 Fork 和推广原项目时可保留原标识。发布独立项目或应用时，请按许可证保留署名并注明代码来源。未经授权，不得将本项目的图标、Logo 或原创核心视觉用作自己的品牌。详见[品牌与署名说明](BRAND.md)及[视觉素材清单](ASSETS.md)。
 
 RAW 引擎动态链接 LibRaw 0.22.2，采用 LGPL-2.1 路径。请一并查看[组件来源和随包要求](THIRD_PARTY_NOTICES.md)、[上游版权](third_party/libraw/COPYRIGHT)和[许可全文](third_party/libraw/LICENSE.LGPL)。可用 `pnpm licenses:check` 校验随包副本。
